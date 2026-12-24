@@ -65,7 +65,50 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
   return task;
 }
 
-export async function runTask(store: Store, config: AppConfig, taskId: string): Promise<void> {
+/**
+ * Per-employee FIFO queue: one running task per employee. Additional
+ * dispatches (manual, routine, or approval execute phase) wait with visible
+ * `queued` status instead of running concurrently in the same workspace.
+ * Different employees still run in parallel.
+ */
+const employeeChains = new Map<string, Promise<void>>();
+const scheduledTasks = new Map<string, Promise<void>>();
+
+export function runTask(store: Store, config: AppConfig, taskId: string): Promise<void> {
+  const existing = scheduledTasks.get(taskId);
+  if (existing) return existing;
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task || task.status === 'running') return Promise.resolve();
+  const employeeId = task.employeeId;
+  const previous = employeeChains.get(employeeId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => undefined)
+    .then(() => runTaskNow(store, config, taskId))
+    .catch((err) => {
+      const t = store.state.tasks.find((x) => x.id === taskId);
+      if (t && (t.status === 'running' || t.status === 'queued')) {
+        t.status = 'failed';
+        t.error = `Dispatch error: ${String(err instanceof Error ? err.message : err)}`;
+        t.updatedAt = new Date().toISOString();
+        const employee = store.state.employees.find((e) => e.id === t.employeeId);
+        if (employee && employee.currentTaskId === t.id) {
+          employee.status = 'error';
+          employee.currentTaskId = null;
+        }
+        store.audit('task.failed', `"${t.title}": ${t.error}`);
+        store.save();
+      }
+    })
+    .finally(() => {
+      scheduledTasks.delete(taskId);
+      if (employeeChains.get(employeeId) === next) employeeChains.delete(employeeId);
+    });
+  employeeChains.set(employeeId, next);
+  scheduledTasks.set(taskId, next);
+  return next;
+}
+
+async function runTaskNow(store: Store, config: AppConfig, taskId: string): Promise<void> {
   const task = store.state.tasks.find((t) => t.id === taskId);
   if (!task || task.status === 'running') return;
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
@@ -89,8 +132,14 @@ export async function runTask(store: Store, config: AppConfig, taskId: string): 
     return;
   }
 
-  const cwd = employee.workspace || join(config.dataDir, 'workspaces', employee.id);
-  if (!isInsideAllowlist(cwd, config.workspaces)) {
+  // Draft phase runs in an isolated directory by default so a draft cannot
+  // touch the employee's real workspace before approval. Opt out with
+  // draftUseEmployeeWorkspace in config.local.json.
+  const useIsolatedDraftDir = phase === 'draft' && !config.draftUseEmployeeWorkspace;
+  const cwd = useIsolatedDraftDir
+    ? join(config.dataDir, 'draft-workspaces', task.id)
+    : employee.workspace || join(config.dataDir, 'workspaces', employee.id);
+  if (!useIsolatedDraftDir && !isInsideAllowlist(cwd, config.workspaces)) {
     fail(`Employee workspace is not in the allowlist: ${cwd} (add it to workspaces in config.local.json)`);
     return;
   }
@@ -141,7 +190,11 @@ export async function runTask(store: Store, config: AppConfig, taskId: string): 
       task.result = mockNote + result.output;
       task.resultIsMock = isMock;
       task.error = null;
-      employee.status = 'idle';
+      employee.status = store.state.tasks.some(
+        (t) => t.employeeId === employee.id && t.id !== task.id && t.status === 'awaiting_approval',
+      )
+        ? 'waiting'
+        : 'idle';
       employee.currentTaskId = null;
       task.updatedAt = new Date().toISOString();
       store.audit(

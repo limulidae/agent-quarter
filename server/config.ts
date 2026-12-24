@@ -7,6 +7,8 @@ export interface AdapterCommand {
   command: string;
   args: string[];
   timeoutMs: number;
+  /** Extra environment variables for this command (never secrets from the repo). */
+  env?: Record<string, string>;
 }
 
 export interface AppConfig {
@@ -16,6 +18,23 @@ export interface AppConfig {
   /** Absolute directories CLI adapters may run in. Employee workspaces must be inside one. */
   workspaces: string[];
   adapters: Partial<Record<AdapterKind, AdapterCommand>>;
+  /**
+   * User-configured draft-phase command templates (config.local.json
+   * `draftAdapters`). Required for adapters whose tool restriction cannot be
+   * guaranteed by a built-in template (gemini, opencode) unless the risk is
+   * explicitly acknowledged below.
+   */
+  draftAdapters: Partial<Record<AdapterKind, AdapterCommand>>;
+  /** Adapter kinds whose draft-phase tool risk the user explicitly accepted. */
+  draftRiskAcknowledged: AdapterKind[];
+  /** Draft phase runs in an isolated temp dir unless this is true. */
+  draftUseEmployeeWorkspace: boolean;
+  /** Extra exact Host values allowed by the Origin/Host guard. */
+  allowedHosts: string[];
+  /** Extra exact Origin values allowed by the Origin/Host guard. */
+  allowedOrigins: string[];
+  /** Dev mode allows the Vite dev origin (5173) through the guard. */
+  devMode: boolean;
 }
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -53,12 +72,36 @@ export function loadConfig(): AppConfig {
     }
   }
 
+  const draftAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {};
+  if (local.draftAdapters && typeof local.draftAdapters === 'object') {
+    for (const [kind, value] of Object.entries(
+      local.draftAdapters as Record<string, Partial<AdapterCommand>>,
+    )) {
+      const base = adapters[kind as AdapterKind] ?? { command: '', args: ['{prompt}'], timeoutMs: 300_000 };
+      draftAdapters[kind as AdapterKind] = { ...base, ...value };
+    }
+  }
+  const draftRiskAcknowledged: AdapterKind[] =
+    local.acknowledgeDraftRisk === true
+      ? ['claude-code', 'cursor', 'antigravity', 'gemini', 'opencode']
+      : Array.isArray(local.acknowledgeDraftRisk)
+        ? (local.acknowledgeDraftRisk as AdapterKind[])
+        : [];
+  const stringList = (value: unknown): string[] =>
+    Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+
   return {
     port: Number(process.env.PORT ?? local.port ?? 4600),
     token: process.env.AQ_TOKEN ?? '',
     dataDir,
     workspaces,
     adapters,
+    draftAdapters,
+    draftRiskAcknowledged,
+    draftUseEmployeeWorkspace: local.draftUseEmployeeWorkspace === true,
+    allowedHosts: stringList(local.allowedHosts),
+    allowedOrigins: stringList(local.allowedOrigins),
+    devMode: process.env.AQ_DEV === '1' || process.env.NODE_ENV === 'development',
   };
 }
 

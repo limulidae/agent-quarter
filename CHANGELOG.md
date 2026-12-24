@@ -6,7 +6,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Cross-site approval theft / DNS rebinding**: every `/api/*` route,
+  including the WebSocket upgrade, now validates `Host` and `Origin`.
+  Host must be localhost/127.0.0.1/[::1] (extra hosts only via
+  `allowedHosts` in local config); a browser Origin must be the same local
+  origin on the server port (Vite dev origin 5173 only with `AQ_DEV=1`).
+  A malicious webpage can no longer read state or approve tasks through
+  the user's browser, even when no `AQ_TOKEN` is set.
+- **Confidential leak via unconfigured internal model**: internal model
+  entries with an empty model name (or missing endpoint for
+  OpenAI-compatible) are refused at dispatch with a clear error, instead of
+  falling back to the CLI's own default, which may be external. The API
+  refuses to clear an internal model's name back to empty; the Models tab
+  flags unconfigured internal entries.
+- **Draft phase tool restriction**: draft runs are restricted by the
+  runtime, not just the prompt — Claude Code `--tools "" --strict-mcp-config
+--permission-mode plan`, Cursor `--mode ask --sandbox enabled`,
+  Antigravity `--mode plan --sandbox`; mock/OpenAI-compatible have no
+  tools. Gemini/OpenCode drafts are blocked by default because restriction
+  cannot be guaranteed; configure `draftAdapters.<kind>` or explicitly
+  `acknowledgeDraftRisk` in local config. Drafts run in an isolated
+  directory by default.
+
 ### Fixed
+
+- **Token mode**: config export and department/employee delete now send
+  `AQ_TOKEN` like every other request (all client requests go through the
+  shared api helpers).
+- **Import stale forms**: after config import, organization editors remount
+  with the imported data, so saving can no longer overwrite the import with
+  pre-import form values.
+- **Same-employee concurrency**: tasks for one employee serialize FIFO with
+  visible `queued` status (manual, routine, and approval execute phase);
+  different employees still run in parallel.
 
 - **No more fake completion**: the seed no longer sets mock as a fallback for
   real-model employees, and existing installs have the legacy seed mock

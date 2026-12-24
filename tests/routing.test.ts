@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { resolveCandidates } from '../server/routing.js';
+import { internalModelConfigError, resolveCandidates } from '../server/routing.js';
 import { cronMatches } from '../server/scheduler.js';
 import { seedState } from '../server/seed.js';
 
@@ -69,15 +69,55 @@ test('confidential task rejects commercial override', () => {
   assert.equal(r.candidates.length, 0);
 });
 
-test('confidential department only uses internal models', () => {
+test('confidential department: unconfigured internal seed models are refused, not leaked', () => {
+  // Seed internal entries have empty model names (unconfigured). Dispatching
+  // through them would fall back to the CLI default, possibly external.
   const r = resolveCandidates(
     emp('fin-1'),
     dept('finance'),
     { confidential: false, modelOverrideId: null },
     state.models,
   );
-  assert.equal(r.error, null);
-  assert.ok(r.candidates.every((m) => m.internal));
+  assert.equal(r.candidates.length, 0);
+  assert.ok(r.error?.includes('not configured'));
+});
+
+test('confidential task refuses empty-model internal override; configured internal passes', () => {
+  const bad = resolveCandidates(
+    emp('eng-1'),
+    dept('engineering'),
+    { confidential: true, modelOverrideId: 'internal-opencode' },
+    state.models,
+  );
+  assert.equal(bad.candidates.length, 0);
+  assert.ok(bad.error?.includes('not configured'));
+
+  const configured = state.models.map((m) =>
+    m.id === 'internal-opencode' ? { ...m, model: 'company/qwen-internal' } : m,
+  );
+  const good = resolveCandidates(
+    emp('eng-1'),
+    dept('engineering'),
+    { confidential: true, modelOverrideId: 'internal-opencode' },
+    configured,
+  );
+  assert.equal(good.error, null);
+  assert.equal(good.candidates[0].id, 'internal-opencode');
+});
+
+test('internalModelConfigError: mock exempt, openai-compatible needs endpoint', () => {
+  const byId = (id: string) => state.models.find((m) => m.id === id)!;
+  assert.equal(internalModelConfigError(byId('mock')), null);
+  assert.ok(internalModelConfigError(byId('internal-opencode'))?.includes('not configured'));
+  assert.ok(internalModelConfigError({ ...byId('internal-openai'), model: 'qwen' })?.includes('endpoint'));
+  assert.equal(
+    internalModelConfigError({
+      ...byId('internal-openai'),
+      model: 'qwen',
+      endpoint: 'http://127.0.0.1:11434/v1',
+    }),
+    null,
+  );
 });
 
 test('employee allowed list is enforced', () => {

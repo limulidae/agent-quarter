@@ -2,7 +2,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 // cross-spawn resolves .cmd/.bat shims (npm-installed CLIs like gemini.cmd on
 // Windows) and quotes arguments safely; on POSIX it behaves like spawn.
 import { spawn } from 'cross-spawn';
-import type { Employee, ModelConfig, Task } from '../shared/types.js';
+import type { AdapterKind, Employee, ModelConfig, Task } from '../shared/types.js';
 import type { AdapterCommand, AppConfig } from './config.js';
 
 export interface RunResult {
@@ -90,6 +90,7 @@ export function runCli(
         detached: process.platform !== 'win32',
         env: {
           ...process.env,
+          ...(template.env ?? {}),
           CI: 'true',
           NO_COLOR: '1',
           FORCE_COLOR: '0',
@@ -213,6 +214,89 @@ export function buildPrompt(employee: Employee, task: Task): string {
   return base;
 }
 
+/**
+ * Draft-phase tool restriction. The draft phase must not be able to perform
+ * the outward action, so it is enforced by the runtime, not just the prompt:
+ * - mock / openai-compatible: no tools exist in our call at all — safe.
+ * - claude-code: `--tools ""` removes built-in tools, `--strict-mcp-config`
+ *   ignores configured MCP servers, `--permission-mode plan` is read-only.
+ *   (Verified against `claude --help`.)
+ * - cursor: `--mode ask` is read-only Q&A, plus `--sandbox enabled`.
+ *   (Verified against `cursor-agent --help`.)
+ * - antigravity: `--mode plan` + `--sandbox`. (Verified against `agy --help`.)
+ * - gemini / opencode: restriction cannot be guaranteed (Gemini plan mode is
+ *   preview and can exit into implementation; OpenCode permission precedence
+ *   via env is not documented as overriding user config, and MCP tools are
+ *   not covered). Secure default: draft phase is BLOCKED unless the user
+ *   configures `draftAdapters.<kind>` in config.local.json or explicitly
+ *   lists the kind in `acknowledgeDraftRisk`.
+ */
+export const DRAFT_SAFE_ADAPTERS: AdapterKind[] = ['mock', 'openai-compatible'];
+export const DRAFT_RESTRICTED_ADAPTERS: AdapterKind[] = ['claude-code', 'cursor', 'antigravity'];
+
+const BUILTIN_DRAFT_ARGS: Partial<Record<AdapterKind, string[]>> = {
+  'claude-code': [
+    '-p',
+    '{prompt}',
+    '--model',
+    '{model}',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--permission-mode',
+    'plan',
+  ],
+  cursor: ['-p', '{prompt}', '--model', '{model}', '--mode', 'ask', '--sandbox', 'enabled'],
+  antigravity: ['-p', '{prompt}', '--model', '{model}', '--mode', 'plan', '--sandbox'],
+};
+
+const DEFAULT_COMMANDS: Partial<Record<AdapterKind, string>> = {
+  'claude-code': 'claude',
+  cursor: 'cursor-agent',
+  antigravity: 'agy',
+  gemini: 'gemini',
+  opencode: 'opencode',
+};
+
+export type DraftPlan =
+  | { kind: 'no-tools' }
+  | { kind: 'template'; template: AdapterCommand; source: 'builtin' | 'configured' | 'acknowledged' }
+  | { kind: 'blocked'; error: string };
+
+export function resolveDraftPlan(config: AppConfig, model: ModelConfig): DraftPlan {
+  if (DRAFT_SAFE_ADAPTERS.includes(model.adapter)) return { kind: 'no-tools' };
+  const configured = config.draftAdapters?.[model.adapter];
+  if (configured && configured.command) {
+    return { kind: 'template', template: configured, source: 'configured' };
+  }
+  const builtinArgs = BUILTIN_DRAFT_ARGS[model.adapter];
+  if (builtinArgs) {
+    const base = config.adapters[model.adapter];
+    return {
+      kind: 'template',
+      source: 'builtin',
+      template: {
+        command: base?.command || DEFAULT_COMMANDS[model.adapter] || '',
+        args: builtinArgs,
+        timeoutMs: base?.timeoutMs ?? 300_000,
+        env: base?.env,
+      },
+    };
+  }
+  if ((config.draftRiskAcknowledged ?? []).includes(model.adapter)) {
+    const base = config.adapters[model.adapter];
+    if (base && base.command) return { kind: 'template', template: base, source: 'acknowledged' };
+  }
+  return {
+    kind: 'blocked',
+    error:
+      `Draft phase blocked for ${model.adapter}: tool restriction cannot be guaranteed for this runtime, ` +
+      `so an outward-action draft could act before approval. Configure draftAdapters.${model.adapter} ` +
+      `in config.local.json with a read-only command, or explicitly add "${model.adapter}" to ` +
+      `acknowledgeDraftRisk there if you accept the risk.`,
+  };
+}
+
 export async function runAdapter(
   config: AppConfig,
   model: ModelConfig,
@@ -223,6 +307,13 @@ export async function runAdapter(
   const prompt = buildPrompt(employee, task);
   if (model.adapter === 'mock') return runMock(employee, task);
   if (model.adapter === 'openai-compatible') return runOpenAiCompatible(model, prompt);
+  if (task.phase === 'draft') {
+    const plan = resolveDraftPlan(config, model);
+    if (plan.kind === 'blocked') return { ok: false, output: '', error: plan.error };
+    if (plan.kind === 'template') {
+      return runCli(plan.template, { prompt, model: model.model, cwd, employee: employee.name });
+    }
+  }
   const template = config.adapters[model.adapter];
   if (!template || !template.command) {
     return {

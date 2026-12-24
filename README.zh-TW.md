@@ -58,10 +58,16 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 可選的本機存取 token：設定環境變數 `AQ_TOKEN`，之後 API 需要 `Authorization: Bearer <token>`，瀏覽器用 `http://127.0.0.1:4600/?token=<token>` 開。
 
+**跨站保護**：所有 `/api/*` 路由（含 WebSocket 升級）都檢查 `Host` 與 `Origin`。Host 必須是 `localhost`／`127.0.0.1`／`[::1]`；瀏覽器送來的 `Origin` 必須是 server port 上的本機來源（Vite dev 的 5173 僅在 `AQ_DEV=1` 時允許）。就算沒設 token，惡意網頁也無法透過你的瀏覽器讀任務或替你批准。額外 host／origin 可在 `config.local.json` 的 `allowedHosts`／`allowedOrigins` 放行。
+
+**內部 model 必須先設定**：種子的內部 model 條目未設定（model 名稱空白），透過它們派工會被明確擋下——空名稱會落到 CLI 自己的預設，可能是外部 model。先在 Model 分頁填確切的內部 model 名稱（OpenAI 相容還要 endpoint）。API 也拒絕把內部 model 名稱清回空白。
+
 ## 主動巡邏與批准
 
 - **Routines**：cron 排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。在「主動巡邏」分頁啟用或立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
-- **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿、不造成任何對外效果；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
+- **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
+- **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿用 `--tools "" --strict-mcp-config --permission-mode plan`；Cursor 用 `--mode ask --sandbox enabled`；Antigravity 用 `--mode plan --sandbox`。Gemini 與 OpenCode 無法保證工具限制（Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。草稿預設也在 `data/draft-workspaces/` 隔離目錄跑，不碰員工工作目錄（可用 `draftUseEmployeeWorkspace` 關閉）。
+- **同一員工一次一件**：派給同一員工的任務（手動、routine、批准執行階段）以 FIFO 排隊，狀態顯示 `queued`，不會同時共用一個資料夾跑兩件。不同員工仍平行。
 - **即時更新**：狀態變化經 WebSocket（`/api/ws`，遵守 `AQ_TOKEN`）推送；斷線自動重連，僅在斷線時以 15 秒輪詢備援。更新不會重置 3D 視角或洗掉表單草稿。
 
 ## 架構
@@ -97,7 +103,7 @@ npm run build
 
 - 儲存是 JSON 檔案，單機單人夠用；多人同時編輯、大量歷史任務需要換 SQLite（`store.ts` 介面已隔離，roadmap 用 `node:sqlite`，不加原生依賴）。
 - CLI adapter 是「一次派工、等結果」，不是常駐 session；員工狀態是 idle/working/waiting/error，沒有逐字串流畫面。
-- 沒有登入系統，靠 localhost 綁定 + 可選 token；不要把 port 暴露到區網或公開網路。
+- 沒有登入系統，靠 localhost 綁定、Origin/Host 檢查與可選 token；不要把 port 暴露到區網或公開網路。
 - 每層 3D 最多畫 8 個部門 pod，更多部門在下方卡片與組織圖看。
 - Routines 是定時巡邏，不是 webhook 即時觸發。
 

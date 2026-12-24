@@ -72,10 +72,16 @@ An adapter is a connector: **one adapter per runtime kind**, not one per model. 
 
 Optional local access token: set the `AQ_TOKEN` environment variable; the API then requires `Authorization: Bearer <token>`, and the browser opens with `http://127.0.0.1:4600/?token=<token>`.
 
+**Cross-site protection**: every `/api/*` route (including the WebSocket upgrade) validates `Host` and `Origin`. Host must be `localhost`/`127.0.0.1`/`[::1]`; a browser `Origin`, when present, must be the same local origin on the server's port (the Vite dev origin on 5173 is allowed only with `AQ_DEV=1`). A malicious webpage therefore cannot read state or approve tasks through your browser, even without a token. Extra hosts/origins can be allowlisted via `allowedHosts`/`allowedOrigins` in `config.local.json`.
+
+**Internal models must be configured**: seed internal entries start unconfigured (empty model name) and dispatch through them is refused with a clear error — an empty name would fall back to the CLI's own default, which may be an external model. Set the exact internal model name (and endpoint for OpenAI-compatible) in the Models tab first. The API also refuses to clear an internal model's name back to empty.
+
 ## Proactive routines and approvals
 
 - **Routines**: cron-scheduled automatic dispatch (email digest, GitHub issues, code review, and news patrol are built in, disabled by default). Enable or run them now from the Routines tab. What an employee can actually do depends on their runtime's tools (e.g. Claude Code MCP connectors).
-- **Approval queue (two-phase)**: outward actions (sending mail, commenting, merging, printing) first run in **draft phase** — the agent produces the exact draft/plan with no outward effect. The queue shows that draft verbatim; approving runs the **execute phase** with the approved draft, rejecting ends the task. You never approve blind. Every phase is written to the audit log.
+- **Approval queue (two-phase)**: outward actions (sending mail, commenting, merging, printing) first run in **draft phase** — the agent produces the exact draft/plan; the queue shows it verbatim; approving runs the **execute phase** with the approved draft, rejecting ends the task. You never approve blind. Every phase is written to the audit log.
+- **Draft-phase tool restriction** (enforced by the runtime, not just the prompt): mock and OpenAI-compatible calls have no tools at all. Claude Code drafts run with `--tools "" --strict-mcp-config --permission-mode plan`; Cursor with `--mode ask --sandbox enabled`; Antigravity with `--mode plan --sandbox`. For Gemini and OpenCode, tool restriction cannot be guaranteed (Gemini plan mode is preview; OpenCode permission precedence and MCP coverage are not documented as enforceable), so their draft phase is **blocked by default** — configure a read-only `draftAdapters.<kind>` command in `config.local.json`, or explicitly list the kind in `acknowledgeDraftRisk` there to accept the risk. Drafts also run in an isolated directory under `data/draft-workspaces/` by default, not the employee's workspace (opt out with `draftUseEmployeeWorkspace`).
+- **One task per employee**: dispatches to the same employee (manual, routine, or approval execute phase) queue FIFO with visible `queued` status instead of running concurrently in one workspace. Different employees run in parallel.
 - **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
 
 ## Architecture
@@ -91,6 +97,7 @@ server/
   store.ts          JSON file store (data/state.json)
   seed.ts           Seed company (3 floors, 9 departments, 20 employees)
   config.ts         Local config and workspace allowlist
+  security.ts       Origin/Host guard for the API and WebSocket
 src/
   App.tsx           Office / org chart / tasks / routines / approvals / models / organization
   Office3D.tsx      Three.js 3D office (floor switcher, department pods, employee status)
@@ -111,7 +118,7 @@ npm run build
 
 - Storage is a JSON file — fine for one person on one machine. Concurrent multi-user editing and large task history need SQLite (the `store.ts` interface is isolated; roadmap uses `node:sqlite`, no native dependencies).
 - CLI adapters are "dispatch once, wait for the result", not resident sessions. Employee status is idle / working / waiting / error, with no token-by-token streaming view.
-- No login system — security relies on localhost binding plus the optional token. Do not expose the port to your LAN or the public internet.
+- No login system — security relies on localhost binding, the Origin/Host guard, and the optional token. Do not expose the port to your LAN or the public internet.
 - Each floor renders at most 8 department pods in 3D; additional departments appear in the cards below and in the org chart.
 - Routines are scheduled patrols, not webhook-triggered.
 

@@ -1,5 +1,23 @@
 import type { Department, Employee, ModelConfig, Task } from '../shared/types.js';
 
+/**
+ * An internal model entry is only usable when it is fully configured.
+ * An empty model name would make a CLI (e.g. OpenCode) fall back to its own
+ * default — which may be an external model — so confidential work must never
+ * dispatch through an unconfigured internal entry. Returns an error message
+ * or null when the entry is configured (mock is exempt: it never leaves).
+ */
+export function internalModelConfigError(model: ModelConfig): string | null {
+  if (!model.internal || model.adapter === 'mock') return null;
+  if (!model.model.trim()) {
+    return `Internal model "${model.name}" is not configured: set its exact model name first (an empty name would fall back to the runtime default, which may be external)`;
+  }
+  if (model.adapter === 'openai-compatible' && !(model.endpoint ?? '').trim()) {
+    return `Internal model "${model.name}" is not configured: set its endpoint first`;
+  }
+  return null;
+}
+
 export interface RoutingResult {
   /** Ordered candidates to try: override/default first, then fallbacks. */
   candidates: ModelConfig[];
@@ -32,6 +50,14 @@ export function resolveCandidates(
     }
     if (confidential && !model.internal) {
       return `Confidential tasks may only use internal models; "${model.name}" is not internal`;
+    }
+    // Unconfigured internal entries are blocked for every task, not just
+    // confidential ones: an empty model name silently becomes the CLI's own
+    // default, which may be an external model.
+    const configError = internalModelConfigError(model);
+    if (configError) return configError;
+    if (model.adapter === 'openai-compatible' && (!model.model.trim() || !(model.endpoint ?? '').trim())) {
+      return `Model "${model.name}" is not configured: set both model name and endpoint first`;
     }
     return null;
   };

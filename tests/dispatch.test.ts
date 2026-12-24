@@ -23,6 +23,12 @@ function makeStore(): { store: Store; config: AppConfig } {
       // A real adapter pointing at a nonexistent binary: must fail visibly.
       'claude-code': { command: 'aq-nonexistent-binary-xyz', args: ['-p', '{prompt}'], timeoutMs: 5000 },
     },
+    draftAdapters: {},
+    draftRiskAcknowledged: [],
+    draftUseEmployeeWorkspace: false,
+    allowedHosts: [],
+    allowedOrigins: [],
+    devMode: false,
   };
   return { store, config };
 }
@@ -170,4 +176,63 @@ test('CLI timeout kills the process tree promptly', async () => {
   assert.equal(result.ok, false);
   assert.ok(result.error?.includes('timed out'));
   assert.ok(Date.now() - start < 5000);
+});
+
+test('same employee tasks serialize FIFO; second stays queued while first runs', async () => {
+  const { store, config } = makeStore();
+  process.env.AQ_MOCK_DELAY_MS = '200';
+  try {
+    const first = createTask(store, config, { title: 'first', prompt: 'a', employeeId: 'admin-1' });
+    const second = createTask(store, config, { title: 'second', prompt: 'b', employeeId: 'admin-1' });
+    const other = createTask(store, config, { title: 'other', prompt: 'c', employeeId: 'pub-1' });
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(first.status, 'running');
+    assert.equal(second.status, 'queued');
+    assert.equal(other.status, 'running'); // different employee runs in parallel
+    await waitFor(first, ['done', 'failed']);
+    await waitFor(second, ['done', 'failed']);
+    await waitFor(other, ['done', 'failed']);
+    assert.equal(first.status, 'done');
+    assert.equal(second.status, 'done');
+    const doneOrder = store.state.audit
+      .filter((a) => a.action === 'task.done')
+      .map((a) => a.detail)
+      .reverse();
+    assert.ok(
+      doneOrder.findIndex((d) => d.includes('"first"')) < doneOrder.findIndex((d) => d.includes('"second"')),
+    );
+  } finally {
+    process.env.AQ_MOCK_DELAY_MS = '5';
+  }
+});
+
+test('confidential dispatch with unconfigured internal model is refused', async () => {
+  const { store, config } = makeStore();
+  const task = createTask(store, config, {
+    title: 'secret report',
+    prompt: 'summarize',
+    employeeId: 'fin-1', // default internal-openai, unconfigured seed
+    confidential: true,
+  });
+  await waitFor(task, ['failed', 'done']);
+  assert.equal(task.status, 'failed');
+  assert.ok(String(task.error).includes('not configured'));
+  assert.equal(task.result, null);
+});
+
+test('outward draft via gemini is blocked by default (no guaranteed tool restriction)', async () => {
+  const { store, config } = makeStore();
+  config.adapters = {
+    gemini: { command: process.execPath, args: ['-e', 'console.log("should not run")'], timeoutMs: 5000 },
+  };
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: 'news-1', // gemini-flash default
+    outward: true,
+  });
+  await waitFor(task, ['failed', 'awaiting_approval']);
+  assert.equal(task.status, 'failed');
+  assert.ok(String(task.error).includes('Draft phase blocked'));
+  assert.equal(task.draft, null);
 });

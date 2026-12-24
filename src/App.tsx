@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { Department, Employee, OfficeState, Task } from '../shared/types';
-import { fetchState, patchJson, postJson, subscribeState } from './api';
+import { deleteJson, fetchExport, fetchState, patchJson, postJson, subscribeState } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 import Office3D from './Office3D';
 
@@ -565,10 +565,21 @@ function DraftInput({
 
 function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
   const t = useT();
+  const [message, setMessage] = useState('');
+  const save = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      setMessage('');
+      await onChanged();
+    } catch (err) {
+      setMessage(String(err instanceof Error ? err.message : err));
+    }
+  };
   return (
     <main className="panel">
       <h2>{t.modelCatalog}</h2>
       <p className="hint">{t.modelHint}</p>
+      {message && <p className="error banner">{message}</p>}
       {state.models.map((model) => (
         <article key={model.id} className="card">
           <div className="row">
@@ -578,13 +589,16 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
               {model.internal ? ` · ${t.internal}` : ''}
             </span>
           </div>
+          {model.internal && model.adapter !== 'mock' && !model.model.trim() && (
+            <p className="error">{t.internalUnconfigured}</p>
+          )}
           <div className="grid2">
             <label>
               {t.modelName}
               <DraftInput
                 initial={model.model}
                 placeholder={t.modelNamePlaceholder}
-                onSave={(v) => void patchJson(`/api/models/${model.id}`, { model: v }).then(onChanged)}
+                onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { model: v }))}
               />
             </label>
             {model.adapter === 'openai-compatible' && (
@@ -594,7 +608,7 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
                   <DraftInput
                     initial={model.endpoint ?? ''}
                     placeholder="http://localhost:11434/v1"
-                    onSave={(v) => void patchJson(`/api/models/${model.id}`, { endpoint: v }).then(onChanged)}
+                    onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { endpoint: v }))}
                   />
                 </label>
                 <label>
@@ -602,9 +616,7 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
                   <DraftInput
                     initial={model.apiKeyEnv ?? ''}
                     placeholder="INTERNAL_MODEL_API_KEY"
-                    onSave={(v) =>
-                      void patchJson(`/api/models/${model.id}`, { apiKeyEnv: v }).then(onChanged)
-                    }
+                    onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { apiKeyEnv: v }))}
                   />
                 </label>
               </>
@@ -619,6 +631,10 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
 function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
   const t = useT();
   const [message, setMessage] = useState('');
+  // Bumped after config import so every editor remounts with imported data;
+  // otherwise local drafts keep pre-import values and Save would overwrite
+  // the imported configuration with stale data.
+  const [configVersion, setConfigVersion] = useState(0);
   const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
   const nextFloor = (floors[floors.length - 1] ?? 0) + 1;
 
@@ -633,8 +649,13 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
   };
 
   const exportConfig = async () => {
-    const res = await fetch('/api/config/export');
-    const data = await res.json();
+    let data: unknown;
+    try {
+      data = await fetchExport();
+    } catch (err) {
+      setMessage(String(err instanceof Error ? err.message : err));
+      return;
+    }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -646,7 +667,10 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
 
   const importConfig = async (file: File) => {
     const text = await file.text();
-    await run(() => postJson('/api/config/import', JSON.parse(text)), t.imported);
+    await run(async () => {
+      await postJson('/api/config/import', JSON.parse(text));
+      setConfigVersion((v) => v + 1);
+    }, t.imported);
   };
 
   return (
@@ -672,15 +696,15 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
 
       <h3>{t.departments(state.departments.length, floors.length)}</h3>
       {state.departments.map((dept) => (
-        <DepartmentEditor key={dept.id} state={state} dept={dept} run={run} />
+        <DepartmentEditor key={`${configVersion}:${dept.id}`} state={state} dept={dept} run={run} />
       ))}
-      <NewDepartment nextFloor={nextFloor} run={run} />
+      <NewDepartment key={`new-dept-${configVersion}`} nextFloor={nextFloor} run={run} />
 
       <h3>{t.employees(state.employees.length)}</h3>
       {state.employees.map((employee) => (
-        <EmployeeEditor key={employee.id} state={state} employee={employee} run={run} />
+        <EmployeeEditor key={`${configVersion}:${employee.id}`} state={state} employee={employee} run={run} />
       ))}
-      <NewEmployee state={state} run={run} />
+      <NewEmployee key={`new-emp-${configVersion}`} state={state} run={run} />
     </main>
   );
 }
@@ -741,15 +765,7 @@ function DepartmentEditor({ state, dept, run }: { state: OfficeState; dept: Depa
           {t.save}
         </button>
         <button
-          onClick={() =>
-            void run(
-              () =>
-                fetch(`/api/departments/${dept.id}`, { method: 'DELETE' }).then(async (r) => {
-                  if (!r.ok) throw new Error(((await r.json()) as { error: string }).error);
-                }),
-              t.deptDeleted(dept.name),
-            )
-          }
+          onClick={() => void run(() => deleteJson(`/api/departments/${dept.id}`), t.deptDeleted(dept.name))}
         >
           {t.deleteDept}
         </button>
@@ -909,13 +925,7 @@ function EmployeeEditor({ state, employee, run }: { state: OfficeState; employee
         </button>
         <button
           onClick={() =>
-            void run(
-              () =>
-                fetch(`/api/employees/${employee.id}`, { method: 'DELETE' }).then(async (r) => {
-                  if (!r.ok) throw new Error(((await r.json()) as { error: string }).error);
-                }),
-              t.employeeDeleted(employee.name),
-            )
+            void run(() => deleteJson(`/api/employees/${employee.id}`), t.employeeDeleted(employee.name))
           }
         >
           {t.deleteEmployee}

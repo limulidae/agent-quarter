@@ -68,6 +68,8 @@ const en = {
   endpoint: 'Endpoint (local only)',
   keyEnv: 'API key environment variable name',
   internal: 'internal',
+  internalUnconfigured:
+    'Not configured: set the exact internal model name. Dispatch is blocked until then (an empty name would fall back to the runtime default, which may be external).',
   orgSettings: 'Organization settings',
   orgHint:
     'Floors, departments, and who sits where are configured here and stored locally in data/. The org chart and 3D office update live. Floors come from each department’s floor field: set a department to a new floor number to open a new floor.',
@@ -191,6 +193,8 @@ const zh: Messages = {
   endpoint: 'Endpoint（本機設定）',
   keyEnv: '金鑰環境變數名稱',
   internal: '內部',
+  internalUnconfigured:
+    '尚未設定：請填公司內部 model 的確切名稱。設定前派工會被擋下（空名稱會落到 runtime 預設，可能是外部 model）。',
   orgSettings: '組織設定',
   orgHint:
     '幾層樓、幾個部門、誰在哪個部門，都在這裡設定，存進本機 data/，組織圖和 3D 辦公室即時反映。樓層由部門的樓層欄位決定：把部門設到新的樓層數字，就等於開新樓層。',

@@ -1,13 +1,25 @@
 {
   "adapters": {
-    "antigravity": { "args": ["-p", "{prompt}"], "command": "agy", "timeoutMs": 300000 },
+    "antigravity": {
+      "args": ["-p", "{prompt}"],
+      "command": "agy",
+      "timeoutMs": 300000
+    },
     "claude-code": {
       "args": ["-p", "{prompt}", "--model", "{model}"],
       "command": "claude",
       "timeoutMs": 300000
     },
-    "cursor": { "args": ["-p", "{prompt}"], "command": "cursor-agent", "timeoutMs": 300000 },
-    "gemini": { "args": ["-p", "{prompt}", "--model", "{model}"], "command": "gemini", "timeoutMs": 300000 },
+    "cursor": {
+      "args": ["-p", "{prompt}"],
+      "command": "cursor-agent",
+      "timeoutMs": 300000
+    },
+    "gemini": {
+      "args": ["-p", "{prompt}", "--model", "{model}"],
+      "command": "gemini",
+      "timeoutMs": 300000
+    },
     "opencode": {
       "args": ["run", "{prompt}", "--model", "{model}"],
       "command": "opencode",
@@ -15,5 +27,10 @@
     }
   },
   "port": 4600,
-  "workspaces": []
+  "workspaces": [],
+  "allowedHosts": [],
+  "allowedOrigins": [],
+  "draftAdapters": {},
+  "acknowledgeDraftRisk": [],
+  "draftUseEmployeeWorkspace": false
 }

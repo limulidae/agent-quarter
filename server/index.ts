@@ -8,16 +8,35 @@ import { loadConfig } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
+import { validateOriginHost } from './security.js';
+import { internalModelConfigError } from './routing.js';
 import type { Department, Employee, ModelConfig, OfficeState } from '../shared/types.js';
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
 const app = Fastify({ logger: false });
 
-// Optional local token; the server only ever binds 127.0.0.1.
+// Cross-site / DNS-rebinding guard for every API route, including the
+// WebSocket upgrade: a malicious webpage must not read state or approve
+// tasks through the user's browser. Runs before the token check and also
+// when no AQ_TOKEN is configured.
 app.addHook('onRequest', async (req, reply) => {
-  if (!config.token) return;
   if (!req.url.startsWith('/api/')) return;
+  const verdict = validateOriginHost(
+    { host: req.headers.host, origin: req.headers.origin },
+    {
+      port: config.port,
+      allowedHosts: config.allowedHosts,
+      allowedOrigins: config.allowedOrigins,
+      devMode: config.devMode,
+    },
+  );
+  if (!verdict.ok) {
+    await reply.code(403).send({ error: verdict.reason });
+    return;
+  }
+  // Optional local token; the server only ever binds 127.0.0.1.
+  if (!config.token) return;
   const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
   if (header !== `Bearer ${config.token}` && query !== config.token) {
@@ -212,8 +231,11 @@ app.delete('/api/employees/:id', async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const employee = store.state.employees.find((e) => e.id === id);
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
-  if (employee.status === 'working') {
-    return reply.code(400).send({ error: 'Employee is running a task and cannot be deleted' });
+  if (
+    employee.status === 'working' ||
+    store.state.tasks.some((t) => t.employeeId === id && (t.status === 'queued' || t.status === 'running'))
+  ) {
+    return reply.code(400).send({ error: 'Employee has queued/running tasks and cannot be deleted' });
   }
   // Direct reports move up to the deleted employee's manager.
   for (const e of store.state.employees) {
@@ -284,11 +306,23 @@ app.patch('/api/models/:id', async (req, reply) => {
   const model = store.state.models.find((m) => m.id === (req.params as { id: string }).id);
   if (!model) return reply.code(404).send({ error: 'Model not found' });
   const body = req.body as Partial<ModelConfig>;
-  // Endpoint/model name are local settings stored in data/ (gitignored), never in the repo.
+  // Validate the resulting entry before mutating: an internal model must
+  // never be cleared back to an empty model name (CLI default fallback may
+  // be external), and marking a model internal requires it to be configured.
+  const next: ModelConfig = { ...model };
   for (const key of ['name', 'model', 'endpoint', 'apiKeyEnv'] as const) {
-    if (body[key] !== undefined) Object.assign(model, { [key]: body[key] });
+    if (body[key] !== undefined) Object.assign(next, { [key]: body[key] });
   }
-  if (body.internal !== undefined) model.internal = body.internal;
+  if (body.internal !== undefined) next.internal = body.internal;
+  const clearingInternal =
+    model.internal && next.internal && body.model !== undefined && !String(body.model).trim();
+  const markingInternal = body.internal === true && !model.internal;
+  if (clearingInternal || markingInternal) {
+    const configError = internalModelConfigError(next);
+    if (configError) return reply.code(400).send({ error: configError });
+  }
+  // Endpoint/model name are local settings stored in data/ (gitignored), never in the repo.
+  Object.assign(model, next);
   store.audit('model.updated', `Model "${model.name}" settings updated`);
   store.save();
   return model;

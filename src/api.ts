@@ -1,8 +1,10 @@
 import type { OfficeState, Task } from '../shared/types';
 
 const token = new URLSearchParams(location.search).get('token') ?? '';
-const headers = (): Record<string, string> => ({
-  'content-type': 'application/json',
+// Only declare a JSON body when there is one: Fastify rejects
+// `content-type: application/json` with an empty body (DELETE/GET).
+const headers = (hasBody = false): Record<string, string> => ({
+  ...(hasBody ? { 'content-type': 'application/json' } : {}),
   ...(token ? { authorization: `Bearer ${token}` } : {}),
 });
 
@@ -13,16 +15,34 @@ export async function fetchState(): Promise<OfficeState> {
 }
 
 export async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'POST', headers: headers(), body: JSON.stringify(body) });
+  const res = await fetch(path, { method: 'POST', headers: headers(true), body: JSON.stringify(body) });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
   return data;
 }
 
 export async function patchJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'PATCH', headers: headers(), body: JSON.stringify(body) });
+  const res = await fetch(path, { method: 'PATCH', headers: headers(true), body: JSON.stringify(body) });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
+  return data;
+}
+
+/**
+ * Every API request goes through these helpers so AQ_TOKEN is always sent.
+ * (Export and DELETE previously used bare fetch and failed in token mode.)
+ */
+export async function deleteJson<T>(path: string): Promise<T> {
+  const res = await fetch(path, { method: 'DELETE', headers: headers() });
+  const data = (await res.json()) as T & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
+  return data;
+}
+
+export async function fetchExport(): Promise<unknown> {
+  const res = await fetch('/api/config/export', { headers: headers() });
+  const data = (await res.json()) as { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `export ${res.status}`);
   return data;
 }
 
