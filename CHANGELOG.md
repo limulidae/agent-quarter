@@ -84,6 +84,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   npm-installed CLIs (`gemini.cmd`, etc.) resolve and quote correctly on
   Windows; POSIX behavior is unchanged.
 
+### Changed
+
+- **Office page brought up to prototype polish**: header stat pills
+  (floors/departments/employees/working/pending approvals, pending pill
+  jumps to Approvals), polished tab bar, floor switcher cards
+  (whole-building + per-floor with department color dots, working counts,
+  and awaiting-approval badges), and employee search that jumps to their
+  seat. The 3D building gained department-color signs, furniture in every
+  pod (glass partitions, bookshelf, whiteboard, pendant lamps, sofa,
+  plants), desk accessories, a glass elevator tower with moving cabin,
+  corner pillars, window walls, skyline, ground with trees, roof sign,
+  and a pulsing selected-employee ring. Camera preservation across live
+  updates is unchanged.
+- **Org chart is a real tree**: boss root card at top center with elbow
+  connector lines down to chief of staff, department leads, and staff.
+  Cards show avatar, name, title, department color + floor, model, and live
+  status; leads are visually distinct. Drag to pan, wheel/button zoom,
+  fit-to-view, collapse/expand subtrees, and search highlighting are built
+  in; clicking a card still jumps to the employee's 3D seat. Fixed the
+  duplicated boss label in Traditional Chinese.
+- **Organization settings redesigned as a compact admin page**: sticky
+  toolbar (add department/employee, export/import), department card grid
+  with floor filter chips and search, and a paginated employee table
+  grouped by department with department filter and search. Editing happens
+  in a slide-in drawer instead of a long page of expanded forms, so the
+  overview fits on screen without endless scrolling. All CRUD behavior,
+  delete guards, import refresh, and draft preservation across live
+  WebSocket updates are unchanged.
+
 ### Added
 
 - **WebSocket live updates**: the server pushes state changes over

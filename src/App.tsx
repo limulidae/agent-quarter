@@ -1,4 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Department, Employee, OfficeState, Task } from '../shared/types';
 import { deleteJson, fetchExport, fetchState, patchJson, postJson, subscribeState } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
@@ -104,9 +114,24 @@ export default function App() {
     <LocaleContext.Provider value={t}>
       <div className="app">
         <header>
-          <div>
+          <div className="brand">
             <h1>Agent Quarter</h1>
             <p>{t.subtitle(state.departments.length, floors.length, state.employees.length)}</p>
+            <div className="stat-pills">
+              <span className="stat-pill">🏢 {t.statFloors(floors.length)}</span>
+              <span className="stat-pill">🧩 {t.statDepartments(state.departments.length)}</span>
+              <span className="stat-pill">👥 {t.statEmployees(state.employees.length)}</span>
+              <span className="stat-pill working">
+                <span className="dot working" />
+                {t.statWorking(state.employees.filter((e) => e.status === 'working').length)}
+              </span>
+              <button
+                className={`stat-pill pending${pendingApprovals > 0 ? ' alert' : ''}`}
+                onClick={() => setTab('approvals')}
+              >
+                ⏳ {t.statPending(pendingApprovals)}
+              </button>
+            </div>
           </div>
           <nav>
             {(
@@ -142,20 +167,57 @@ export default function App() {
         {tab === 'office' && (
           <main className="office-layout">
             <section className="office-main">
-              <div className="floor-switcher">
-                <button className={floor === 'all' ? 'active' : ''} onClick={() => setFloor('all')}>
-                  {t.allFloors}
+              <div className="floor-cards">
+                <button
+                  className={`floor-card whole${floor === 'all' ? ' active' : ''}`}
+                  onClick={() => setFloor('all')}
+                >
+                  <span className="floor-card-title">🏢 {t.allFloors}</span>
+                  <span className="floor-card-meta">
+                    {t.statFloors(floors.length)} · {t.statDepartments(state.departments.length)} ·{' '}
+                    {t.floorWorking(state.employees.filter((e) => e.status === 'working').length)}
+                  </span>
+                  <span className="floor-card-dots">
+                    {state.departments.map((d) => (
+                      <span key={d.id} className="dept-dot" style={{ background: d.color }} title={d.name} />
+                    ))}
+                  </span>
                 </button>
                 {floors.map((f) => {
-                  const waiting = state.employees.filter(
-                    (e) => deptOf(e)?.floor === f && e.status === 'waiting',
-                  ).length;
+                  const floorDepts = state.departments.filter((d) => d.floor === f);
+                  const floorEmployees = state.employees.filter((e) => deptOf(e)?.floor === f);
+                  const working = floorEmployees.filter((e) => e.status === 'working').length;
+                  const waiting = floorEmployees.filter((e) => e.status === 'waiting').length;
                   return (
-                    <button key={f} className={floor === f ? 'active' : ''} onClick={() => setFloor(f)}>
-                      {f}F{waiting > 0 && <span className="badge">{waiting}</span>}
+                    <button
+                      key={f}
+                      className={`floor-card${floor === f ? ' active' : ''}`}
+                      onClick={() => setFloor(f)}
+                    >
+                      <span className="floor-card-title">
+                        {f}F{waiting > 0 && <span className="badge">{waiting}</span>}
+                      </span>
+                      <span className="floor-card-meta">{floorDepts.map((d) => d.name).join(' · ')}</span>
+                      <span className="floor-card-meta">
+                        {t.floorWorking(working)}
+                        {waiting > 0 ? ` · ${t.floorWaiting(waiting)}` : ''}
+                      </span>
+                      <span className="floor-card-dots">
+                        {floorDepts.map((d) => (
+                          <span
+                            key={d.id}
+                            className="dept-dot"
+                            style={{ background: d.color }}
+                            title={d.name}
+                          />
+                        ))}
+                      </span>
                     </button>
                   );
                 })}
+              </div>
+              <div className="office-tools">
+                <EmployeeSearch state={state} onPick={jumpToEmployee} />
                 <span className="hint">{t.officeHint}</span>
               </div>
               <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
@@ -211,9 +273,9 @@ export default function App() {
         )}
 
         {tab === 'org' && (
-          <main className="panel">
+          <main className="panel org-panel">
             <h2>{t.orgChart}</h2>
-            <OrgTree state={state} managerId={null} depth={0} onPick={jumpToEmployee} modelName={modelName} />
+            <OrgChart state={state} onPick={jumpToEmployee} modelName={modelName} />
           </main>
         )}
 
@@ -313,6 +375,64 @@ export default function App() {
         {tab === 'settings' && <SettingsPanel state={state} onChanged={refresh} />}
       </div>
     </LocaleContext.Provider>
+  );
+}
+
+function EmployeeSearch({ state, onPick }: { state: OfficeState; onPick: (employee: Employee) => void }) {
+  const t = useT();
+  const [query, setQuery] = useState('');
+  const [open, setOpen] = useState(false);
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? state.employees
+        .filter((e) => {
+          const dept = state.departments.find((d) => d.id === e.departmentId);
+          return `${e.name} ${e.title} ${dept?.name ?? ''}`.toLowerCase().includes(q);
+        })
+        .slice(0, 6)
+    : [];
+  const pick = (employee: Employee) => {
+    onPick(employee);
+    setQuery('');
+    setOpen(false);
+  };
+  return (
+    <div className="employee-search">
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          setOpen(true);
+        }}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setTimeout(() => setOpen(false), 150)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && results[0]) pick(results[0]);
+          if (e.key === 'Escape') setOpen(false);
+        }}
+        placeholder={t.searchSeat}
+        aria-label={t.searchSeat}
+      />
+      {open && results.length > 0 && (
+        <ul className="search-results">
+          {results.map((employee) => {
+            const dept = state.departments.find((d) => d.id === employee.departmentId);
+            return (
+              <li key={employee.id}>
+                <button onMouseDown={(e) => e.preventDefault()} onClick={() => pick(employee)}>
+                  <span className={`dot ${employee.status}`} />
+                  <strong>{employee.name}</strong>
+                  <span>
+                    {employee.title} · {dept?.name} {dept ? `${dept.floor}F` : ''}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -486,55 +606,382 @@ function TaskList({ state, modelName }: { state: OfficeState; modelName: (id: st
   );
 }
 
-function OrgTree({
+const ORG_NODE_W = 204;
+const ORG_NODE_H = 92;
+const ORG_H_GAP = 26;
+const ORG_V_GAP = 56;
+const BOSS_ID = '__boss__';
+
+interface OrgNodeLayout {
+  id: string;
+  employee: Employee | null; // null = boss root
+  x: number;
+  y: number;
+  childIds: string[];
+  subtreeReports: number;
+}
+
+/**
+ * Real tree org chart: boss root at top center, elbow connectors down to
+ * chief of staff, department leads, and staff. Layout assigns each subtree
+ * a horizontal slot proportional to its leaf count; the viewport supports
+ * drag-to-pan, wheel/button zoom, fit-to-view, collapse/expand, and
+ * search highlighting. Clicking a card jumps to the employee's 3D seat.
+ */
+function OrgChart({
   state,
-  managerId,
-  depth,
   onPick,
   modelName,
 }: {
   state: OfficeState;
-  managerId: string | null;
-  depth: number;
   onPick: (e: Employee) => void;
   modelName: (id: string | null) => string;
 }) {
   const t = useT();
-  const reports = state.employees.filter((e) => e.managerId === managerId);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [query, setQuery] = useState('');
+  const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const dragRef = useRef<{
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const fittedRef = useRef(false);
+
+  const { nodes, edges, width, height } = useMemo(() => {
+    const byId = new Map(state.employees.map((e) => [e.id, e]));
+    const children = new Map<string, Employee[]>();
+    for (const e of state.employees) {
+      const parent = e.managerId && byId.has(e.managerId) && e.managerId !== e.id ? e.managerId : BOSS_ID;
+      const list = children.get(parent) ?? [];
+      list.push(e);
+      children.set(parent, list);
+    }
+    for (const list of children.values()) {
+      list.sort((a, b) => Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name));
+    }
+    const reportCount = (id: string): number =>
+      (children.get(id) ?? []).reduce((sum, c) => sum + 1 + reportCount(c.id), 0);
+
+    const layout = new Map<string, OrgNodeLayout>();
+    const edgeList: { from: string; to: string }[] = [];
+    const depthTracker = { max: 0 };
+
+    // Returns subtree width in px; positions node centered over children.
+    const place = (id: string, employee: Employee | null, left: number, depth: number): number => {
+      depthTracker.max = Math.max(depthTracker.max, depth);
+      const kids = collapsed.has(id) ? [] : (children.get(id) ?? []);
+      let subtreeWidth = ORG_NODE_W;
+      const childCenters: number[] = [];
+      if (kids.length > 0) {
+        let cursor = left;
+        for (const kid of kids) {
+          const w = place(kid.id, kid, cursor, depth + 1);
+          const kidNode = layout.get(kid.id);
+          if (kidNode) childCenters.push(kidNode.x + ORG_NODE_W / 2);
+          edgeList.push({ from: id, to: kid.id });
+          cursor += w + ORG_H_GAP;
+        }
+        subtreeWidth = Math.max(ORG_NODE_W, cursor - ORG_H_GAP - left);
+      }
+      const center =
+        childCenters.length > 0
+          ? (childCenters[0] + childCenters[childCenters.length - 1]) / 2
+          : left + subtreeWidth / 2;
+      layout.set(id, {
+        id,
+        employee,
+        x: center - ORG_NODE_W / 2,
+        y: depth * (ORG_NODE_H + ORG_V_GAP),
+        childIds: (children.get(id) ?? []).map((c) => c.id),
+        subtreeReports: reportCount(id),
+      });
+      return subtreeWidth;
+    };
+
+    const totalWidth = place(BOSS_ID, null, 0, 0);
+    return {
+      nodes: [...layout.values()],
+      edges: edgeList,
+      width: totalWidth,
+      height: (depthTracker.max + 1) * ORG_NODE_H + depthTracker.max * ORG_V_GAP,
+    };
+  }, [state.employees, collapsed]);
+
+  const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
+
+  const fit = useCallback(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const scale = Math.min(
+      1,
+      (vp.clientWidth - 32) / Math.max(width, 1),
+      (vp.clientHeight - 32) / Math.max(height, 1),
+    );
+    setTransform({
+      scale: Math.max(scale, 0.15),
+      x: (vp.clientWidth - width * scale) / 2,
+      y: 16,
+    });
+  }, [width, height]);
+
+  // Fit once on first layout; live status pushes must not reset the view.
+  useEffect(() => {
+    if (!fittedRef.current && width > 0) {
+      fittedRef.current = true;
+      fit();
+    }
+  }, [fit, width]);
+
+  const zoomBy = (factor: number) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    setTransform((prev) => {
+      const scale = Math.min(1.6, Math.max(0.15, prev.scale * factor));
+      const cx = vp.clientWidth / 2;
+      const cy = vp.clientHeight / 2;
+      return {
+        scale,
+        x: cx - ((cx - prev.x) / prev.scale) * scale,
+        y: cy - ((cy - prev.y) / prev.scale) * scale,
+      };
+    });
+  };
+
+  const centerOn = useCallback((node: OrgNodeLayout) => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    setTransform((prev) => ({
+      ...prev,
+      x: vp.clientWidth / 2 - (node.x + ORG_NODE_W / 2) * prev.scale,
+      y: vp.clientHeight / 2 - (node.y + ORG_NODE_H / 2) * prev.scale,
+    }));
+  }, []);
+
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(() => {
+    if (!q) return null;
+    const set = new Set<string>();
+    for (const e of state.employees) {
+      const dept = state.departments.find((d) => d.id === e.departmentId);
+      if (`${e.name} ${e.title} ${dept?.name ?? ''}`.toLowerCase().includes(q)) set.add(e.id);
+    }
+    return set;
+  }, [q, state.employees, state.departments]);
+
+  const onSearchEnter = () => {
+    if (!matches || matches.size === 0) return;
+    const first = nodes.find((n) => matches.has(n.id));
+    if (first) centerOn(first);
+  };
+
+  const toggleCollapse = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+
   return (
-    <ul className="org" style={{ marginLeft: depth * 28 }}>
-      {depth === 0 && (
-        <li>
-          <div className="org-node boss">
-            <strong>{t.boss}</strong>
-            <span>{t.owner}</span>
-          </div>
-          <OrgTree state={state} managerId={null} depth={1} onPick={onPick} modelName={modelName} />
-        </li>
-      )}
-      {depth > 0 &&
-        reports.map((employee) => {
-          const dept = state.departments.find((d) => d.id === employee.departmentId);
-          return (
-            <li key={employee.id}>
-              <button className="org-node" onClick={() => onPick(employee)}>
-                <span className={`dot ${employee.status}`} />
-                <strong>{employee.name}</strong>
-                <span>
-                  {employee.title} · {dept?.name} {dept?.floor}F · {modelName(employee.defaultModelId)}
+    <div className="org-chart-wrap">
+      <div className="org-toolbar">
+        <input
+          className="search-input"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') onSearchEnter();
+          }}
+          placeholder={t.searchEmployee}
+          aria-label={t.searchEmployee}
+        />
+        {matches && <span className="hint">{t.matchesCount(matches.size)}</span>}
+        <span className="toolbar-spacer" />
+        <span className="hint org-hint">{t.orgChartHint}</span>
+        <div className="zoom-controls">
+          <button onClick={() => zoomBy(1 / 1.2)} aria-label={t.zoomOut} title={t.zoomOut}>
+            −
+          </button>
+          <span className="zoom-level">{Math.round(transform.scale * 100)}%</span>
+          <button onClick={() => zoomBy(1.2)} aria-label={t.zoomIn} title={t.zoomIn}>
+            +
+          </button>
+          <button onClick={fit}>{t.fitView}</button>
+        </div>
+      </div>
+      <div
+        ref={viewportRef}
+        className="org-viewport"
+        onPointerDown={(e) => {
+          dragRef.current = {
+            startX: e.clientX,
+            startY: e.clientY,
+            origX: transform.x,
+            origY: transform.y,
+            moved: false,
+          };
+          (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={(e) => {
+          const drag = dragRef.current;
+          if (!drag) return;
+          const dx = e.clientX - drag.startX;
+          const dy = e.clientY - drag.startY;
+          if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+          if (drag.moved) setTransform((prev) => ({ ...prev, x: drag.origX + dx, y: drag.origY + dy }));
+        }}
+        onPointerUp={() => {
+          // Keep `moved` readable by the click handler that fires next.
+          setTimeout(() => {
+            dragRef.current = null;
+          }, 0);
+        }}
+        onWheel={(e) => {
+          const vp = viewportRef.current;
+          if (!vp) return;
+          const rect = vp.getBoundingClientRect();
+          const px = e.clientX - rect.left;
+          const py = e.clientY - rect.top;
+          setTransform((prev) => {
+            const scale = Math.min(1.6, Math.max(0.15, prev.scale * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+            return {
+              scale,
+              x: px - ((px - prev.x) / prev.scale) * scale,
+              y: py - ((py - prev.y) / prev.scale) * scale,
+            };
+          });
+        }}
+      >
+        <div
+          className="org-canvas"
+          style={{
+            width,
+            height,
+            transform: `translate(${transform.x}px, ${transform.y}px) scale(${transform.scale})`,
+          }}
+        >
+          <svg className="org-edges" width={width} height={height} aria-hidden="true">
+            {edges.map((edge) => {
+              const from = nodeById.get(edge.from);
+              const to = nodeById.get(edge.to);
+              if (!from || !to) return null;
+              const x1 = from.x + ORG_NODE_W / 2;
+              const y1 = from.y + ORG_NODE_H;
+              const x2 = to.x + ORG_NODE_W / 2;
+              const y2 = to.y;
+              const midY = y1 + ORG_V_GAP / 2;
+              return (
+                <path
+                  key={`${edge.from}-${edge.to}`}
+                  d={`M ${x1} ${y1} V ${midY} H ${x2} V ${y2}`}
+                  fill="none"
+                  stroke="#b9c4ae"
+                  strokeWidth={2}
+                />
+              );
+            })}
+          </svg>
+          {nodes.map((node) => {
+            const employee = node.employee;
+            if (!employee) {
+              return (
+                <div
+                  key={node.id}
+                  className="org-card boss-card"
+                  style={{ left: node.x, top: node.y, width: ORG_NODE_W, height: ORG_NODE_H }}
+                >
+                  <span className="org-avatar boss-avatar">{t.boss.slice(0, 1)}</span>
+                  <div className="org-card-main">
+                    <strong>{t.boss}</strong>
+                    <span>{t.owner}</span>
+                    <small>{t.reportsCount(node.subtreeReports)}</small>
+                  </div>
+                  {node.childIds.length > 0 && (
+                    <button
+                      className="collapse-btn"
+                      aria-label={collapsed.has(node.id) ? t.expandTeam : t.collapseTeam}
+                      title={collapsed.has(node.id) ? t.expandTeam : t.collapseTeam}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleCollapse(node.id);
+                      }}
+                      onPointerDown={(e) => e.stopPropagation()}
+                    >
+                      {collapsed.has(node.id) ? `+${node.subtreeReports}` : '−'}
+                    </button>
+                  )}
+                </div>
+              );
+            }
+            const dept = state.departments.find((d) => d.id === employee.departmentId);
+            const dimmed = matches !== null && !matches.has(employee.id);
+            const highlighted = matches !== null && matches.has(employee.id);
+            return (
+              <div
+                key={node.id}
+                className={`org-card${employee.isLead ? ' lead-card' : ''}${dimmed ? ' dimmed' : ''}${highlighted ? ' highlighted' : ''}`}
+                style={{
+                  left: node.x,
+                  top: node.y,
+                  width: ORG_NODE_W,
+                  height: ORG_NODE_H,
+                  borderTopColor: dept?.color ?? 'var(--line)',
+                }}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  if (!dragRef.current?.moved) onPick(employee);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    onPick(employee);
+                  }
+                }}
+              >
+                <span className="org-avatar" style={{ background: employee.color }}>
+                  {employee.name.slice(0, 1)}
+                  <span
+                    className={`dot org-status ${employee.status}`}
+                    title={statusLabel(t, employee.status)}
+                  />
                 </span>
-              </button>
-              <OrgTree
-                state={state}
-                managerId={employee.id}
-                depth={depth + 1}
-                onPick={onPick}
-                modelName={modelName}
-              />
-            </li>
-          );
-        })}
-    </ul>
+                <div className="org-card-main">
+                  <strong>
+                    {employee.name}
+                    {employee.isLead && <span className="lead-badge">{t.lead}</span>}
+                  </strong>
+                  <span>{employee.title}</span>
+                  <small>
+                    <span className="dept-dot" style={{ background: dept?.color ?? '#ccc' }} />
+                    {dept?.name ?? '—'} {dept ? `${dept.floor}F` : ''} · {modelName(employee.defaultModelId)}
+                  </small>
+                </div>
+                {node.childIds.length > 0 && (
+                  <button
+                    className="collapse-btn"
+                    aria-label={collapsed.has(node.id) ? t.expandTeam : t.collapseTeam}
+                    title={collapsed.has(node.id) ? t.expandTeam : t.collapseTeam}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleCollapse(node.id);
+                    }}
+                    onPointerDown={(e) => e.stopPropagation()}
+                  >
+                    {collapsed.has(node.id) ? `+${node.subtreeReports}` : '−'}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -629,23 +1076,47 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
   );
 }
 
+type RunFn = (fn: () => Promise<unknown>, ok: string) => Promise<boolean>;
+
+type DrawerState = { kind: 'department' | 'employee'; id: string | null } | null;
+
+const EMPLOYEE_PAGE_SIZE = 10;
+
 function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
   const t = useT();
-  const [message, setMessage] = useState('');
-  // Bumped after config import so every editor remounts with imported data;
-  // otherwise local drafts keep pre-import values and Save would overwrite
-  // the imported configuration with stale data.
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  // Bumped after config import so any open editor remounts with imported
+  // data; otherwise local drafts keep pre-import values and Save would
+  // overwrite the imported configuration with stale data.
   const [configVersion, setConfigVersion] = useState(0);
-  const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
-  const nextFloor = (floors[floors.length - 1] ?? 0) + 1;
+  const [drawer, setDrawer] = useState<DrawerState>(null);
+  const [deptQuery, setDeptQuery] = useState('');
+  const [deptFloor, setDeptFloor] = useState<number | 'all'>('all');
+  const [empQuery, setEmpQuery] = useState('');
+  const [empDept, setEmpDept] = useState<string>('all');
+  const [empPage, setEmpPage] = useState(0);
 
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const floors = useMemo(
+    () => [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b),
+    [state.departments],
+  );
+  const nextFloor = (floors[floors.length - 1] ?? 0) + 1;
+  const deptById = useMemo(() => new Map(state.departments.map((d) => [d.id, d])), [state.departments]);
+  const empById = useMemo(() => new Map(state.employees.map((e) => [e.id, e])), [state.employees]);
+  const modelName = useCallback(
+    (id: string | null) => state.models.find((m) => m.id === id)?.name ?? id ?? '—',
+    [state.models],
+  );
+
+  const run: RunFn = async (fn, ok) => {
     try {
       await fn();
-      setMessage(ok);
+      setMessage({ text: ok, error: false });
       await onChanged();
+      return true;
     } catch (err) {
-      setMessage(String(err instanceof Error ? err.message : err));
+      setMessage({ text: String(err instanceof Error ? err.message : err), error: true });
+      return false;
     }
   };
 
@@ -654,7 +1125,7 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
     try {
       data = await fetchExport();
     } catch (err) {
-      setMessage(String(err instanceof Error ? err.message : err));
+      setMessage({ text: String(err instanceof Error ? err.message : err), error: true });
       return;
     }
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -674,12 +1145,73 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
     }, t.imported);
   };
 
+  const visibleDepartments = useMemo(() => {
+    const q = deptQuery.trim().toLowerCase();
+    return state.departments
+      .filter((d) => deptFloor === 'all' || d.floor === deptFloor)
+      .filter((d) => {
+        if (!q) return true;
+        const memberNames = state.employees
+          .filter((e) => e.departmentId === d.id)
+          .map((e) => e.name)
+          .join(' ');
+        return `${d.name} ${d.description} ${memberNames}`.toLowerCase().includes(q);
+      })
+      .sort((a, b) => a.floor - b.floor || a.name.localeCompare(b.name));
+  }, [state.departments, state.employees, deptQuery, deptFloor]);
+
+  const visibleEmployees = useMemo(() => {
+    const q = empQuery.trim().toLowerCase();
+    return state.employees
+      .filter((e) => empDept === 'all' || e.departmentId === empDept)
+      .filter((e) => {
+        if (!q) return true;
+        const dept = deptById.get(e.departmentId);
+        const manager = e.managerId ? empById.get(e.managerId) : undefined;
+        return `${e.name} ${e.title} ${dept?.name ?? ''} ${manager?.name ?? ''} ${modelName(e.defaultModelId)}`
+          .toLowerCase()
+          .includes(q);
+      })
+      .sort((a, b) => {
+        const da = deptById.get(a.departmentId);
+        const db = deptById.get(b.departmentId);
+        return (
+          (da?.floor ?? 0) - (db?.floor ?? 0) ||
+          (da?.name ?? '').localeCompare(db?.name ?? '') ||
+          a.name.localeCompare(b.name)
+        );
+      });
+  }, [state.employees, empQuery, empDept, deptById, empById, modelName]);
+
+  const pageCount = Math.max(1, Math.ceil(visibleEmployees.length / EMPLOYEE_PAGE_SIZE));
+  const page = Math.min(empPage, pageCount - 1);
+  const pageEmployees = visibleEmployees.slice(page * EMPLOYEE_PAGE_SIZE, (page + 1) * EMPLOYEE_PAGE_SIZE);
+
+  const drawerDept = drawer?.kind === 'department' && drawer.id ? (deptById.get(drawer.id) ?? null) : null;
+  const drawerEmployee = drawer?.kind === 'employee' && drawer.id ? (empById.get(drawer.id) ?? null) : null;
+
   return (
-    <main className="panel">
-      <h2>{t.orgSettings}</h2>
-      <p className="hint">{t.orgHint}</p>
-      {message && <p className="banner">{message}</p>}
-      <div className="actions">
+    <main className="panel settings-panel">
+      <div className="settings-head">
+        <div>
+          <h2>{t.orgSettings}</h2>
+          <p className="hint">{t.orgHint}</p>
+        </div>
+      </div>
+      {message && !drawer && (
+        <p className={message.error ? 'error banner' : 'banner'} role={message.error ? 'alert' : undefined}>
+          {message.text}
+        </p>
+      )}
+
+      <div className="settings-toolbar">
+        <button className="primary" onClick={() => setDrawer({ kind: 'department', id: null })}>
+          + {t.addDept}
+        </button>
+        <button className="primary" onClick={() => setDrawer({ kind: 'employee', id: null })}>
+          + {t.addEmployee}
+        </button>
+        <span className="toolbar-spacer" />
         <button onClick={() => void exportConfig()}>{t.exportConfig}</button>
         <label className="button-like">
           {t.importConfig}
@@ -690,333 +1222,582 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
             onChange={(e) => {
               const f = e.target.files?.[0];
               if (f) void importConfig(f);
+              e.target.value = '';
             }}
           />
         </label>
       </div>
 
-      <h3>{t.departments(state.departments.length, floors.length)}</h3>
-      {state.departments.map((dept) => (
-        <DepartmentEditor key={`${configVersion}:${dept.id}`} state={state} dept={dept} run={run} />
-      ))}
-      <NewDepartment key={`new-dept-${configVersion}`} nextFloor={nextFloor} run={run} />
+      <section aria-label={t.departments(state.departments.length, floors.length)}>
+        <div className="section-head">
+          <h3>{t.departments(state.departments.length, floors.length)}</h3>
+          <div className="filter-row">
+            <div className="chip-row" role="group" aria-label={t.floor}>
+              <button
+                className={deptFloor === 'all' ? 'chip active' : 'chip'}
+                onClick={() => setDeptFloor('all')}
+              >
+                {t.allFloorsFilter}
+              </button>
+              {floors.map((f) => (
+                <button
+                  key={f}
+                  className={deptFloor === f ? 'chip active' : 'chip'}
+                  onClick={() => setDeptFloor(f)}
+                >
+                  {f}F
+                </button>
+              ))}
+            </div>
+            <input
+              className="search-input"
+              type="search"
+              value={deptQuery}
+              onChange={(e) => setDeptQuery(e.target.value)}
+              placeholder={t.searchDepartments}
+              aria-label={t.searchDepartments}
+            />
+          </div>
+        </div>
+        {visibleDepartments.length === 0 ? (
+          <p className="hint empty-state">{t.noDepartmentsMatch}</p>
+        ) : (
+          <div className="dept-grid">
+            {visibleDepartments.map((dept) => {
+              const members = state.employees.filter((e) => e.departmentId === dept.id);
+              return (
+                <article
+                  key={dept.id}
+                  className="dept-tile"
+                  style={{ borderTopColor: dept.color }}
+                  onClick={() => setDrawer({ kind: 'department', id: dept.id })}
+                >
+                  <div className="row">
+                    <strong className="dept-tile-name">{dept.name}</strong>
+                    <span className="floor-badge">{dept.floor}F</span>
+                  </div>
+                  <p className="dept-tile-desc">{dept.description || '—'}</p>
+                  <div className="dept-tile-meta">
+                    <span>{t.memberCount(members.length)}</span>
+                    {dept.confidentialOnlyInternal && (
+                      <span className="pill awaiting_approval">{t.confidentialBadge}</span>
+                    )}
+                  </div>
+                  <p className="dept-tile-members">{members.map((m) => m.name).join(', ') || t.none}</p>
+                  <button
+                    className="tile-edit"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDrawer({ kind: 'department', id: dept.id });
+                    }}
+                  >
+                    {t.edit}
+                  </button>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
-      <h3>{t.employees(state.employees.length)}</h3>
-      {state.employees.map((employee) => (
-        <EmployeeEditor key={`${configVersion}:${employee.id}`} state={state} employee={employee} run={run} />
-      ))}
-      <NewEmployee key={`new-emp-${configVersion}`} state={state} run={run} />
+      <section aria-label={t.employees(state.employees.length)}>
+        <div className="section-head">
+          <h3>{t.employees(state.employees.length)}</h3>
+          <div className="filter-row">
+            <select
+              className="filter-select"
+              value={empDept}
+              onChange={(e) => {
+                setEmpDept(e.target.value);
+                setEmpPage(0);
+              }}
+              aria-label={t.department}
+            >
+              <option value="all">{t.allDepartments}</option>
+              {state.departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}（{d.floor}F）
+                </option>
+              ))}
+            </select>
+            <input
+              className="search-input"
+              type="search"
+              value={empQuery}
+              onChange={(e) => {
+                setEmpQuery(e.target.value);
+                setEmpPage(0);
+              }}
+              placeholder={t.searchEmployees}
+              aria-label={t.searchEmployees}
+            />
+          </div>
+        </div>
+        {visibleEmployees.length === 0 ? (
+          <p className="hint empty-state">{t.noEmployeesMatch}</p>
+        ) : (
+          <>
+            <div className="table-card">
+              <table className="emp-table">
+                <thead>
+                  <tr>
+                    <th>{t.name}</th>
+                    <th className="col-title">{t.title}</th>
+                    <th>{t.department}</th>
+                    <th className="col-manager">{t.manager}</th>
+                    <th className="col-model">{t.model}</th>
+                    <th>{t.status}</th>
+                    <th className="col-actions">
+                      <span className="sr-only">{t.actions}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {pageEmployees.map((employee, i) => {
+                    const dept = deptById.get(employee.departmentId);
+                    const manager = employee.managerId ? empById.get(employee.managerId) : undefined;
+                    const prevDeptId = i > 0 ? pageEmployees[i - 1].departmentId : null;
+                    return (
+                      <Fragment key={employee.id}>
+                        {employee.departmentId !== prevDeptId && (
+                          <tr key={`group-${employee.departmentId}-${page}`} className="group-row">
+                            <td colSpan={7}>
+                              {dept?.name ?? '—'} <span className="floor-badge">{dept?.floor}F</span>
+                            </td>
+                          </tr>
+                        )}
+                        <tr
+                          className="emp-row"
+                          onClick={() => setDrawer({ kind: 'employee', id: employee.id })}
+                        >
+                          <td className="emp-name">
+                            <span className={`dot ${employee.status}`} />
+                            {employee.name}
+                          </td>
+                          <td className="col-title">{employee.title}</td>
+                          <td>
+                            {dept?.name ?? '—'} <small>{dept ? `${dept.floor}F` : ''}</small>
+                          </td>
+                          <td className="col-manager">{manager?.name ?? t.boss}</td>
+                          <td className="col-model">{modelName(employee.defaultModelId)}</td>
+                          <td>
+                            <span
+                              className={`pill ${employee.status === 'waiting' ? 'awaiting_approval' : employee.status}`}
+                            >
+                              {statusLabel(t, employee.status)}
+                            </span>
+                          </td>
+                          <td className="col-actions">
+                            <button
+                              className="tile-edit"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDrawer({ kind: 'employee', id: employee.id });
+                              }}
+                            >
+                              {t.edit}
+                            </button>
+                          </td>
+                        </tr>
+                      </Fragment>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {pageCount > 1 && (
+              <div className="pagination">
+                <button disabled={page === 0} onClick={() => setEmpPage(page - 1)}>
+                  {t.previousPage}
+                </button>
+                <span className="hint">{t.pageInfo(page + 1, pageCount, visibleEmployees.length)}</span>
+                <button disabled={page >= pageCount - 1} onClick={() => setEmpPage(page + 1)}>
+                  {t.nextPage}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+      </section>
+
+      {drawer?.kind === 'department' && (
+        <Drawer
+          title={drawerDept ? `${t.editDepartment} · ${drawerDept.name}` : t.newDept}
+          onClose={() => setDrawer(null)}
+        >
+          <DepartmentForm
+            key={`${configVersion}:dept:${drawer.id ?? 'new'}`}
+            state={state}
+            dept={drawerDept}
+            nextFloor={nextFloor}
+            run={run}
+            error={message?.error ? message.text : ''}
+            onDone={() => setDrawer(null)}
+            onCancel={() => setDrawer(null)}
+          />
+        </Drawer>
+      )}
+      {drawer?.kind === 'employee' && (
+        <Drawer
+          title={drawerEmployee ? `${t.editEmployee} · ${drawerEmployee.name}` : t.newEmployee}
+          onClose={() => setDrawer(null)}
+        >
+          <EmployeeForm
+            key={`${configVersion}:emp:${drawer.id ?? 'new'}`}
+            state={state}
+            employee={drawerEmployee}
+            run={run}
+            error={message?.error ? message.text : ''}
+            onDone={() => setDrawer(null)}
+            onCancel={() => setDrawer(null)}
+          />
+        </Drawer>
+      )}
     </main>
   );
 }
 
-type RunFn = (fn: () => Promise<unknown>, ok: string) => Promise<void>;
+function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const t = useT();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+    };
+  }, [onClose]);
+  return (
+    <div className="drawer-overlay" onClick={onClose}>
+      <aside
+        className="drawer"
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="drawer-head">
+          <h3>{title}</h3>
+          <button className="link drawer-close" onClick={onClose} aria-label={t.close}>
+            ✕
+          </button>
+        </div>
+        {children}
+      </aside>
+    </div>
+  );
+}
 
 /**
- * Editors hold local draft state initialized from props and deliberately do
- * NOT re-sync from props on live pushes — unsaved typing survives refreshes.
- * After Save, local state already matches the server.
+ * Drawer forms hold local draft state initialized once when opened and
+ * deliberately do NOT re-sync from props on live WebSocket pushes —
+ * unsaved typing survives state updates. Config import bumps
+ * configVersion in the parent, remounting the form with imported data.
  */
-function DepartmentEditor({ state, dept, run }: { state: OfficeState; dept: Department; run: RunFn }) {
+function DepartmentForm({
+  state,
+  dept,
+  nextFloor,
+  run,
+  error,
+  onDone,
+  onCancel,
+}: {
+  state: OfficeState;
+  dept: Department | null;
+  nextFloor: number;
+  run: RunFn;
+  error: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
   const t = useT();
-  const members = state.employees.filter((e) => e.departmentId === dept.id);
-  const [name, setName] = useState(dept.name);
-  const [floor, setFloor] = useState(dept.floor);
-  const [description, setDescription] = useState(dept.description);
-  const [confidential, setConfidential] = useState(dept.confidentialOnlyInternal);
+  const members = dept ? state.employees.filter((e) => e.departmentId === dept.id) : [];
+  const [name, setName] = useState(dept?.name ?? '');
+  const [floor, setFloor] = useState(dept?.floor ?? nextFloor);
+  const [description, setDescription] = useState(dept?.description ?? '');
+  const [confidential, setConfidential] = useState(dept?.confidentialOnlyInternal ?? false);
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (!name.trim() || busy) return;
+    setBusy(true);
+    const ok = dept
+      ? await run(
+          () =>
+            patchJson(`/api/departments/${dept.id}`, {
+              name,
+              floor,
+              description,
+              confidentialOnlyInternal: confidential,
+            }),
+          t.deptUpdated(name, floor),
+        )
+      : await run(
+          () =>
+            postJson('/api/departments', {
+              name,
+              floor,
+              description,
+              confidentialOnlyInternal: confidential,
+            }),
+          t.deptCreated(name, floor),
+        );
+    setBusy(false);
+    if (ok) onDone();
+  };
+
+  const remove = async () => {
+    if (!dept || busy) return;
+    setBusy(true);
+    const ok = await run(() => deleteJson(`/api/departments/${dept.id}`), t.deptDeleted(dept.name));
+    setBusy(false);
+    if (ok) onDone();
+  };
+
   return (
-    <article className="card">
-      <div className="grid3">
+    <form
+      className="drawer-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="drawer-body">
+        {error && (
+          <p className="error banner" role="alert">
+            {error}
+          </p>
+        )}
         <label>
           {t.deptName}
-          <input value={name} onChange={(e) => setName(e.target.value)} />
+          <input
+            autoFocus
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder={t.newDeptPlaceholder}
+          />
         </label>
         <label>
-          {t.floor}
+          {dept ? t.floor : t.floorNewHint}
           <input type="number" min={1} value={floor} onChange={(e) => setFloor(Number(e.target.value))} />
         </label>
         <label>
           {t.description}
-          <input value={description} onChange={(e) => setDescription(e.target.value)} />
+          <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
         </label>
+        <label className="check">
+          <input type="checkbox" checked={confidential} onChange={(e) => setConfidential(e.target.checked)} />
+          {t.confidentialDept}
+        </label>
+        {dept && (
+          <p className="hint">
+            {t.members}（{members.length}）：{members.map((m) => m.name).join(', ') || t.none}
+          </p>
+        )}
       </div>
-      <p className="hint">
-        {t.members}：{members.map((m) => m.name).join(', ') || t.none}
-      </p>
-      <label className="check">
-        <input type="checkbox" checked={confidential} onChange={(e) => setConfidential(e.target.checked)} />
-        {t.confidentialDept}
-      </label>
-      <div className="actions">
-        <button
-          className="primary"
-          onClick={() =>
-            void run(
-              () =>
-                patchJson(`/api/departments/${dept.id}`, {
-                  name,
-                  floor,
-                  description,
-                  confidentialOnlyInternal: confidential,
-                }),
-              t.deptUpdated(name, floor),
-            )
-          }
-        >
-          {t.save}
+      <div className="drawer-foot">
+        {dept && (
+          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+            {t.deleteDept}
+          </button>
+        )}
+        <span className="toolbar-spacer" />
+        <button type="button" disabled={busy} onClick={onCancel}>
+          {t.cancel}
         </button>
-        <button
-          onClick={() => void run(() => deleteJson(`/api/departments/${dept.id}`), t.deptDeleted(dept.name))}
-        >
-          {t.deleteDept}
+        <button type="submit" className="primary" disabled={!name.trim() || busy}>
+          {dept ? t.save : t.addDept}
         </button>
       </div>
-    </article>
+    </form>
   );
 }
 
-function NewDepartment({ nextFloor, run }: { nextFloor: number; run: RunFn }) {
+function EmployeeForm({
+  state,
+  employee,
+  run,
+  error,
+  onDone,
+  onCancel,
+}: {
+  state: OfficeState;
+  employee: Employee | null;
+  run: RunFn;
+  error: string;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
   const t = useT();
-  const [name, setName] = useState('');
-  const [floor, setFloor] = useState(nextFloor);
-  return (
-    <article className="card dashed">
-      <h4>{t.newDept}</h4>
-      <div className="grid3">
-        <label>
-          {t.deptName}
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t.newDeptPlaceholder} />
-        </label>
-        <label>
-          {t.floorNewHint}
-          <input type="number" min={1} value={floor} onChange={(e) => setFloor(Number(e.target.value))} />
-        </label>
-      </div>
-      <button
-        className="primary"
-        disabled={!name.trim()}
-        onClick={() =>
-          void run(() => postJson('/api/departments', { name, floor }), t.deptCreated(name, floor)).then(() =>
-            setName(''),
-          )
-        }
-      >
-        {t.addDept}
-      </button>
-    </article>
+  const [name, setName] = useState(employee?.name ?? '');
+  const [title, setTitle] = useState(employee?.title ?? '');
+  const [departmentId, setDepartmentId] = useState(employee?.departmentId ?? state.departments[0]?.id ?? '');
+  const [managerId, setManagerId] = useState(employee?.managerId ?? '');
+  const [defaultModelId, setDefaultModelId] = useState(employee?.defaultModelId ?? 'mock');
+  const [workspace, setWorkspace] = useState(employee?.workspace ?? '');
+  const [allowed, setAllowed] = useState<string[]>(
+    employee?.allowedModelIds ?? state.models.map((m) => m.id),
   );
-}
-
-function EmployeeEditor({ state, employee, run }: { state: OfficeState; employee: Employee; run: RunFn }) {
-  const t = useT();
-  const [name, setName] = useState(employee.name);
-  const [title, setTitle] = useState(employee.title);
-  const [departmentId, setDepartmentId] = useState(employee.departmentId);
-  const [managerId, setManagerId] = useState(employee.managerId ?? '');
-  const [defaultModelId, setDefaultModelId] = useState(employee.defaultModelId);
-  const [workspace, setWorkspace] = useState(employee.workspace);
-  const [allowed, setAllowed] = useState<string[]>(employee.allowedModelIds);
-  const [fallback, setFallback] = useState<string[]>(employee.fallbackModelIds);
+  const [fallback, setFallback] = useState<string[]>(employee?.fallbackModelIds ?? []);
+  const [busy, setBusy] = useState(false);
 
   const toggle = (list: string[], setList: (v: string[]) => void, id: string) =>
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
 
+  const save = async () => {
+    if (!name.trim() || !departmentId || busy) return;
+    setBusy(true);
+    const payload = {
+      name,
+      title: title || t.specialist,
+      departmentId,
+      managerId: managerId || null,
+      defaultModelId,
+      workspace,
+      allowedModelIds: allowed,
+      fallbackModelIds: fallback,
+    };
+    const ok = employee
+      ? await run(() => patchJson(`/api/employees/${employee.id}`, payload), t.employeeUpdated(name))
+      : await run(() => postJson('/api/employees', payload), t.employeeCreated(name));
+    setBusy(false);
+    if (ok) onDone();
+  };
+
+  const remove = async () => {
+    if (!employee || busy) return;
+    setBusy(true);
+    const ok = await run(() => deleteJson(`/api/employees/${employee.id}`), t.employeeDeleted(employee.name));
+    setBusy(false);
+    if (ok) onDone();
+  };
+
   return (
-    <article className="card">
-      <div className="grid3">
-        <label>
-          {t.name}
-          <input value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label>
-          {t.title}
-          <input value={title} onChange={(e) => setTitle(e.target.value)} />
-        </label>
-        <label>
-          {t.department}
-          <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-            {state.departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}（{d.floor}F）
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t.managerLine}
-          <select value={managerId} onChange={(e) => setManagerId(e.target.value)}>
-            <option value="">{t.boss}</option>
-            {state.employees
-              .filter((e) => e.id !== employee.id)
-              .map((e) => (
-                <option key={e.id} value={e.id}>
-                  {e.name} · {e.title}
+    <form
+      className="drawer-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="drawer-body">
+        {error && (
+          <p className="error banner" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="grid2">
+          <label>
+            {t.name}
+            <input
+              autoFocus
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder={t.newEmployeeNamePlaceholder}
+            />
+          </label>
+          <label>
+            {t.title}
+            <input
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder={t.newEmployeeTitlePlaceholder}
+            />
+          </label>
+          <label>
+            {t.department}
+            <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+              {state.departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}（{d.floor}F）
                 </option>
               ))}
-          </select>
-        </label>
-        <label>
-          {t.defaultModel}
-          <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
-            {state.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t.workspace}
-          <input
-            value={workspace}
-            onChange={(e) => setWorkspace(e.target.value)}
-            placeholder={t.workspacePlaceholder}
-          />
-        </label>
+            </select>
+          </label>
+          <label>
+            {t.managerLine}
+            <select value={managerId} onChange={(e) => setManagerId(e.target.value)}>
+              <option value="">{t.boss}</option>
+              {state.employees
+                .filter((e) => e.id !== employee?.id)
+                .map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name} · {e.title}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <label>
+            {t.defaultModel}
+            <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
+              {state.models.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                  {m.internal ? ` (${t.internal})` : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            {t.workspace}
+            <input
+              value={workspace}
+              onChange={(e) => setWorkspace(e.target.value)}
+              placeholder={t.workspacePlaceholder}
+            />
+          </label>
+        </div>
+        <div className="grid2">
+          <fieldset>
+            <legend>{t.allowedModels}</legend>
+            <div className="check-grid">
+              {state.models.map((m) => (
+                <label key={m.id} className="check">
+                  <input
+                    type="checkbox"
+                    checked={allowed.includes(m.id)}
+                    onChange={() => toggle(allowed, setAllowed, m.id)}
+                  />{' '}
+                  {m.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>{t.fallbackModels}</legend>
+            <div className="check-grid">
+              {state.models.map((m) => (
+                <label key={m.id} className="check">
+                  <input
+                    type="checkbox"
+                    checked={fallback.includes(m.id)}
+                    onChange={() => toggle(fallback, setFallback, m.id)}
+                  />{' '}
+                  {m.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </div>
       </div>
-      <div className="grid2">
-        <fieldset>
-          <legend>{t.allowedModels}</legend>
-          {state.models.map((m) => (
-            <label key={m.id} className="check">
-              <input
-                type="checkbox"
-                checked={allowed.includes(m.id)}
-                onChange={() => toggle(allowed, setAllowed, m.id)}
-              />{' '}
-              {m.name}
-            </label>
-          ))}
-        </fieldset>
-        <fieldset>
-          <legend>{t.fallbackModels}</legend>
-          {state.models.map((m) => (
-            <label key={m.id} className="check">
-              <input
-                type="checkbox"
-                checked={fallback.includes(m.id)}
-                onChange={() => toggle(fallback, setFallback, m.id)}
-              />{' '}
-              {m.name}
-            </label>
-          ))}
-        </fieldset>
-      </div>
-      <div className="actions">
-        <button
-          className="primary"
-          onClick={() =>
-            void run(
-              () =>
-                patchJson(`/api/employees/${employee.id}`, {
-                  name,
-                  title,
-                  departmentId,
-                  managerId: managerId || null,
-                  defaultModelId,
-                  workspace,
-                  allowedModelIds: allowed,
-                  fallbackModelIds: fallback,
-                }),
-              t.employeeUpdated(name),
-            )
-          }
-        >
-          {t.save}
+      <div className="drawer-foot">
+        {employee && (
+          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+            {t.deleteEmployee}
+          </button>
+        )}
+        <span className="toolbar-spacer" />
+        <button type="button" disabled={busy} onClick={onCancel}>
+          {t.cancel}
         </button>
-        <button
-          onClick={() =>
-            void run(() => deleteJson(`/api/employees/${employee.id}`), t.employeeDeleted(employee.name))
-          }
-        >
-          {t.deleteEmployee}
+        <button type="submit" className="primary" disabled={!name.trim() || !departmentId || busy}>
+          {employee ? t.save : t.addEmployee}
         </button>
       </div>
-    </article>
-  );
-}
-
-function NewEmployee({ state, run }: { state: OfficeState; run: RunFn }) {
-  const t = useT();
-  const [name, setName] = useState('');
-  const [title, setTitle] = useState('');
-  const [departmentId, setDepartmentId] = useState(state.departments[0]?.id ?? '');
-  const [managerId, setManagerId] = useState('');
-  const [defaultModelId, setDefaultModelId] = useState('mock');
-  return (
-    <article className="card dashed">
-      <h4>{t.newEmployee}</h4>
-      <div className="grid3">
-        <label>
-          {t.name}
-          <input
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder={t.newEmployeeNamePlaceholder}
-          />
-        </label>
-        <label>
-          {t.title}
-          <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={t.newEmployeeTitlePlaceholder}
-          />
-        </label>
-        <label>
-          {t.department}
-          <select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
-            {state.departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}（{d.floor}F）
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t.manager}
-          <select value={managerId} onChange={(e) => setManagerId(e.target.value)}>
-            <option value="">{t.boss}</option>
-            {state.employees.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.name} · {e.title}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          {t.defaultModel}
-          <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
-            {state.models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <button
-        className="primary"
-        disabled={!name.trim() || !departmentId}
-        onClick={() =>
-          void run(
-            () =>
-              postJson('/api/employees', {
-                name,
-                title: title || t.specialist,
-                departmentId,
-                managerId: managerId || null,
-                defaultModelId,
-              }),
-            t.employeeCreated(name),
-          ).then(() => {
-            setName('');
-            setTitle('');
-          })
-        }
-      >
-        {t.addEmployee}
-      </button>
-    </article>
+    </form>
   );
 }
