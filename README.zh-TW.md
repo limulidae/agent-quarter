@@ -2,11 +2,59 @@
 
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
+[English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+## 開始使用（不用寫程式）
+
+先準備一樣免費的東西：**Node.js**（Agent Quarter 的執行引擎）。
+到 [nodejs.org](https://nodejs.org) 安裝 **LTS** 版，一路按下一步就好。
+不需要 Docker，也不需要虛擬機。
+
+接著：
+
+1. **下載 Agent Quarter。** 在 GitHub 頁面按綠色的 **Code** 按鈕 →
+   **Download ZIP**，解壓縮到你找得到的地方（例如桌面）。
+2. **雙擊你電腦對應的啟動檔**（在解壓縮後的資料夾裡）：
+   - Windows：`start.bat`
+   - Mac：`start.command`
+   - Linux：`start.sh`（或在終端機執行 `./start.sh`）
+
+   第一次會自動安裝與建置（一兩分鐘），之後幾秒就好。執行期間會留一個
+   視窗開著，這是正常的；瀏覽器會自動打開 `http://127.0.0.1:4600`。
+   要停止就關掉那個視窗（或在裡面按 Ctrl+C）。
+
+3. **跟著設定精靈走。** 貼上 OpenAI、Anthropic（Claude）、Google Gemini
+   或 OpenRouter 的 API key——也可以接公司內部的 AI server、用你已安裝的
+   CLI（Claude Code、Cursor…），或先選 **示範模式** 用假回覆逛逛。
+   精靈可以先測試 key 再儲存，出問題會用白話告訴你。
+4. **建立你的公司。** 選一個起步團隊（個人、小公司、新聞部、軟體團隊
+   或空白），取好公司名字，就進到你的 3D 辦公室了。改名字、加部門、
+   開樓層，然後派第一件工作。
+
+**你的 key 只留在你的電腦上。** 它只存在本機檔案（`config.local.json`），
+不會上傳或分享，只會送到你選的那家 AI 服務商。隨時可以在設定裡移除。
+示範模式完全不用 key——回覆會清楚標示是假的，可以先安心探索再花錢。
+
+> **Windows / Mac 第一次跳警告？** 啟動檔是未簽名的純文字腳本，所以
+> Windows SmartScreen 可能顯示「Windows 已保護您的電腦」（按
+> **其他資訊 → 仍要執行**），macOS Gatekeeper 可能擋下下載的腳本
+> （在 `start.command` 上按右鍵 → **打開** → **打開**）。這是未簽名
+> 開源腳本的正常現象；檔案很短，執行前可以先打開看內容。
+
+## 截圖
+
+![Agent Quarter 3D 辦公室](docs/screenshot.png)
+
+_正式版實機截圖，非示意圖。圖中是小公司起步團隊的示範模式、二樓
+（行銷、財務與行政）；也可以選更大的模板，或自己打造組織圖。_
+
+## 給工程師
+
 Agent Quarter 把一群 AI agent 組成一間公司：漂亮的 3D 辦公室（多樓層、部門隔間、員工狀態）、完整組織圖（老闆 → 幕僚長 → 部門主管 → 員工），每個員工可以接不同 model——商用 CLI（Claude Code、Cursor、Antigravity、Gemini CLI）、OpenCode，或公司內部的 OpenAI 相容 endpoint。員工會主動巡邏（收信、GitHub issues、bug system、code review、新聞），對外動作（寄信、留言、合併、列印）先進批准佇列。
 
 設計前提：**在本機跑，不需要 Docker / VM**，只要 Node ≥ 20 和你想用的 agent CLI。Server 只綁 `127.0.0.1`。
 
-## 快速開始
+### 快速開始（終端機）
 
 ```bash
 npm install
@@ -14,6 +62,9 @@ npm run build
 npm start
 # 打開 http://127.0.0.1:4600
 ```
+
+`start.bat`／`start.command`／`start.sh` 做的就是這件事（檢查 Node ≥ 20、
+缺 `node_modules` 就安裝、缺 `dist` 就建置），並在 server 回應後自動打開瀏覽器。
 
 開發模式（前端熱更新，API 與 WebSocket 代理到 4600；`npm run dev` 會用 cross-env 設定 `AQ_DEV=1`，讓 Origin 檢查放行 Vite 來源——正式 `npm start` 不會）：
 
@@ -23,6 +74,23 @@ npm run dev:web    # 終端機 2：前端 http://127.0.0.1:5173
 ```
 
 第一次啟動會用種子資料建立公司：3 層樓、9 個部門、20 位員工。UI 預設英文，右上角可切繁體中文（本機保存）。種子公司預設英文；第一次啟動前設 `AQ_LOCALE=zh-TW` 可用繁中種子，舊資料不受 locale 影響。部分種子員工用 Mock adapter，不用金鑰就能派工看流程；把員工 model 換成真 runtime 就開始真派工。
+
+### 首次設定 API
+
+設定精靈由本機 API 支撐（與所有 `/api/*` 路由相同的 Origin/Host 檢查與可選 `AQ_TOKEN`）：
+
+| Endpoint                         | 功能                                                                                                                                                                                                                                                                     |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/setup/status`          | `{ configured, demo, provider?, model?, keyMasked?, companyName? }`——key 永遠只顯示最後 4 碼                                                                                                                                                                             |
+| `POST /api/setup/save`           | 儲存 provider（`openai`／`anthropic`／`gemini`／`openrouter`／`custom`／`cli`／`demo`）、key、base URL 與 model。key 只寫入 `config.local.json`（支援時 mode `0600`），永不進 `data/state.json` 或匯出檔。建立/更新 `setup-model` 目錄條目，並把 mock 預設員工移到它上面 |
+| `POST /api/setup/test`           | 微型 chat completion 探測（可用未儲存的 key）；回 `{ ok }` 或白話錯誤訊息                                                                                                                                                                                                |
+| `POST /api/setup/apply-template` | 用起步模板（`solo`／`small-business`／`newsroom`／`software`／`blank`）取代組織並設定公司名；model 目錄保留，進行中任務會擋下取代                                                                                                                                        |
+| `DELETE /api/setup/key`          | 移除已存的 key；設定回到未設定，setup-model 員工回到 mock                                                                                                                                                                                                                |
+
+Anthropic 與 Gemini 走它們的 OpenAI 相容 endpoint
+（`https://api.anthropic.com/v1`、`https://generativelanguage.googleapis.com/v1beta/openai`）；
+OpenAI 用 `https://api.openai.com/v1`，OpenRouter 用 `https://openrouter.ai/api/v1`。
+任何一家都可以用自訂 base URL 覆寫（例如公司內部 endpoint）。
 
 ## 組織設定：幾層樓、幾個部門、誰在哪個部門
 
@@ -54,7 +122,7 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 **CLI 執行**：adapter 經 `cross-spawn` 啟動，Windows 上 npm 安裝的 CLI（如 `gemini.cmd`）可正常叫起。Stdin 關閉（互動式 CLI 快速失敗不卡住），每個 adapter 有可設定 `timeoutMs`（預設 5 分鐘），逾時殺整個 process tree。Server 啟動時，前次程序遺留的執行中任務標記 `interrupted`，不會永遠卡住。
 
-**本機設定**：複製 `config.example.json` 為 `config.local.json`（已 gitignore）改 CLI 指令、工作目錄允許清單（`workspaces`，員工工作目錄必須在清單內）。金鑰只放環境變數，model 目錄只記環境變數名稱。`.env.example` 有範例。**不要把金鑰、公司 endpoint commit 進 repo。**
+**本機設定**：複製 `config.example.json` 為 `config.local.json`（已 gitignore）改 CLI 指令、工作目錄允許清單（`workspaces`，員工工作目錄必須在清單內）。設定精靈的 API key 只存在這個檔案的 `setup` 區段（永不 commit）；其他金鑰放環境變數，model 目錄只記環境變數名稱。`.env.example` 有範例。**不要把金鑰、公司 endpoint commit 進 repo。**
 
 可選的本機存取 token：設定環境變數 `AQ_TOKEN`，之後 API 需要 `Authorization: Bearer <token>`，瀏覽器用 `http://127.0.0.1:4600/?token=<token>` 開。
 
@@ -84,6 +152,8 @@ server/
   store.ts          JSON 檔案儲存（data/state.json）
   seed.ts           種子公司（3 層樓、9 部門、20 員工）
   config.ts         本機設定與工作目錄允許清單
+  security.ts       API 與 WebSocket 的 Origin/Host 檢查
+  setup.ts          首次設定精靈：key 儲存、連線測試、起步模板
 src/
   App.tsx           辦公室/組織圖/任務/巡邏/批准/Model/組織設定
   Office3D.tsx      Three.js 3D 辦公室（樓層切換、部門 pod、員工狀態）

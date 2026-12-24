@@ -3,7 +3,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 // Windows) and quotes arguments safely; on POSIX it behaves like spawn.
 import { spawn } from 'cross-spawn';
 import type { AdapterKind, Employee, ModelConfig, Task } from '../shared/types.js';
-import type { AdapterCommand, AppConfig } from './config.js';
+import { SETUP_API_KEY_ENV, type AdapterCommand, type AppConfig } from './config.js';
 
 export interface RunResult {
   ok: boolean;
@@ -142,37 +142,58 @@ export function runCli(
   });
 }
 
-async function runOpenAiCompatible(model: ModelConfig, prompt: string): Promise<RunResult> {
-  if (!model.endpoint) {
+async function runOpenAiCompatible(
+  config: AppConfig,
+  model: ModelConfig,
+  prompt: string,
+): Promise<RunResult> {
+  // The setup-wizard model resolves endpoint/model/key from config.local.json
+  // (key only ever lives there); catalog values win when present.
+  const isSetupModel = model.apiKeyEnv === SETUP_API_KEY_ENV;
+  const endpoint = model.endpoint || (isSetupModel ? config.setup?.baseUrl : undefined);
+  const modelName = model.model || (isSetupModel ? config.setup?.model : undefined);
+  if (!endpoint) {
     return {
       ok: false,
       output: '',
       error: `Model "${model.name}" has no endpoint configured (set it locally, never commit it)`,
     };
   }
-  if (!model.model) {
+  if (!modelName) {
     return { ok: false, output: '', error: `Model "${model.name}" has no model name configured` };
   }
   const headers: Record<string, string> = { 'content-type': 'application/json' };
-  if (model.apiKeyEnv) {
-    const key = process.env[model.apiKeyEnv];
-    if (key) headers.authorization = `Bearer ${key}`;
+  let key: string | undefined;
+  if (isSetupModel) {
+    key = config.setup?.apiKey;
+    if (!key && config.setup?.provider !== 'custom') {
+      return {
+        ok: false,
+        output: '',
+        error: `Model "${model.name}" has no API key saved. Open setup and paste your key again.`,
+      };
+    }
+  } else if (model.apiKeyEnv) {
+    key = process.env[model.apiKeyEnv];
   }
+  if (key) headers.authorization = `Bearer ${key}`;
   try {
-    const res = await fetch(`${model.endpoint.replace(/\/$/, '')}/chat/completions`, {
+    const res = await fetch(`${endpoint.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify({
-        model: model.model,
+        model: modelName,
         messages: [{ role: 'user', content: prompt }],
       }),
       signal: AbortSignal.timeout(600_000),
     });
     if (!res.ok) {
+      let detail = (await res.text()).slice(0, 300);
+      if (key) detail = detail.split(key).join('[key]');
       return {
         ok: false,
         output: '',
-        error: `Endpoint responded ${res.status}: ${(await res.text()).slice(0, 300)}`,
+        error: `Endpoint responded ${res.status}: ${detail}`,
       };
     }
     const data = (await res.json()) as {
@@ -370,7 +391,7 @@ export async function runAdapter(
 ): Promise<RunResult> {
   const prompt = buildPrompt(employee, task);
   if (model.adapter === 'mock') return runMock(employee, task);
-  if (model.adapter === 'openai-compatible') return runOpenAiCompatible(model, prompt);
+  if (model.adapter === 'openai-compatible') return runOpenAiCompatible(config, model, prompt);
   if (task.phase === 'draft') {
     const plan = resolveDraftPlan(config, model);
     if (plan.kind === 'blocked') return { ok: false, output: '', error: plan.error };

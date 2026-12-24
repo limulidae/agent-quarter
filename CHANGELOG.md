@@ -6,6 +6,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Exquisite visual polish + plain language**: employees are now cute
+  detailed characters (hair, shirts, typing/idle animation, working glow
+  and speech bubble) in a warm dollhouse office — wood floors, rugs, glass
+  partitions, bookshelves, whiteboards, pendant lights, daylight windows,
+  soft shadows, no crude skyline. Primary UI speaks human language
+  ("Give a task", "AI brain", "Private task"); technical model settings
+  moved under Advanced. First-run setup wizard (welcome → choose AI and
+  paste key with test-connection → name your company and pick a starter
+  team → enter office), skippable/resumable, re-openable from the new
+  "AI service" tab; demo mode is clearly labeled with a banner.
+- **First-run setup for non-technical users**: double-click start scripts
+  (`start.bat` for Windows, `start.command` for macOS, `start.sh` for
+  Linux) check Node ≥ 20 with a friendly download prompt, install/build on
+  first run, start the local server, and open the browser automatically.
+  README top sections (English and Traditional Chinese) now walk through
+  download ZIP → double-click → paste API key → build your company,
+  including the SmartScreen/Gatekeeper unsigned-script note.
+- **Setup wizard backend** (`server/setup.ts`, behind the existing
+  Origin/Host guard and optional `AQ_TOKEN`): `GET /api/setup/status`
+  (key shown only as its last 4 characters), `POST /api/setup/save`
+  (OpenAI / Anthropic / Gemini / OpenRouter via their OpenAI-compatible
+  endpoints, custom endpoint, local CLI, or demo mode),
+  `POST /api/setup/test` (tiny chat-completion probe with plain-language
+  errors, works before saving), `POST /api/setup/apply-template`
+  (solo / small-business / newsroom / software / blank starter orgs with
+  manager lines and floors; model catalog kept, active tasks block the
+  replace), and `DELETE /api/setup/key`. The API key is stored only in
+  `config.local.json` (gitignored, mode `0600` where supported) — never in
+  `data/state.json`, the config export, the audit log, or any API response.
+  Saving creates/updates the `setup-model` catalog entry and moves
+  mock-default employees onto it; demo mode and key deletion move them back
+  to mock. State gained an optional `companyName` (seeded, exported,
+  imported; older state files load unchanged).
+
+### Changed
+
+- **3D office visual quality** (screenshot-verified): whole-building view is
+  now an open dollhouse cutaway — no opaque roof hiding interiors, taller
+  floor spacing, per-floor signs and pending-approval badges; single-floor
+  camera is closer with larger pods/desks, readable department signs and
+  name labels, softened skyline (whole-building only), hub table per floor.
+- **Org chart initial zoom** never shrinks below a readable 72% — wide orgs
+  start centered on the boss and pan; the Fit button still fits everything.
+  Cards are larger (232×100).
+- README now carries a real screenshot (`docs/screenshot.png`).
+
 ### Security
 
 - **Cross-site approval theft / DNS rebinding**: every `/api/*` route,

@@ -120,6 +120,8 @@ export interface AuditEntry {
 }
 
 export interface OfficeState {
+  /** Company display name, set by the setup wizard (older state files may lack it). */
+  companyName?: string;
   /** One-time migrations applied to persisted state. */
   meta?: { mockFallbackStripped?: boolean };
   departments: Department[];

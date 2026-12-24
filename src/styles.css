@@ -1039,3 +1039,281 @@ button.floor-card.active .floor-card-meta {
     border-radius: 20px;
   }
 }
+
+/* ---- Exquisite polish + first-run wizard (non-technical users) ---- */
+body {
+  background:
+    radial-gradient(1100px 520px at 85% -10%, #e8f2dd 0%, transparent 60%),
+    radial-gradient(900px 480px at -10% 0%, #fdf0d8 0%, transparent 55%), var(--paper);
+  font-size: 16px;
+  line-height: 1.55;
+}
+header h1 {
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  color: var(--accent-dark);
+}
+.card,
+.floor-card,
+.stat-pill {
+  box-shadow:
+    0 1px 2px rgba(63, 84, 55, 0.06),
+    0 10px 28px -18px rgba(63, 84, 55, 0.35);
+}
+.card {
+  border-radius: 18px;
+}
+button {
+  transition:
+    transform 0.12s ease,
+    box-shadow 0.12s ease,
+    border-color 0.12s ease,
+    background 0.12s ease;
+}
+button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px -10px rgba(63, 84, 55, 0.55);
+}
+button.primary {
+  background: linear-gradient(180deg, #5d8a38, var(--accent));
+  box-shadow: 0 8px 20px -10px rgba(79, 119, 45, 0.8);
+  font-weight: 700;
+}
+button.primary.big {
+  font-size: 18px;
+  padding: 14px 34px;
+  border-radius: 999px;
+}
+button.primary.small {
+  padding: 6px 16px;
+}
+input,
+select,
+textarea {
+  border-radius: 12px;
+  padding: 11px 14px;
+  font-size: 16px;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  outline: 3px solid rgba(127, 176, 105, 0.35);
+  border-color: var(--accent);
+}
+nav {
+  background: rgba(255, 255, 255, 0.75);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 5px;
+  box-shadow: 0 10px 28px -20px rgba(63, 84, 55, 0.5);
+}
+nav button {
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+nav button.active {
+  background: linear-gradient(180deg, #3d6a35, var(--accent-dark));
+  box-shadow: 0 6px 16px -8px rgba(49, 87, 44, 0.8);
+}
+.demo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  background: linear-gradient(90deg, #fff6dd, #ffedb8);
+  border: 1px solid #ecd28a;
+  border-radius: 16px;
+  padding: 12px 18px;
+  margin-bottom: 16px;
+  font-weight: 600;
+}
+.success {
+  color: var(--accent-dark);
+  background: #eaf4e0;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-weight: 600;
+}
+.ai-card {
+  padding: 24px;
+}
+.advanced {
+  margin-top: 22px;
+}
+.advanced > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-weight: 600;
+  padding: 8px 0;
+}
+.wiz-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(38, 52, 36, 0.5);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  overflow-y: auto;
+}
+.wiz-card {
+  width: min(680px, 100%);
+  max-height: calc(100vh - 36px);
+  overflow-y: auto;
+  background: linear-gradient(180deg, #fffdf7, #ffffff);
+  border-radius: 26px;
+  padding: 22px 30px 30px;
+  box-shadow: 0 40px 90px -30px rgba(30, 46, 28, 0.65);
+}
+.wiz-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.wiz-logo {
+  font-weight: 800;
+  color: var(--accent-dark);
+  font-size: 18px;
+  margin-right: auto;
+}
+.wiz-progress {
+  display: flex;
+  gap: 6px;
+  margin: 14px 0 20px;
+}
+.wiz-progress span {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: #e6e2d2;
+}
+.wiz-progress span.on {
+  background: linear-gradient(90deg, #7fb069, var(--accent));
+}
+.wiz-body h2 {
+  font-size: 27px;
+  margin: 6px 0 8px;
+  color: var(--accent-dark);
+}
+.wiz-body.center {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.wiz-art {
+  width: min(430px, 100%);
+  border-radius: 18px;
+  box-shadow: 0 18px 40px -22px rgba(63, 84, 55, 0.55);
+}
+.wiz-points {
+  text-align: left;
+  margin: 4px 0 8px;
+  padding-left: 22px;
+  color: var(--ink);
+  font-size: 17px;
+}
+.wiz-points li {
+  margin: 6px 0;
+}
+.wiz-providers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 10px;
+  margin: 16px 0;
+}
+.wiz-provider,
+.wiz-template {
+  border-radius: 16px;
+  padding: 16px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-weight: 700;
+  background: #fff;
+}
+.wiz-provider.active,
+.wiz-template.active {
+  border-color: var(--accent);
+  background: #eef6e4;
+  box-shadow:
+    0 0 0 2px rgba(127, 176, 105, 0.45),
+    0 12px 24px -18px rgba(63, 84, 55, 0.6);
+}
+.wiz-provider-icon {
+  font-size: 24px;
+}
+.wiz-templates {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 12px 0 18px;
+}
+.wiz-template small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.wiz-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.wiz-body label {
+  display: block;
+  margin: 14px 0 4px;
+  font-weight: 600;
+}
+.wiz-body label input,
+.wiz-body label select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+}
+@media (max-width: 640px) {
+  .wiz-card {
+    padding: 18px;
+  }
+  .wiz-providers,
+  .wiz-templates {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Selected provider/template cards: light-green fill must keep dark text
+   (the generic button.active rule paints white text for dark fills). */
+button.wiz-provider.active,
+button.wiz-template.active {
+  color: var(--accent-dark);
+  background: #e3f0d2;
+}
+button.wiz-provider.active .wiz-provider-icon,
+button.wiz-template.active .wiz-provider-icon {
+  color: var(--accent-dark);
+}
+button.wiz-template.active small {
+  color: var(--muted);
+}
+/* Wizard footer stays visible: sticky bar inside the scrolling card, and
+   the overlay top-aligns so tall steps never clip above/below the viewport. */
+.wiz-overlay {
+  align-items: flex-start;
+}
+.wiz-card {
+  margin: auto;
+}
+.wiz-actions {
+  position: sticky;
+  bottom: -30px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), #ffffff 38%);
+  padding: 18px 0 4px;
+  margin-top: 14px;
+}

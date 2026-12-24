@@ -6,21 +6,68 @@
 
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
+[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+## Get started (no coding needed)
+
+You need one free thing first: **Node.js** (the engine Agent Quarter runs on).
+Install the **LTS** version from [nodejs.org](https://nodejs.org) — just click
+through the installer. No Docker, no virtual machine, nothing else.
+
+Then:
+
+1. **Download Agent Quarter.** On the GitHub page, click the green **Code**
+   button → **Download ZIP**, and unzip it somewhere you will find again
+   (for example your Desktop).
+2. **Double-click the start file for your computer** inside the unzipped folder:
+   - Windows: `start.bat`
+   - Mac: `start.command`
+   - Linux: `start.sh` (or run `./start.sh` in a terminal)
+
+   The first run installs and builds everything (a minute or two); after
+   that it starts in seconds. A window stays open while Agent Quarter runs —
+   that is normal. Your browser opens automatically at
+   `http://127.0.0.1:4600`. To stop, close that window (or press Ctrl+C in it).
+
+3. **Follow the setup wizard.** Paste an API key from OpenAI, Anthropic
+   (Claude), Google Gemini, or OpenRouter — or point it at your own
+   company's AI server, use a CLI you already have installed (Claude Code,
+   Cursor, …), or pick **demo mode** to look around first with fake replies.
+   The wizard can test your key before saving, and tells you in plain words
+   if something is wrong.
+4. **Build your company.** Pick a starter team (solo, small business,
+   newsroom, software team, or blank), name your company, and you land in
+   your 3D office. Rename people, add departments and floors, and dispatch
+   your first task.
+
+**Your key stays on your computer.** It is saved only in a local file
+(`config.local.json`) that is never uploaded or shared, and it is only ever
+sent to the AI provider you chose. You can remove it any time in setup.
+Demo mode needs no key at all — replies are clearly labeled as fake, so you
+can explore safely before spending anything.
+
+> **Windows / Mac warning on first launch?** The start files are plain,
+> unsigned scripts, so Windows SmartScreen may say "Windows protected your
+> PC" (click **More info → Run anyway**) and macOS Gatekeeper may refuse a
+> downloaded script (right-click `start.command` → **Open** → **Open**).
+> That is expected for unsigned open-source scripts; the files are short
+> text you can read before running.
+
+## Screenshot
+
+![Agent Quarter 3D office](docs/screenshot.png)
+
+_The real app, captured from a local run — no mockups. Shown: the
+small-business starter team in demo mode, second floor (Marketing,
+Finance & Admin). Pick a bigger template or build your own org chart._
+
+## For developers
+
 Agent Quarter turns a group of AI agents into a company: a polished 3D office (multiple floors, department pods, live employee status), a complete org chart (you → chief of staff → department leads → staff), and per-employee model assignment — commercial CLIs (Claude Code, Cursor, Antigravity, Gemini CLI), OpenCode, or your company's internal OpenAI-compatible endpoint. Employees proactively patrol (email, GitHub issues, bug systems, code review, news), and outward actions (sending mail, commenting, merging, printing) wait in an approval queue.
 
 Design premise: **runs locally, no Docker / VM required** — just Node ≥ 20 and the agent CLIs you want to use. The server binds to `127.0.0.1` only.
 
-[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
-
-## Screenshot
-
-<!-- TODO: add docs/screenshot.png — run `npm run build && npm start`, open
-     http://127.0.0.1:4600, and capture the office view. No placeholder image
-     is committed on purpose: screenshots must be real. -->
-
-_Screenshot coming soon. Run it locally (below) to see the 3D office._
-
-## Quick start
+### Quick start (terminal)
 
 ```bash
 npm install
@@ -28,6 +75,10 @@ npm run build
 npm start
 # open http://127.0.0.1:4600
 ```
+
+The `start.bat` / `start.command` / `start.sh` scripts do exactly this
+(check Node ≥ 20, install if `node_modules` is missing, build if `dist` is
+missing) and open the browser once the server answers.
 
 Development mode (frontend hot reload, API + WebSocket proxied to port 4600; `npm run dev` sets `AQ_DEV=1` via cross-env so the Origin guard allows the Vite origin — production `npm start` does not):
 
@@ -37,6 +88,23 @@ npm run dev:web    # terminal 2: frontend at http://127.0.0.1:5173
 ```
 
 On first start, a seed company is created: 3 floors, 9 departments, 20 employees. The UI is English by default with a Traditional Chinese switcher in the header (persisted locally). The seed company is English too; set `AQ_LOCALE=zh-TW` before first start for a Traditional Chinese seed. Existing data is never rewritten by locale changes. Several seed employees use the mock adapter, so you can dispatch tasks and see the whole flow with no API keys. Switch an employee's model to a real runtime to start real work.
+
+### First-run setup API
+
+The setup wizard is backed by local API endpoints (same Origin/Host guard and optional `AQ_TOKEN` as every `/api/*` route):
+
+| Endpoint                         | What it does                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/setup/status`          | `{ configured, demo, provider?, model?, keyMasked?, companyName? }` — the key is only ever shown as its last 4 characters                                                                                                                                                                                                                |
+| `POST /api/setup/save`           | Save provider (`openai` / `anthropic` / `gemini` / `openrouter` / `custom` / `cli` / `demo`), key, base URL, and model. The key is written only to `config.local.json` (mode `0600` where supported), never to `data/state.json` or the export. Creates/updates the `setup-model` catalog entry and moves mock-default employees onto it |
+| `POST /api/setup/test`           | Tiny chat-completion probe (works with an unsaved key); returns `{ ok }` or a plain-language error                                                                                                                                                                                                                                       |
+| `POST /api/setup/apply-template` | Replace the org with a starter template (`solo` / `small-business` / `newsroom` / `software` / `blank`) and set the company name; model catalog is kept, active tasks block the replace                                                                                                                                                  |
+| `DELETE /api/setup/key`          | Remove the stored key; setup becomes unconfigured and setup-model employees return to mock                                                                                                                                                                                                                                               |
+
+Anthropic and Gemini are reached through their OpenAI-compatible endpoints
+(`https://api.anthropic.com/v1`, `https://generativelanguage.googleapis.com/v1beta/openai`);
+OpenAI uses `https://api.openai.com/v1` and OpenRouter `https://openrouter.ai/api/v1`.
+A custom base URL can override any of them (e.g. a company-internal endpoint).
 
 ## Organization setup: floors, departments, people
 
@@ -68,7 +136,7 @@ An adapter is a connector: **one adapter per runtime kind**, not one per model. 
 
 **CLI execution**: adapters spawn through `cross-spawn`, so npm-installed CLIs (`gemini.cmd` etc.) work on Windows. Stdin is closed (interactive CLIs fail fast instead of hanging), each adapter has a configurable `timeoutMs` (default 5 minutes), and timeouts kill the whole process tree. On server startup, tasks left running by a previous process are marked `interrupted` instead of stuck forever.
 
-**Local config**: copy `config.example.json` to `config.local.json` (gitignored) to change CLI commands and the workspace allowlist (`workspaces`; employee workspace directories must be inside it). Keys live only in environment variables; the model catalog stores just the variable name. See `.env.example`. **Never commit keys or company endpoints to the repo.**
+**Local config**: copy `config.example.json` to `config.local.json` (gitignored) to change CLI commands and the workspace allowlist (`workspaces`; employee workspace directories must be inside it). The setup-wizard API key lives only in this file (`setup` section, never committed); other keys live in environment variables and the model catalog stores just the variable name. See `.env.example`. **Never commit keys or company endpoints to the repo.**
 
 Optional local access token: set the `AQ_TOKEN` environment variable; the API then requires `Authorization: Bearer <token>`, and the browser opens with `http://127.0.0.1:4600/?token=<token>`.
 
@@ -99,6 +167,7 @@ server/
   seed.ts           Seed company (3 floors, 9 departments, 20 employees)
   config.ts         Local config and workspace allowlist
   security.ts       Origin/Host guard for the API and WebSocket
+  setup.ts          First-run wizard: key storage, connection test, starter templates
 src/
   App.tsx           Office / org chart / tasks / routines / approvals / models / organization
   Office3D.tsx      Three.js 3D office (floor switcher, department pods, employee status)

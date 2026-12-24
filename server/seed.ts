@@ -11,6 +11,7 @@ export function seedState(locale: SeedLocale = 'en'): OfficeState {
   const en = locale === 'en';
   const L = (english: string, zh: string) => (en ? english : zh);
   return {
+    companyName: L('My Company', '我的公司'),
     departments: [
       {
         id: 'chief',

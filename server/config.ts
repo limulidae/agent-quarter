@@ -11,6 +11,31 @@ export interface AdapterCommand {
   env?: Record<string, string>;
 }
 
+/** Model-catalog id created by the setup wizard. */
+export const SETUP_MODEL_ID = 'setup-model';
+/**
+ * Sentinel stored in the setup model's `apiKeyEnv` field. It is NOT a real
+ * environment variable: adapters.ts resolves it from the setup key in
+ * config.local.json, so the key itself never enters state.json or exports.
+ */
+export const SETUP_API_KEY_ENV = 'AQ_SETUP_API_KEY';
+
+export type SetupProvider = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'custom' | 'cli' | 'demo';
+export type AdapterCliKind = Exclude<AdapterKind, 'mock' | 'openai-compatible'>;
+
+/**
+ * First-run setup, stored under `setup` in config.local.json (gitignored).
+ * This is the ONLY place a wizard API key is persisted.
+ */
+export interface SetupConfig {
+  provider: SetupProvider;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  cliKind?: AdapterCliKind;
+  demo?: boolean;
+}
+
 export interface AppConfig {
   port: number;
   token: string;
@@ -41,6 +66,10 @@ export interface AppConfig {
   allowedOrigins: string[];
   /** Dev mode allows the Vite dev origin (5173) through the guard. */
   devMode: boolean;
+  /** Path of config.local.json (AQ_CONFIG_PATH overrides; used by tests). */
+  configPath?: string;
+  /** Setup-wizard choice loaded from config.local.json; mutated on save. */
+  setup?: SetupConfig | null;
 }
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -55,10 +84,13 @@ const defaultAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {
 
 /**
  * Local configuration lives in config.local.json (gitignored) next to package.json,
- * or in environment variables. Secrets are only ever read from the environment.
+ * or in environment variables. The setup-wizard API key lives only in that
+ * file's `setup` section; other secrets are read from the environment.
  */
 export function loadConfig(): AppConfig {
-  const localPath = join(root, 'config.local.json');
+  const localPath = process.env.AQ_CONFIG_PATH
+    ? resolve(process.env.AQ_CONFIG_PATH)
+    : join(root, 'config.local.json');
   let local: Record<string, unknown> = {};
   if (existsSync(localPath)) {
     local = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, unknown>;
@@ -96,6 +128,31 @@ export function loadConfig(): AppConfig {
   const stringList = (value: unknown): string[] =>
     Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
 
+  let setup: SetupConfig | null = null;
+  if (local.setup && typeof local.setup === 'object') {
+    const raw = local.setup as Record<string, unknown>;
+    const providers: SetupProvider[] = [
+      'openai',
+      'anthropic',
+      'gemini',
+      'openrouter',
+      'custom',
+      'cli',
+      'demo',
+    ];
+    if (providers.includes(raw.provider as SetupProvider)) {
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+      setup = {
+        provider: raw.provider as SetupProvider,
+        apiKey: str(raw.apiKey),
+        baseUrl: str(raw.baseUrl),
+        model: str(raw.model),
+        cliKind: str(raw.cliKind) as AdapterCliKind | undefined,
+        demo: raw.demo === true,
+      };
+    }
+  }
+
   return {
     port: Number(process.env.PORT ?? local.port ?? 4600),
     token: process.env.AQ_TOKEN ?? '',
@@ -111,6 +168,8 @@ export function loadConfig(): AppConfig {
     allowedHosts: stringList(local.allowedHosts),
     allowedOrigins: stringList(local.allowedOrigins),
     devMode: process.env.AQ_DEV === '1' || process.env.NODE_ENV === 'development',
+    configPath: localPath,
+    setup,
   };
 }
 

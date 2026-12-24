@@ -10,6 +10,15 @@ import { createTask, decideApproval, newId } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { validateOriginHost } from './security.js';
 import { internalModelConfigError } from './routing.js';
+import {
+  applyTemplate,
+  buildConfigExport,
+  deleteSetupKey,
+  saveSetup,
+  setupStatus,
+  testSetupConnection,
+  type SetupInput,
+} from './setup.js';
 import type { Department, Employee, ModelConfig, OfficeState } from '../shared/types.js';
 
 const config = loadConfig();
@@ -46,6 +55,41 @@ app.addHook('onRequest', async (req, reply) => {
 
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
 app.get('/api/state', async () => store.state);
+
+// First-run setup wizard. All routes sit behind the same Origin/Host guard
+// and optional AQ_TOKEN as every other /api route (onRequest hook above).
+// The API key is stored only in config.local.json; status masks it to the
+// last 4 characters and no response ever contains the full key.
+app.get('/api/setup/status', async () => setupStatus(config, store.state));
+
+app.post('/api/setup/save', async (req, reply) => {
+  try {
+    return saveSetup(store, config, (req.body ?? {}) as SetupInput);
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/setup/test', async (req) => {
+  // Always 200 with { ok, error? }: a failed probe is a normal wizard outcome.
+  return testSetupConnection((req.body ?? {}) as SetupInput, config.setup ?? null);
+});
+
+app.post('/api/setup/apply-template', async (req, reply) => {
+  try {
+    return applyTemplate(store, config, (req.body ?? {}) as { companyName?: string; template?: string });
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.delete('/api/setup/key', async (req, reply) => {
+  try {
+    return deleteSetupKey(store, config);
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
 
 // Live state push: every persisted mutation broadcasts the full state.
 // The client applies it without resetting camera/form drafts and only
@@ -264,16 +308,11 @@ app.delete('/api/employees/:id', async (req, reply) => {
 });
 
 /** Export org configuration (departments/employees/models/routines) without secrets. */
-app.get('/api/config/export', async () => ({
-  version: 1,
-  departments: store.state.departments,
-  employees: store.state.employees.map(({ status, currentTaskId, ...rest }) => rest),
-  models: store.state.models.map(({ endpoint, apiKeyEnv, ...rest }) => rest),
-  routines: store.state.routines.map(({ lastRunMinute, lastRunAt, ...rest }) => rest),
-}));
+app.get('/api/config/export', async () => buildConfigExport(store.state));
 
 app.post('/api/config/import', async (req, reply) => {
   const body = req.body as {
+    companyName?: string;
     departments?: Department[];
     employees?: Employee[];
     models?: ModelConfig[];
@@ -317,6 +356,9 @@ app.post('/api/config/import', async (req, reply) => {
   }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
   const existingModels = new Map(store.state.models.map((m) => [m.id, m]));
+  if (typeof body.companyName === 'string' && body.companyName.trim()) {
+    store.state.companyName = body.companyName.trim();
+  }
   store.state.departments = body.departments;
   store.state.employees = body.employees.map((e) => ({ ...e, status: 'idle' as const, currentTaskId: null }));
   store.state.models = body.models.map((m) => ({

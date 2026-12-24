@@ -95,3 +95,18 @@ export function subscribeState(
     socket?.close();
   };
 }
+
+export interface SetupStatus {
+  configured: boolean;
+  demo: boolean;
+  provider?: string;
+  model?: string;
+  keyMasked?: string;
+  companyName?: string;
+}
+
+export async function fetchSetupStatus(): Promise<SetupStatus> {
+  const res = await fetch('/api/setup/status', { headers: headers() });
+  if (!res.ok) throw new Error(`setup ${res.status}`);
+  return (await res.json()) as SetupStatus;
+}

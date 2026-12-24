@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Agent Quarter — double-click / one-command start (macOS & Linux).
+# Checks Node, installs and builds on first run, starts the local server,
+# and opens your browser. Your data and API key stay on this computer.
+set -u
+cd "$(dirname "$0")" || exit 1
+
+PORT="${PORT:-4600}"
+URL="http://127.0.0.1:${PORT}"
+
+fail() {
+  echo ""
+  echo "Agent Quarter could not start: $1"
+  echo ""
+  # Keep the window open when double-clicked (macOS Terminal) so the
+  # message can be read; harmless in a normal terminal.
+  if [ -t 0 ]; then read -r -p "Press Enter to close..." _ || true; fi
+  exit 1
+}
+
+if ! command -v node >/dev/null 2>&1; then
+  fail "Node.js is not installed. Please install the LTS version from https://nodejs.org and then run this again."
+fi
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "${NODE_MAJOR}" -lt 20 ] 2>/dev/null; then
+  fail "Node.js 20 or newer is needed (you have $(node --version 2>/dev/null)). Please update from https://nodejs.org and then run this again."
+fi
+if ! command -v npm >/dev/null 2>&1; then
+  fail "npm was not found. Please reinstall Node.js (LTS) from https://nodejs.org — npm is included — and then run this again."
+fi
+
+if [ ! -d node_modules ]; then
+  echo "First run: installing dependencies (this can take a minute)..."
+  npm install || fail "Installing dependencies failed. Check your internet connection and run this again."
+fi
+
+if [ ! -f dist/index.html ] || [ ! -f dist-server/server/index.js ]; then
+  echo "Building Agent Quarter..."
+  npm run build || fail "The build failed. Please run this again; if it keeps failing, see the README troubleshooting notes."
+fi
+
+echo ""
+echo "Starting Agent Quarter at ${URL}"
+echo "Keep this window open while you use it. Press Ctrl+C to stop."
+echo ""
+
+PORT="${PORT}" node dist-server/server/index.js &
+SERVER_PID=$!
+trap 'kill "${SERVER_PID}" 2>/dev/null; exit 0' INT TERM
+
+# Wait until the server answers (up to ~30s), then open the browser.
+READY=0
+for _ in $(seq 1 60); do
+  if ! kill -0 "${SERVER_PID}" 2>/dev/null; then
+    fail "The server stopped unexpectedly. Is port ${PORT} already in use by another app? Close it (or set PORT to a free port) and run this again."
+  fi
+  if node -e "fetch('${URL}/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
+    READY=1
+    break
+  fi
+  sleep 0.5
+done
+
+if [ "${READY}" = "1" ]; then
+  case "$(uname -s)" in
+    Darwin) open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser." ;;
+    *) if command -v xdg-open >/dev/null 2>&1; then xdg-open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser."; else echo "Open ${URL} in your browser."; fi ;;
+  esac
+else
+  echo "The server is taking a while. Try opening ${URL} in your browser."
+fi
+
+wait "${SERVER_PID}"
+STATUS=$?
+if [ "${STATUS}" -ne 0 ]; then
+  fail "The server stopped with an error (code ${STATUS}). Is port ${PORT} already in use?"
+fi

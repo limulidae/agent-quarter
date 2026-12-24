@@ -10,7 +10,16 @@ import {
   type ReactNode,
 } from 'react';
 import type { Department, Employee, OfficeState, Task } from '../shared/types';
-import { deleteJson, fetchExport, fetchState, patchJson, postJson, subscribeState } from './api';
+import {
+  deleteJson,
+  fetchExport,
+  fetchSetupStatus,
+  fetchState,
+  patchJson,
+  postJson,
+  subscribeState,
+  type SetupStatus,
+} from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 import Office3D from './Office3D';
 
@@ -50,6 +59,22 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('office');
   const [floor, setFloor] = useState<number | 'all'>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [setup, setSetup] = useState<SetupStatus | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const refreshSetup = useCallback(async () => {
+    try {
+      const status = await fetchSetupStatus();
+      setSetup(status);
+      if (!status.configured && !localStorage.getItem('aq-setup-skipped')) setWizardOpen(true);
+    } catch {
+      /* older server without setup API: stay in the office */
+    }
+  }, []);
+  useEffect(() => {
+    // First-run check: show the setup wizard when no AI service is set up.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void refreshSetup();
+  }, [refreshSetup]);
 
   const refresh = useCallback(async () => {
     try {
@@ -163,6 +188,24 @@ export default function App() {
           </nav>
         </header>
         {error && <p className="error banner">{error}</p>}
+        {setup?.demo && (
+          <div className="demo-banner">
+            <span>🎭 {t.demoBanner}</span>
+            <button className="primary small" onClick={() => setWizardOpen(true)}>
+              {t.demoBannerAction}
+            </button>
+          </div>
+        )}
+        {wizardOpen && (
+          <SetupWizard
+            onClose={() => setWizardOpen(false)}
+            onDone={async () => {
+              localStorage.removeItem('aq-setup-skipped');
+              await refreshSetup();
+              await refresh();
+            }}
+          />
+        )}
 
         {tab === 'office' && (
           <main className="office-layout">
@@ -371,7 +414,15 @@ export default function App() {
           </main>
         )}
 
-        {tab === 'models' && <ModelsPanel state={state} onChanged={refresh} />}
+        {tab === 'models' && (
+          <AiServicePanel
+            state={state}
+            setup={setup}
+            onChanged={refresh}
+            onOpenWizard={() => setWizardOpen(true)}
+            onSetupChanged={refreshSetup}
+          />
+        )}
         {tab === 'settings' && <SettingsPanel state={state} onChanged={refresh} />}
       </div>
     </LocaleContext.Provider>
@@ -606,8 +657,8 @@ function TaskList({ state, modelName }: { state: OfficeState; modelName: (id: st
   );
 }
 
-const ORG_NODE_W = 204;
-const ORG_NODE_H = 92;
+const ORG_NODE_W = 232;
+const ORG_NODE_H = 100;
 const ORG_H_GAP = 26;
 const ORG_V_GAP = 56;
 const BOSS_ID = '__boss__';
@@ -728,13 +779,27 @@ function OrgChart({
     });
   }, [width, height]);
 
-  // Fit once on first layout; live status pushes must not reset the view.
+  // Initial view: fit, but never below a readable scale — a wide org
+  // starts centered on the boss at readable size and pans, instead of
+  // shrinking every card to illegible. The Fit button still fits all.
   useEffect(() => {
     if (!fittedRef.current && width > 0) {
       fittedRef.current = true;
-      fit();
+      const vp = viewportRef.current;
+      if (!vp) return;
+      const fitScale = Math.min(
+        1,
+        (vp.clientWidth - 32) / Math.max(width, 1),
+        (vp.clientHeight - 32) / Math.max(height, 1),
+      );
+      const scale = Math.max(fitScale, 0.72);
+      setTransform({
+        scale,
+        x: (vp.clientWidth - width * scale) / 2,
+        y: 16,
+      });
     }
-  }, [fit, width]);
+  }, [width, height]);
 
   const zoomBy = (factor: number) => {
     const vp = viewportRef.current;
@@ -1799,5 +1864,454 @@ function EmployeeForm({
         </button>
       </div>
     </form>
+  );
+}
+
+type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'custom' | 'cli' | 'demo';
+type TemplateId = 'solo' | 'small-business' | 'newsroom' | 'software' | 'blank';
+
+const PROVIDERS: {
+  id: ProviderId;
+  labelKey: keyof Messages;
+  icon: string;
+  models: string[];
+  keyUrl?: string;
+}[] = [
+  {
+    id: 'openai',
+    labelKey: 'provOpenai',
+    icon: '◎',
+    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+    keyUrl: 'https://platform.openai.com/api-keys',
+  },
+  {
+    id: 'anthropic',
+    labelKey: 'provAnthropic',
+    icon: '✳',
+    models: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5'],
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+  },
+  {
+    id: 'gemini',
+    labelKey: 'provGemini',
+    icon: '✦',
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    keyUrl: 'https://aistudio.google.com/apikey',
+  },
+  {
+    id: 'openrouter',
+    labelKey: 'provOpenrouter',
+    icon: '⇄',
+    models: ['openai/gpt-4o-mini', 'anthropic/claude-sonnet-4.5', 'google/gemini-2.5-flash'],
+    keyUrl: 'https://openrouter.ai/keys',
+  },
+  { id: 'custom', labelKey: 'provCustom', icon: '⌂', models: [''] },
+  { id: 'cli', labelKey: 'provCli', icon: '▣', models: [] },
+  { id: 'demo', labelKey: 'provDemo', icon: '🎭', models: [] },
+];
+
+function OfficeIllustration() {
+  return (
+    <svg className="wiz-art" viewBox="0 0 320 190" role="img" aria-label="Agent Quarter office">
+      <defs>
+        <linearGradient id="wizSky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#dff0e2" />
+          <stop offset="1" stopColor="#fdf6e3" />
+        </linearGradient>
+      </defs>
+      <rect width="320" height="190" rx="18" fill="url(#wizSky)" />
+      <circle cx="272" cy="34" r="16" fill="#ffd98a" />
+      <ellipse cx="160" cy="176" rx="140" ry="12" fill="#cfe3c8" />
+      {[0, 1, 2].map((f) => (
+        <g key={f}>
+          <rect x="62" y={128 - f * 42} width="196" height="9" rx="3" fill="#b98a5e" />
+          <rect x="66" y={96 - f * 42} width="188" height="32" rx="4" fill="#ffffff" opacity="0.55" />
+          {[0, 1, 2, 3].map((i) => {
+            const x = 86 + i * 46;
+            const y = 128 - f * 42;
+            const shirts = ['#e07856', '#5b8dd9', '#63b08a', '#e5b84f'];
+            const hairs = ['#4a3226', '#222222', '#8a5a2b', '#c94f4f'];
+            return (
+              <g key={i}>
+                <rect x={x - 13} y={y - 8} width="26" height="5" rx="2" fill="#d9b48c" />
+                <rect x={x - 7} y={y - 20} width="14" height="13" rx="5" fill={shirts[(i + f) % 4]} />
+                <circle cx={x} cy={y - 27} r="7.5" fill="#f6cfa8" />
+                <path d={`M ${x - 7.5} ${y - 27} a 7.5 7.5 0 0 1 15 0 z`} fill={hairs[(i + f) % 4]} />
+                <rect x={x + 8} y={y - 19} width="11" height="8" rx="1.5" fill="#33526b" />
+              </g>
+            );
+          })}
+        </g>
+      ))}
+      <rect x="56" y="34" width="8" height="104" rx="3" fill="#8a6844" />
+      <rect x="256" y="34" width="8" height="104" rx="3" fill="#8a6844" />
+      <path d="M48 40 L160 14 L272 40 L258 40 L160 22 L62 40 Z" fill="#3f6b4f" />
+      <circle cx="38" cy="150" r="15" fill="#7fb069" />
+      <rect x="35" y="160" width="6" height="16" fill="#8a6844" />
+      <circle cx="288" cy="146" r="18" fill="#95c184" />
+      <rect x="285" y="158" width="6" height="18" fill="#8a6844" />
+    </svg>
+  );
+}
+
+function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+  const t = useT();
+  const saved = (() => {
+    try {
+      return JSON.parse(localStorage.getItem('aq-wizard') ?? '{}') as Record<string, string>;
+    } catch {
+      return {};
+    }
+  })();
+  const [step, setStep] = useState(Number(saved.step ?? 1) || 1);
+  const [provider, setProvider] = useState<ProviderId>((saved.provider as ProviderId) || 'openai');
+  const [apiKey, setApiKey] = useState('');
+  const [model, setModel] = useState(saved.model ?? 'gpt-4o-mini');
+  const [baseUrl, setBaseUrl] = useState(saved.baseUrl ?? '');
+  const [cliKind, setCliKind] = useState(saved.cliKind ?? 'claude-code');
+  const [companyName, setCompanyName] = useState(saved.companyName ?? '');
+  const [template, setTemplate] = useState<TemplateId>((saved.template as TemplateId) || 'small-business');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [testOk, setTestOk] = useState(false);
+
+  const persist = (patch: Record<string, string>) => {
+    const next = {
+      step: String(step),
+      provider,
+      model,
+      baseUrl,
+      cliKind,
+      companyName,
+      template,
+      ...patch,
+    };
+    localStorage.setItem('aq-wizard', JSON.stringify(next));
+  };
+  const go = (next: number) => {
+    setStep(next);
+    setMessage('');
+    persist({ step: String(next) });
+  };
+  const pickProvider = (id: ProviderId) => {
+    setProvider(id);
+    setTestOk(false);
+    const def = PROVIDERS.find((p) => p.id === id);
+    if (def?.models[0]) setModel(def.models[0]);
+    persist({ provider: id, model: def?.models[0] ?? model });
+  };
+  const needsKey = ['openai', 'anthropic', 'gemini', 'openrouter', 'custom'].includes(provider);
+  const payload = () => ({
+    provider,
+    ...(needsKey ? { apiKey: apiKey.trim(), model: model.trim() } : {}),
+    ...(provider === 'custom' ? { baseUrl: baseUrl.trim() } : {}),
+    ...(provider === 'cli' ? { cliKind } : {}),
+  });
+  const test = async () => {
+    if (needsKey && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+    setBusy(true);
+    setMessage('');
+    try {
+      const res = await postJson<{ ok: boolean; error?: string }>('/api/setup/test', payload());
+      if (res.ok) {
+        setTestOk(true);
+        setMessage(t.wizTestOk);
+      } else {
+        setTestOk(false);
+        setMessage(res.error ?? t.wizErrorGeneric);
+      }
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = async () => {
+    if (needsKey && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+    setBusy(true);
+    setMessage('');
+    try {
+      await postJson('/api/setup/save', payload());
+      setApiKey('');
+      go(3);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const createCompany = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      await postJson('/api/setup/apply-template', {
+        companyName: companyName.trim(),
+        template,
+      });
+      go(4);
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const finish = async () => {
+    localStorage.removeItem('aq-wizard');
+    await onDone();
+    onClose();
+  };
+  const skip = () => {
+    localStorage.setItem('aq-setup-skipped', '1');
+    onClose();
+  };
+  const current = PROVIDERS.find((p) => p.id === provider);
+  const templates: { id: TemplateId; icon: string; name: string; desc: string }[] = [
+    { id: 'solo', icon: '🌱', name: t.tplSolo, desc: t.tplSoloDesc },
+    { id: 'small-business', icon: '🏪', name: t.tplSmall, desc: t.tplSmallDesc },
+    { id: 'newsroom', icon: '📰', name: t.tplNews, desc: t.tplNewsDesc },
+    { id: 'software', icon: '💻', name: t.tplSoftware, desc: t.tplSoftwareDesc },
+    { id: 'blank', icon: '⬜', name: t.tplBlank, desc: t.tplBlankDesc },
+  ];
+
+  return (
+    <div className="wiz-overlay" role="dialog" aria-modal="true">
+      <div className="wiz-card">
+        <div className="wiz-head">
+          <span className="wiz-logo">🏢 Agent Quarter</span>
+          <span className="hint">{t.wizStep(Math.min(step, 4), 4)}</span>
+          <button className="link" onClick={skip} aria-label={t.close}>
+            ✕
+          </button>
+        </div>
+        <div className="wiz-progress">
+          {[1, 2, 3, 4].map((n) => (
+            <span key={n} className={n <= step ? 'on' : ''} />
+          ))}
+        </div>
+
+        {step === 1 && (
+          <div className="wiz-body center">
+            <OfficeIllustration />
+            <h2>{t.wizWelcomeTitle}</h2>
+            <p>{t.wizWelcomeBody}</p>
+            <ol className="wiz-points">
+              {t.wizWelcomePoints.map((point) => (
+                <li key={point}>{point}</li>
+              ))}
+            </ol>
+            <button className="primary big" onClick={() => go(2)}>
+              {t.wizStart}
+            </button>
+            <button className="link" onClick={skip}>
+              {t.wizSkip}
+            </button>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="wiz-body">
+            <h2>{t.wizChooseTitle}</h2>
+            <p className="hint">{t.wizChooseBody}</p>
+            <div className="wiz-providers">
+              {PROVIDERS.map((p) => (
+                <button
+                  key={p.id}
+                  className={`wiz-provider${provider === p.id ? ' active' : ''}`}
+                  onClick={() => pickProvider(p.id)}
+                >
+                  <span className="wiz-provider-icon">{p.icon}</span>
+                  {String(t[p.labelKey])}
+                </button>
+              ))}
+            </div>
+            {needsKey && (
+              <>
+                <label>
+                  {t.wizKeyLabel}
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={apiKey}
+                    onChange={(e) => {
+                      setApiKey(e.target.value);
+                      setTestOk(false);
+                    }}
+                    placeholder={t.wizKeyPlaceholder}
+                  />
+                </label>
+                <p className="hint">
+                  {current?.keyUrl && (
+                    <a href={current.keyUrl} target="_blank" rel="noreferrer">
+                      {t.wizKeyWhere}
+                    </a>
+                  )}{' '}
+                  {t.wizKeyPrivacy}
+                </p>
+                {provider === 'custom' && (
+                  <label>
+                    {t.wizBaseUrlLabel}
+                    <input
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="http://localhost:11434/v1"
+                    />
+                  </label>
+                )}
+                <label>
+                  {t.wizModelLabel}
+                  <input
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    list="aq-model-suggestions"
+                  />
+                  <datalist id="aq-model-suggestions">
+                    {(current?.models ?? []).filter(Boolean).map((m) => (
+                      <option key={m} value={m} />
+                    ))}
+                  </datalist>
+                  <small className="hint">{t.wizModelHint}</small>
+                </label>
+              </>
+            )}
+            {provider === 'cli' && (
+              <>
+                <p className="hint">{t.wizCliBody}</p>
+                <label>
+                  {t.wizCliPick}
+                  <select value={cliKind} onChange={(e) => setCliKind(e.target.value)}>
+                    <option value="claude-code">Claude Code</option>
+                    <option value="cursor">Cursor</option>
+                    <option value="antigravity">Antigravity</option>
+                    <option value="gemini">Gemini CLI</option>
+                    <option value="opencode">OpenCode</option>
+                  </select>
+                </label>
+              </>
+            )}
+            {provider === 'demo' && <p className="hint">{t.wizDemoBody}</p>}
+            {message && <p className={testOk ? 'success' : 'error'}>{message}</p>}
+            <div className="wiz-actions">
+              <button onClick={() => go(1)}>{t.wizBack}</button>
+              {needsKey && (
+                <button disabled={busy} onClick={() => void test()}>
+                  {busy ? t.wizTesting : t.wizTest}
+                </button>
+              )}
+              <button className="primary" disabled={busy} onClick={() => void save()}>
+                {t.wizSaveContinue}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="wiz-body">
+            <h2>{t.wizCompanyTitle}</h2>
+            <label>
+              {t.wizCompanyLabel}
+              <input
+                value={companyName}
+                onChange={(e) => {
+                  setCompanyName(e.target.value);
+                  persist({ companyName: e.target.value });
+                }}
+                placeholder={t.wizCompanyPlaceholder}
+              />
+            </label>
+            <h3>{t.wizTemplateTitle}</h3>
+            <p className="hint">{t.wizTemplateHint}</p>
+            <div className="wiz-templates">
+              {templates.map((tpl) => (
+                <button
+                  key={tpl.id}
+                  className={`wiz-template${template === tpl.id ? ' active' : ''}`}
+                  onClick={() => {
+                    setTemplate(tpl.id);
+                    persist({ template: tpl.id });
+                  }}
+                >
+                  <span className="wiz-provider-icon">{tpl.icon}</span>
+                  <strong>{tpl.name}</strong>
+                  <small>{tpl.desc}</small>
+                </button>
+              ))}
+            </div>
+            {message && <p className="error">{message}</p>}
+            <div className="wiz-actions">
+              <button onClick={() => go(2)}>{t.wizBack}</button>
+              <button className="primary" disabled={busy} onClick={() => void createCompany()}>
+                {t.wizCreateCompany}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step >= 4 && (
+          <div className="wiz-body center">
+            <OfficeIllustration />
+            <h2>{t.wizDoneTitle}</h2>
+            <p>{t.wizDoneBody}</p>
+            <button className="primary big" onClick={() => void finish()}>
+              {t.wizDoneButton}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function AiServicePanel({
+  state,
+  setup,
+  onChanged,
+  onOpenWizard,
+  onSetupChanged,
+}: {
+  state: OfficeState;
+  setup: SetupStatus | null;
+  onChanged: () => Promise<void>;
+  onOpenWizard: () => void;
+  onSetupChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const [message, setMessage] = useState('');
+  const removeKey = async () => {
+    try {
+      await deleteJson('/api/setup/key');
+      await onSetupChanged();
+      await onChanged();
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    }
+  };
+  return (
+    <main className="panel">
+      <h2>{t.aiService}</h2>
+      <p className="hint">{t.aiServiceHint}</p>
+      <article className="card ai-card">
+        {setup?.configured && !setup.demo ? (
+          <>
+            <h3>✅ {t.aiCurrent(setup.provider ?? '', setup.model ?? '')}</h3>
+            {setup.keyMasked && <p>{t.aiKeySaved(setup.keyMasked)}</p>}
+          </>
+        ) : setup?.demo ? (
+          <h3>🎭 {t.aiDemoNow}</h3>
+        ) : (
+          <h3>{t.aiNotSetUp}</h3>
+        )}
+        {message && <p className="error">{message}</p>}
+        <div className="actions">
+          <button className="primary" onClick={onOpenWizard}>
+            {setup?.configured ? t.aiChangeButton : t.aiSetUpButton}
+          </button>
+          {setup?.keyMasked && <button onClick={() => void removeKey()}>{t.aiRemoveKey}</button>}
+        </div>
+      </article>
+      <details className="advanced">
+        <summary>{t.advancedSettings}</summary>
+        <ModelsPanel state={state} onChanged={onChanged} />
+      </details>
+    </main>
   );
 }
