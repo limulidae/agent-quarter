@@ -1,1 +1,19 @@
-{"adapters":{"antigravity":{"args":["-p","{prompt}"],"command":"agy","timeoutMs":600000},"claude-code":{"args":["-p","{prompt}","--model","{model}"],"command":"claude","timeoutMs":600000},"cursor":{"args":["-p","{prompt}"],"command":"cursor-agent","timeoutMs":600000},"gemini":{"args":["-p","{prompt}","--model","{model}"],"command":"gemini","timeoutMs":600000},"opencode":{"args":["run","{prompt}","--model","{model}"],"command":"opencode","timeoutMs":600000}},"port":4600,"workspaces":[]}
+{
+  "adapters": {
+    "antigravity": { "args": ["-p", "{prompt}"], "command": "agy", "timeoutMs": 300000 },
+    "claude-code": {
+      "args": ["-p", "{prompt}", "--model", "{model}"],
+      "command": "claude",
+      "timeoutMs": 300000
+    },
+    "cursor": { "args": ["-p", "{prompt}"], "command": "cursor-agent", "timeoutMs": 300000 },
+    "gemini": { "args": ["-p", "{prompt}", "--model", "{model}"], "command": "gemini", "timeoutMs": 300000 },
+    "opencode": {
+      "args": ["run", "{prompt}", "--model", "{model}"],
+      "command": "opencode",
+      "timeoutMs": 300000
+    }
+  },
+  "port": 4600,
+  "workspaces": []
+}

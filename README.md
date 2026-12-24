@@ -1,12 +1,24 @@
 # Agent Quarter
 
+[![CI](https://github.com/limulidae/agent-quarter/actions/workflows/ci.yml/badge.svg)](https://github.com/limulidae/agent-quarter/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Node.js](https://img.shields.io/badge/Node.js-%3E%3D20-339933.svg)](https://nodejs.org)
+
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
 Agent Quarter turns a group of AI agents into a company: a polished 3D office (multiple floors, department pods, live employee status), a complete org chart (you → chief of staff → department leads → staff), and per-employee model assignment — commercial CLIs (Claude Code, Cursor, Antigravity, Gemini CLI), OpenCode, or your company's internal OpenAI-compatible endpoint. Employees proactively patrol (email, GitHub issues, bug systems, code review, news), and outward actions (sending mail, commenting, merging, printing) wait in an approval queue.
 
 Design premise: **runs locally, no Docker / VM required** — just Node ≥ 20 and the agent CLIs you want to use. The server binds to `127.0.0.1` only.
 
-[繁體中文](README.zh-TW.md)
+[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+
+## Screenshot
+
+<!-- TODO: add docs/screenshot.png — run `npm run build && npm start`, open
+     http://127.0.0.1:4600, and capture the office view. No placeholder image
+     is committed on purpose: screenshots must be real. -->
+
+_Screenshot coming soon. Run it locally (below) to see the 3D office._
 
 ## Quick start
 
@@ -24,7 +36,7 @@ npm run dev        # terminal 1: backend
 npm run dev:web    # terminal 2: frontend at http://127.0.0.1:5173
 ```
 
-On first start, a seed company is created: 3 floors, 9 departments, 20 employees. Most seed employees use the mock adapter, so you can dispatch tasks and see the whole flow with no API keys. Switch an employee's model to a real runtime to start real work.
+On first start, a seed company is created: 3 floors, 9 departments, 20 employees. The UI is English by default with a Traditional Chinese switcher in the header (persisted locally). The seed company is English too; set `AQ_LOCALE=zh-TW` before first start for a Traditional Chinese seed. Existing data is never rewritten by locale changes. Several seed employees use the mock adapter, so you can dispatch tasks and see the whole flow with no API keys. Switch an employee's model to a real runtime to start real work.
 
 ## Organization setup: floors, departments, people
 
@@ -40,17 +52,21 @@ Everything is configured in the web UI's **Organization** tab — no JSON editin
 
 An adapter is a connector: **one adapter per runtime kind**, not one per model. An employee is bound to a model-catalog entry (adapter + model name) and can be switched at any time:
 
-| Adapter | How it runs | Notes |
-| --- | --- | --- |
-| `mock` | Built-in fake reports | Works out of the box, for validating the flow |
-| `claude-code` | `claude -p {prompt} --model {model}` | Requires Claude Code installed and signed in |
-| `cursor` | `cursor-agent -p {prompt}` | Command configurable in local config |
-| `antigravity` | `agy -p {prompt}` | Command configurable in local config |
-| `gemini` | `gemini -p {prompt} --model {model}` | Requires Gemini CLI installed and signed in |
-| `opencode` | `opencode run {prompt} --model {model}` | Main path to a company-internal model |
-| `openai-compatible` | `POST {endpoint}/chat/completions` | Endpoint and key stay on your machine |
+| Adapter             | How it runs                             | Notes                                         |
+| ------------------- | --------------------------------------- | --------------------------------------------- |
+| `mock`              | Built-in fake reports                   | Works out of the box, for validating the flow |
+| `claude-code`       | `claude -p {prompt} --model {model}`    | Requires Claude Code installed and signed in  |
+| `cursor`            | `cursor-agent -p {prompt}`              | Command configurable in local config          |
+| `antigravity`       | `agy -p {prompt}`                       | Command configurable in local config          |
+| `gemini`            | `gemini -p {prompt} --model {model}`    | Requires Gemini CLI installed and signed in   |
+| `opencode`          | `opencode run {prompt} --model {model}` | Main path to a company-internal model         |
+| `openai-compatible` | `POST {endpoint}/chat/completions`      | Endpoint and key stay on your machine         |
 
 **Model routing** (enforced server-side): dispatch can specify a model, otherwise the employee's default is used; if the primary fails, the fallback list is tried automatically. Employee allowlists, department runtime restrictions, and "confidential tasks use internal models only" are all checked on the server — a violating assignment errors out instead of being silently swapped.
+
+**No fake completion**: mock is never an implicit fallback. If a real model fails and no real fallback succeeds, the task ends as `failed` with the real error visible. Mock only runs when you explicitly configure it (default, override, or fallback list), and mock output is always labeled — including a warning when it follows a real failure.
+
+**CLI execution**: adapters spawn through `cross-spawn`, so npm-installed CLIs (`gemini.cmd` etc.) work on Windows. Stdin is closed (interactive CLIs fail fast instead of hanging), each adapter has a configurable `timeoutMs` (default 5 minutes), and timeouts kill the whole process tree. On server startup, tasks left running by a previous process are marked `interrupted` instead of stuck forever.
 
 **Local config**: copy `config.example.json` to `config.local.json` (gitignored) to change CLI commands and the workspace allowlist (`workspaces`; employee workspace directories must be inside it). Keys live only in environment variables; the model catalog stores just the variable name. See `.env.example`. **Never commit keys or company endpoints to the repo.**
 
@@ -59,7 +75,8 @@ Optional local access token: set the `AQ_TOKEN` environment variable; the API th
 ## Proactive routines and approvals
 
 - **Routines**: cron-scheduled automatic dispatch (email digest, GitHub issues, code review, and news patrol are built in, disabled by default). Enable or run them now from the Routines tab. What an employee can actually do depends on their runtime's tools (e.g. Claude Code MCP connectors).
-- **Approval queue**: tasks marked as outward actions (sending mail, commenting, merging, printing) wait for your approval before running. Every dispatch, approval, and failure is written to the audit log.
+- **Approval queue (two-phase)**: outward actions (sending mail, commenting, merging, printing) first run in **draft phase** — the agent produces the exact draft/plan with no outward effect. The queue shows that draft verbatim; approving runs the **execute phase** with the approved draft, rejecting ends the task. You never approve blind. Every phase is written to the audit log.
+- **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
 
 ## Architecture
 
@@ -80,7 +97,7 @@ src/
 tests/              Unit tests for routing, cron, and adapter command building
 ```
 
-The frontend polls status every 2.5 seconds; WebSocket push is on the roadmap.
+The frontend receives live state over WebSocket and only polls (15s) while disconnected.
 
 ## Tests
 
@@ -100,7 +117,7 @@ npm run build
 
 ## Roadmap
 
-- SQLite storage, WebSocket live status, streaming CLI output
+- SQLite storage, streaming CLI output
 - Resident employee sessions and cross-department handoffs (automatic task reassignment)
 - Budget / quota tracking, department policy editing UI (runtime allowlists)
 - Desktop app packaging (no Node install required)

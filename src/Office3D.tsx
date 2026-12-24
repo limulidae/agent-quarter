@@ -134,7 +134,10 @@ function buildPod(
   pod.add(carpet);
   if (detailed) {
     const glass = new THREE.MeshStandardMaterial({
-      color: '#bcd4e6', transparent: true, opacity: 0.28, roughness: 0.15,
+      color: '#bcd4e6',
+      transparent: true,
+      opacity: 0.28,
+      roughness: 0.15,
     });
     const back = new THREE.Mesh(new THREE.BoxGeometry(w, 1.5, 0.05), glass);
     back.position.set(0, 0.75, -d / 2);
@@ -160,22 +163,55 @@ function buildPod(
     const col = i % cols;
     const row = Math.floor(i / cols);
     const desk = buildEmployee(employee, employee.id === selectedId);
-    desk.position.set(
-      -w / 2 + 1.25 + col * 2.1,
-      0,
-      -d / 2 + 1.35 + row * 2.0,
-    );
+    desk.position.set(-w / 2 + 1.25 + col * 2.1, 0, -d / 2 + 1.35 + row * 2.0);
     pod.add(desk);
   });
   pod.userData.size = { w, d };
   return pod;
 }
 
+interface Orbit {
+  azimuth: number;
+  polar: number;
+  distance: number;
+  targetY: number;
+}
+interface SceneRefs {
+  world: THREE.Group;
+  people: THREE.Group[];
+  orbit: Orbit;
+  placeCamera: () => void;
+  floor: number | 'all';
+}
+
+function disposeGroup(group: THREE.Group) {
+  group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    mesh.geometry?.dispose?.();
+    const material = mesh.material as
+      (THREE.Material & { map?: THREE.Texture }) | THREE.Material[] | undefined;
+    if (Array.isArray(material)) material.forEach((m) => m.dispose());
+    else {
+      material?.map?.dispose?.();
+      material?.dispose?.();
+    }
+  });
+}
+
+/**
+ * The renderer/scene/camera are created once. State pushes (WebSocket or
+ * fallback poll) only rebuild the world group, so the user's camera orbit
+ * survives every refresh. Switching floors reframes intentionally.
+ */
 export default function Office3D({ state, floor, selectedId, onSelect }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef(onSelect);
-  selectRef.current = onSelect;
+  useEffect(() => {
+    selectRef.current = onSelect;
+  }, [onSelect]);
+  const sceneRef = useRef<SceneRefs | null>(null);
 
+  // Create renderer/scene/camera/listeners exactly once.
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
@@ -189,7 +225,6 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     scene.background = new THREE.Color('#eef2ea');
     scene.fog = new THREE.Fog('#eef2ea', 42, 90);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 200);
-
     scene.add(new THREE.HemisphereLight('#ffffff', '#cbbfa8', 1.05));
     const sun = new THREE.DirectionalLight('#fff4e0', 2.1);
     sun.position.set(14, 22, 10);
@@ -203,61 +238,17 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
 
     const world = new THREE.Group();
     scene.add(world);
-    const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
-    const shownFloors = floor === 'all' ? floors : floors.filter((f) => f === floor);
-    const people: THREE.Group[] = [];
-
-    shownFloors.forEach((floorNo, floorIndex) => {
-      const floorGroup = new THREE.Group();
-      const y = floor === 'all' ? floorIndex * 4.6 : 0;
-      floorGroup.position.y = y;
-      const slab = box(19, 0.28, 13.5, '#d9c7a7', 0, -0.14, 0);
-      floorGroup.add(slab);
-      const wood = box(18.6, 0.05, 13.1, '#e3d3b8', 0, 0.02, 0);
-      floorGroup.add(wood);
-      const floorSign = labelSprite(`${floorNo}F`, 1.15, 'rgba(47,58,46,0.92)');
-      floorSign.position.set(-8.6, 1.5, -6.2);
-      floorGroup.add(floorSign);
-
-      const departments = state.departments.filter((d) => d.floor === floorNo);
-      const positions: [number, number][] = [[-5.6, -3.2], [0.4, -3.4], [6.0, -3.2], [-5.6, 2.8], [0.4, 2.8], [6.0, 2.8], [-5.6, 5.2], [6.0, 5.2]];
-      departments.slice(0, 8).forEach((department, i) => {
-        const employees = state.employees.filter((e) => e.departmentId === department.id);
-        const pod = buildPod(department, employees, selectedId, floor !== 'all');
-        const [x, z] = positions[i] ?? [0, 0];
-        pod.position.set(x, 0, z);
-        floorGroup.add(pod);
-        pod.traverse((obj) => {
-          if (obj.userData.employeeId) people.push(obj as THREE.Group);
-        });
-      });
-      world.add(floorGroup);
-    });
-
-    // Central hub marker on the lowest shown floor
-    const hub = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.9, 1.05, 0.5, 28),
-      new THREE.MeshStandardMaterial({ color: '#8b6f47', roughness: 0.6 }),
-    );
-    hub.position.set(0.4, 0.25, -0.4);
-    hub.castShadow = true;
-    world.add(hub);
-    const hubLabel = labelSprite('總部 Hub', 0.9);
-    hubLabel.position.set(0.4, 1.15, -0.4);
-    world.add(hubLabel);
-
-    let azimuth = 0.65;
-    let polar = 0.92;
-    let distance = floor === 'all' ? 34 : 25;
-    const target = new THREE.Vector3(0, floor === 'all' ? 4.2 : 0.4, 0);
+    const orbit: Orbit = { azimuth: 0.65, polar: 0.92, distance: 34, targetY: 4.2 };
     const placeCamera = () => {
       camera.position.set(
-        target.x + distance * Math.sin(polar) * Math.sin(azimuth),
-        target.y + distance * Math.cos(polar),
-        target.z + distance * Math.sin(polar) * Math.cos(azimuth),
+        orbit.distance * Math.sin(orbit.polar) * Math.sin(orbit.azimuth),
+        orbit.targetY + orbit.distance * Math.cos(orbit.polar),
+        orbit.distance * Math.sin(orbit.polar) * Math.cos(orbit.azimuth),
       );
-      camera.lookAt(target);
+      camera.lookAt(0, orbit.targetY, 0);
     };
+    const refs: SceneRefs = { world, people: [], orbit, placeCamera, floor: 'all' };
+    sceneRef.current = refs;
 
     const resize = () => {
       const w = mount.clientWidth || 800;
@@ -277,14 +268,19 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     let lastY = 0;
     const el = renderer.domElement;
     el.style.touchAction = 'none';
-    const onDown = (e: PointerEvent) => { dragging = true; moved = 0; lastX = e.clientX; lastY = e.clientY; };
+    const onDown = (e: PointerEvent) => {
+      dragging = true;
+      moved = 0;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    };
     const onMove = (e: PointerEvent) => {
       if (!dragging) return;
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       moved += Math.abs(dx) + Math.abs(dy);
-      azimuth -= dx * 0.005;
-      polar = Math.min(1.35, Math.max(0.45, polar - dy * 0.004));
+      orbit.azimuth -= dx * 0.005;
+      orbit.polar = Math.min(1.35, Math.max(0.45, orbit.polar - dy * 0.004));
       lastX = e.clientX;
       lastY = e.clientY;
       placeCamera();
@@ -299,7 +295,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       );
       const raycaster = new THREE.Raycaster();
       raycaster.setFromCamera(pointer, camera);
-      const hits = raycaster.intersectObjects(people, true);
+      const hits = raycaster.intersectObjects(refs.people, true);
       for (const hit of hits) {
         let obj: THREE.Object3D | null = hit.object;
         while (obj && !obj.userData.employeeId) obj = obj.parent;
@@ -311,7 +307,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      distance = Math.min(48, Math.max(12, distance + e.deltaY * 0.03));
+      orbit.distance = Math.min(48, Math.max(12, orbit.distance + e.deltaY * 0.03));
       placeCamera();
     };
     el.addEventListener('pointerdown', onDown);
@@ -324,7 +320,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     const animate = () => {
       raf = requestAnimationFrame(animate);
       const t = clock.getElapsedTime();
-      for (const person of people) {
+      for (const person of refs.people) {
         const figure = person.userData.person as THREE.Group | undefined;
         if (!figure) continue;
         figure.position.y = person.userData.working
@@ -342,17 +338,75 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       el.removeEventListener('wheel', onWheel);
-      scene.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        mesh.geometry?.dispose?.();
-        const material = mesh.material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(material)) material.forEach((m) => m.dispose());
-        else material?.dispose?.();
-      });
+      disposeGroup(world);
       renderer.dispose();
       mount.removeChild(el);
+      sceneRef.current = null;
     };
+  }, []);
+
+  // Rebuild only the world contents on state/floor/selection changes.
+  // Camera orbit is preserved unless the floor itself changed.
+  useEffect(() => {
+    const refs = sceneRef.current;
+    if (!refs) return;
+    if (refs.floor !== floor) {
+      refs.floor = floor;
+      refs.orbit.distance = floor === 'all' ? 34 : 25;
+      refs.orbit.targetY = floor === 'all' ? 4.2 : 0.4;
+      refs.placeCamera();
+    }
+    const { world } = refs;
+    for (const child of [...world.children]) {
+      world.remove(child);
+      disposeGroup(child as THREE.Group);
+    }
+    const people: THREE.Group[] = [];
+    const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
+    const shownFloors = floor === 'all' ? floors : floors.filter((f) => f === floor);
+    shownFloors.forEach((floorNo, floorIndex) => {
+      const floorGroup = new THREE.Group();
+      floorGroup.position.y = floor === 'all' ? floorIndex * 4.6 : 0;
+      floorGroup.add(box(19, 0.28, 13.5, '#d9c7a7', 0, -0.14, 0));
+      floorGroup.add(box(18.6, 0.05, 13.1, '#e3d3b8', 0, 0.02, 0));
+      const floorSign = labelSprite(`${floorNo}F`, 1.15, 'rgba(47,58,46,0.92)');
+      floorSign.position.set(-8.6, 1.5, -6.2);
+      floorGroup.add(floorSign);
+      const departments = state.departments.filter((d) => d.floor === floorNo);
+      const positions: [number, number][] = [
+        [-5.6, -3.2],
+        [0.4, -3.4],
+        [6.0, -3.2],
+        [-5.6, 2.8],
+        [0.4, 2.8],
+        [6.0, 2.8],
+        [-5.6, 5.2],
+        [6.0, 5.2],
+      ];
+      departments.slice(0, 8).forEach((department, i) => {
+        const employees = state.employees.filter((e) => e.departmentId === department.id);
+        const pod = buildPod(department, employees, selectedId, floor !== 'all');
+        const [x, z] = positions[i] ?? [0, 0];
+        pod.position.set(x, 0, z);
+        floorGroup.add(pod);
+        pod.traverse((obj) => {
+          if (obj.userData.employeeId) people.push(obj as THREE.Group);
+        });
+      });
+      world.add(floorGroup);
+    });
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.9, 1.05, 0.5, 28),
+      new THREE.MeshStandardMaterial({ color: '#8b6f47', roughness: 0.6 }),
+    );
+    hub.position.set(0.4, 0.25, -0.4);
+    hub.castShadow = true;
+    world.add(hub);
+    const hubLabel = labelSprite('Hub', 0.9);
+    hubLabel.position.set(0.4, 1.15, -0.4);
+    world.add(hubLabel);
+    refs.people = people;
   }, [state, floor, selectedId]);
 
-  return <div ref={mountRef} className="office3d" aria-label="3D 辦公室" />;
+  return <div ref={mountRef} className="office3d" aria-label="3D office" />;
 }

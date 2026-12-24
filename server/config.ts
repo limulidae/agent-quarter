@@ -21,11 +21,11 @@ export interface AppConfig {
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const defaultAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {
-  'claude-code': { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 600_000 },
-  cursor: { command: 'cursor-agent', args: ['-p', '{prompt}'], timeoutMs: 600_000 },
-  antigravity: { command: 'agy', args: ['-p', '{prompt}'], timeoutMs: 600_000 },
-  gemini: { command: 'gemini', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 600_000 },
-  opencode: { command: 'opencode', args: ['run', '{prompt}', '--model', '{model}'], timeoutMs: 600_000 },
+  'claude-code': { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
+  cursor: { command: 'cursor-agent', args: ['-p', '{prompt}'], timeoutMs: 300_000 },
+  antigravity: { command: 'agy', args: ['-p', '{prompt}'], timeoutMs: 300_000 },
+  gemini: { command: 'gemini', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
+  opencode: { command: 'opencode', args: ['run', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
 };
 
 /**
@@ -48,7 +48,7 @@ export function loadConfig(): AppConfig {
   const adapters = { ...defaultAdapters };
   if (local.adapters && typeof local.adapters === 'object') {
     for (const [kind, value] of Object.entries(local.adapters as Record<string, Partial<AdapterCommand>>)) {
-      const base = adapters[kind as AdapterKind] ?? { command: '', args: ['{prompt}'], timeoutMs: 600_000 };
+      const base = adapters[kind as AdapterKind] ?? { command: '', args: ['{prompt}'], timeoutMs: 300_000 };
       adapters[kind as AdapterKind] = { ...base, ...value };
     }
   }
@@ -64,5 +64,7 @@ export function loadConfig(): AppConfig {
 
 export function isInsideAllowlist(path: string, allowlist: string[]): boolean {
   const resolved = resolve(path);
-  return allowlist.some((base) => resolved === base || resolved.startsWith(base + '/') || resolved.startsWith(base + '\\'));
+  return allowlist.some(
+    (base) => resolved === base || resolved.startsWith(base + '/') || resolved.startsWith(base + '\\'),
+  );
 }

@@ -27,3 +27,51 @@ export async function patchJson<T>(path: string, body: unknown): Promise<T> {
 }
 
 export type { Task };
+
+/**
+ * Subscribe to live state pushes over WebSocket. Reconnects with backoff
+ * (1s → 15s). onStatus(false) lets the caller fall back to slow polling
+ * only while disconnected. Returns an unsubscribe function.
+ */
+export function subscribeState(
+  onState: (state: OfficeState) => void,
+  onStatus: (connected: boolean) => void,
+): () => void {
+  let closed = false;
+  let socket: WebSocket | null = null;
+  let retryMs = 1000;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const connect = () => {
+    if (closed) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const query = token ? `?token=${encodeURIComponent(token)}` : '';
+    socket = new WebSocket(`${proto}//${location.host}/api/ws${query}`);
+    socket.onopen = () => {
+      retryMs = 1000;
+      onStatus(true);
+    };
+    socket.onmessage = (event) => {
+      try {
+        const msg = JSON.parse(String(event.data)) as { type?: string; state?: OfficeState };
+        if (msg.type === 'state' && msg.state) onState(msg.state);
+      } catch {
+        /* ignore malformed frames */
+      }
+    };
+    socket.onclose = () => {
+      onStatus(false);
+      if (closed) return;
+      retryTimer = setTimeout(connect, retryMs);
+      retryMs = Math.min(15_000, retryMs * 2);
+    };
+    socket.onerror = () => socket?.close();
+  };
+  connect();
+
+  return () => {
+    closed = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    socket?.close();
+  };
+}

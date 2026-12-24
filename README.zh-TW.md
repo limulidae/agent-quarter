@@ -22,7 +22,7 @@ npm run dev        # 終端機 1：後端
 npm run dev:web    # 終端機 2：前端 http://127.0.0.1:5173
 ```
 
-第一次啟動會用種子資料建立公司：3 層樓、9 個部門、20 位員工。預設員工多數用 Mock adapter，不用任何金鑰就能派工看流程；把員工的 model 換成真的 runtime 就開始真派工。
+第一次啟動會用種子資料建立公司：3 層樓、9 個部門、20 位員工。UI 預設英文，右上角可切繁體中文（本機保存）。種子公司預設英文；第一次啟動前設 `AQ_LOCALE=zh-TW` 可用繁中種子，舊資料不受 locale 影響。部分種子員工用 Mock adapter，不用金鑰就能派工看流程；把員工 model 換成真 runtime 就開始真派工。
 
 ## 組織設定：幾層樓、幾個部門、誰在哪個部門
 
@@ -38,17 +38,21 @@ npm run dev:web    # 終端機 2：前端 http://127.0.0.1:5173
 
 Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model 一個。員工綁的是 model 目錄裡的一筆設定（adapter + model 名稱），可以隨時換：
 
-| Adapter | 怎麼跑 | 備註 |
-| --- | --- | --- |
-| `mock` | 內建假回報 | 開箱即用，驗證流程 |
-| `claude-code` | `claude -p {prompt} --model {model}` | 需安裝並登入 Claude Code |
-| `cursor` | `cursor-agent -p {prompt}` | 指令可在本機設定改 |
-| `antigravity` | `agy -p {prompt}` | 指令可在本機設定改 |
-| `gemini` | `gemini -p {prompt} --model {model}` | 需安裝並登入 Gemini CLI |
-| `opencode` | `opencode run {prompt} --model {model}` | 接公司內部 model 的主要路徑 |
-| `openai-compatible` | `POST {endpoint}/chat/completions` | endpoint 與金鑰只存本機 |
+| Adapter             | 怎麼跑                                  | 備註                        |
+| ------------------- | --------------------------------------- | --------------------------- |
+| `mock`              | 內建假回報                              | 開箱即用，驗證流程          |
+| `claude-code`       | `claude -p {prompt} --model {model}`    | 需安裝並登入 Claude Code    |
+| `cursor`            | `cursor-agent -p {prompt}`              | 指令可在本機設定改          |
+| `antigravity`       | `agy -p {prompt}`                       | 指令可在本機設定改          |
+| `gemini`            | `gemini -p {prompt} --model {model}`    | 需安裝並登入 Gemini CLI     |
+| `opencode`          | `opencode run {prompt} --model {model}` | 接公司內部 model 的主要路徑 |
+| `openai-compatible` | `POST {endpoint}/chat/completions`      | endpoint 與金鑰只存本機     |
 
 **Model 路由**（server 端強制）：派工可指定 model，不指定用員工預設；主力失敗自動切備援清單。員工的允許清單、部門的 runtime 限制、機密任務只准內部 model，都在 server 端檢查，違規的指定會直接報錯，不會偷偷換掉。
+
+**不假完成**：Mock 永遠不是隱含備援。真 model 失敗且無真備援成功時，任務以 `failed` 結束並顯示真錯誤。Mock 只在你明確設定（預設/指定/備援清單）時才跑，產出永遠標示 Mock，包含接在真失敗之後的警告。
+
+**CLI 執行**：adapter 經 `cross-spawn` 啟動，Windows 上 npm 安裝的 CLI（如 `gemini.cmd`）可正常叫起。Stdin 關閉（互動式 CLI 快速失敗不卡住），每個 adapter 有可設定 `timeoutMs`（預設 5 分鐘），逾時殺整個 process tree。Server 啟動時，前次程序遺留的執行中任務標記 `interrupted`，不會永遠卡住。
 
 **本機設定**：複製 `config.example.json` 為 `config.local.json`（已 gitignore）改 CLI 指令、工作目錄允許清單（`workspaces`，員工工作目錄必須在清單內）。金鑰只放環境變數，model 目錄只記環境變數名稱。`.env.example` 有範例。**不要把金鑰、公司 endpoint commit 進 repo。**
 
@@ -57,7 +61,8 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 ## 主動巡邏與批准
 
 - **Routines**：cron 排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。在「主動巡邏」分頁啟用或立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
-- **批准佇列**：標記為對外動作的任務（寄信、留言、合併、列印）先等你批准才執行；所有派工、批准、失敗都寫進 audit log。
+- **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿、不造成任何對外效果；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
+- **即時更新**：狀態變化經 WebSocket（`/api/ws`，遵守 `AQ_TOKEN`）推送；斷線自動重連，僅在斷線時以 15 秒輪詢備援。更新不會重置 3D 視角或洗掉表單草稿。
 
 ## 架構
 
@@ -78,7 +83,7 @@ src/
 tests/              路由、cron、adapter 指令組裝的單元測試
 ```
 
-前端每 2.5 秒輪詢狀態；WebSocket 即時推播在 roadmap。
+前端經 WebSocket 接收即時狀態，僅斷線時 15 秒輪詢。
 
 ## 測試
 
@@ -98,7 +103,7 @@ npm run build
 
 ## Roadmap
 
-- SQLite 儲存、WebSocket 即時狀態、CLI 串流輸出
+- SQLite 儲存、CLI 串流輸出
 - 員工常駐 session 與跨部門交接（任務自動轉派）
 - 預算/額度追蹤、部門政策編輯 UI（runtime 允許清單）
 - 桌面 App 打包（免裝 Node）

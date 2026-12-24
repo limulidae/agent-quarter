@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
+import fastifyWebsocket from '@fastify/websocket';
 import { loadConfig } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId } from './dispatch.js';
@@ -27,13 +28,48 @@ app.addHook('onRequest', async (req, reply) => {
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
 app.get('/api/state', async () => store.state);
 
+// Live state push: every persisted mutation broadcasts the full state.
+// The client applies it without resetting camera/form drafts and only
+// falls back to slow polling while the socket is disconnected.
+await app.register(fastifyWebsocket);
+const sockets = new Set<{ send: (data: string) => void; readyState: number }>();
+let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
+store.onSave = () => {
+  if (broadcastTimer) return;
+  broadcastTimer = setTimeout(() => {
+    broadcastTimer = null;
+    const payload = JSON.stringify({ type: 'state', state: store.state });
+    for (const socket of sockets) {
+      if (socket.readyState === 1) {
+        try {
+          socket.send(payload);
+        } catch {
+          /* client gone */
+        }
+      }
+    }
+  }, 30);
+};
+app.get('/api/ws', { websocket: true }, (socket, req) => {
+  // AQ_TOKEN is enforced by the onRequest hook above (header or ?token=).
+  void req;
+  sockets.add(socket);
+  socket.send(JSON.stringify({ type: 'state', state: store.state }));
+  socket.on('close', () => sockets.delete(socket));
+  socket.on('error', () => sockets.delete(socket));
+});
+
 app.post('/api/tasks', async (req, reply) => {
   const body = req.body as {
-    title?: string; prompt?: string; employeeId?: string;
-    outward?: boolean; confidential?: boolean; modelOverrideId?: string | null;
+    title?: string;
+    prompt?: string;
+    employeeId?: string;
+    outward?: boolean;
+    confidential?: boolean;
+    modelOverrideId?: string | null;
   };
   if (!body.title || !body.employeeId) {
-    return reply.code(400).send({ error: 'title 與 employeeId 必填' });
+    return reply.code(400).send({ error: 'title and employeeId are required' });
   }
   try {
     const task = createTask(store, config, {
@@ -68,45 +104,56 @@ app.post('/api/tasks/:id/reject', async (req, reply) => {
 
 app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);
-  if (!employee) return reply.code(404).send({ error: '找不到員工' });
+  if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   const body = req.body as Partial<Employee>;
-  for (const key of ['name', 'title', 'departmentId', 'managerId', 'defaultModelId', 'workspace', 'isLead', 'color'] as const) {
+  for (const key of [
+    'name',
+    'title',
+    'departmentId',
+    'managerId',
+    'defaultModelId',
+    'workspace',
+    'isLead',
+    'color',
+  ] as const) {
     if (body[key] !== undefined) Object.assign(employee, { [key]: body[key] });
   }
   if (body.allowedModelIds) employee.allowedModelIds = body.allowedModelIds;
   if (body.fallbackModelIds) employee.fallbackModelIds = body.fallbackModelIds;
-  store.audit('employee.updated', `${employee.name} 設定已更新`);
+  store.audit('employee.updated', `${employee.name} settings updated`);
   store.save();
   return employee;
 });
 
 app.post('/api/employees', async (req, reply) => {
   const body = req.body as Partial<Employee>;
-  if (!body.name || !body.departmentId) return reply.code(400).send({ error: 'name 與 departmentId 必填' });
+  if (!body.name || !body.departmentId)
+    return reply.code(400).send({ error: 'name and departmentId are required' });
   const employee: Employee = {
     id: newId('emp'),
     name: body.name,
-    title: body.title ?? '專員',
+    title: body.title ?? 'Specialist',
     departmentId: body.departmentId,
     managerId: body.managerId ?? null,
     isLead: body.isLead ?? false,
     defaultModelId: body.defaultModelId ?? 'mock',
     allowedModelIds: body.allowedModelIds ?? store.state.models.map((m) => m.id),
-    fallbackModelIds: body.fallbackModelIds ?? ['mock'],
+    // No implicit mock fallback: a failed real run must fail visibly.
+    fallbackModelIds: body.fallbackModelIds ?? [],
     workspace: body.workspace ?? '',
     status: 'idle',
     currentTaskId: null,
     color: body.color ?? '#577590',
   };
   store.state.employees.push(employee);
-  store.audit('employee.created', `新員工 ${employee.name}`);
+  store.audit('employee.created', `New employee ${employee.name}`);
   store.save();
   return employee;
 });
 
 app.post('/api/departments', async (req, reply) => {
   const body = req.body as Partial<Department>;
-  if (!body.name) return reply.code(400).send({ error: 'name 必填' });
+  if (!body.name) return reply.code(400).send({ error: 'name is required' });
   const department: Department = {
     id: newId('dept'),
     name: body.name,
@@ -117,23 +164,30 @@ app.post('/api/departments', async (req, reply) => {
     allowedAdapters: body.allowedAdapters ?? [],
   };
   store.state.departments.push(department);
-  store.audit('department.created', `新部門 ${department.name}（${department.floor}F）`);
+  store.audit('department.created', `New department ${department.name} (${department.floor}F)`);
   store.save();
   return department;
 });
 
 app.patch('/api/departments/:id', async (req, reply) => {
   const department = store.state.departments.find((d) => d.id === (req.params as { id: string }).id);
-  if (!department) return reply.code(404).send({ error: '找不到部門' });
+  if (!department) return reply.code(404).send({ error: 'Department not found' });
   const body = req.body as Partial<Department>;
-  for (const key of ['name', 'floor', 'color', 'description', 'confidentialOnlyInternal', 'allowedAdapters'] as const) {
+  for (const key of [
+    'name',
+    'floor',
+    'color',
+    'description',
+    'confidentialOnlyInternal',
+    'allowedAdapters',
+  ] as const) {
     if (body[key] !== undefined) Object.assign(department, { [key]: body[key] });
   }
   // Employees follow their department to the new floor automatically (floor lives on the department).
   for (const task of store.state.tasks) {
     if (task.departmentId === department.id) task.updatedAt = new Date().toISOString();
   }
-  store.audit('department.updated', `${department.name}（${department.floor}F）設定已更新`);
+  store.audit('department.updated', `${department.name} (${department.floor}F) settings updated`);
   store.save();
   return department;
 });
@@ -141,13 +195,15 @@ app.patch('/api/departments/:id', async (req, reply) => {
 app.delete('/api/departments/:id', async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const department = store.state.departments.find((d) => d.id === id);
-  if (!department) return reply.code(404).send({ error: '找不到部門' });
+  if (!department) return reply.code(404).send({ error: 'Department not found' });
   const members = store.state.employees.filter((e) => e.departmentId === id);
   if (members.length > 0) {
-    return reply.code(400).send({ error: `部門裡還有 ${members.length} 位員工，先把他們搬到其他部門再刪除` });
+    return reply.code(400).send({
+      error: `Department still has ${members.length} employees; move them elsewhere before deleting`,
+    });
   }
   store.state.departments = store.state.departments.filter((d) => d.id !== id);
-  store.audit('department.deleted', `刪除部門 ${department.name}`);
+  store.audit('department.deleted', `Deleted department ${department.name}`);
   store.save();
   return { ok: true };
 });
@@ -155,16 +211,16 @@ app.delete('/api/departments/:id', async (req, reply) => {
 app.delete('/api/employees/:id', async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const employee = store.state.employees.find((e) => e.id === id);
-  if (!employee) return reply.code(404).send({ error: '找不到員工' });
+  if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   if (employee.status === 'working') {
-    return reply.code(400).send({ error: '員工正在執行任務，不能刪除' });
+    return reply.code(400).send({ error: 'Employee is running a task and cannot be deleted' });
   }
   // Direct reports move up to the deleted employee's manager.
   for (const e of store.state.employees) {
     if (e.managerId === id) e.managerId = employee.managerId;
   }
   store.state.employees = store.state.employees.filter((e) => e.id !== id);
-  store.audit('employee.deleted', `刪除員工 ${employee.name}`);
+  store.audit('employee.deleted', `Deleted employee ${employee.name}`);
   store.save();
   return { ok: true };
 });
@@ -180,20 +236,28 @@ app.get('/api/config/export', async () => ({
 
 app.post('/api/config/import', async (req, reply) => {
   const body = req.body as {
-    departments?: Department[]; employees?: Employee[];
-    models?: ModelConfig[]; routines?: OfficeState['routines'];
+    departments?: Department[];
+    employees?: Employee[];
+    models?: ModelConfig[];
+    routines?: OfficeState['routines'];
   };
   if (!Array.isArray(body.departments) || !Array.isArray(body.employees) || !Array.isArray(body.models)) {
-    return reply.code(400).send({ error: '匯入格式錯誤：需要 departments / employees / models 陣列' });
+    return reply
+      .code(400)
+      .send({ error: 'Invalid import: departments / employees / models arrays are required' });
   }
   const deptIds = new Set(body.departments.map((d) => d.id));
   const modelIds = new Set(body.models.map((m) => m.id));
   for (const e of body.employees) {
     if (!deptIds.has(e.departmentId)) {
-      return reply.code(400).send({ error: `員工 ${e.name} 的部門不存在：${e.departmentId}` });
+      return reply
+        .code(400)
+        .send({ error: `Employee ${e.name} references missing department: ${e.departmentId}` });
     }
     if (!modelIds.has(e.defaultModelId)) {
-      return reply.code(400).send({ error: `員工 ${e.name} 的預設 model 不存在：${e.defaultModelId}` });
+      return reply
+        .code(400)
+        .send({ error: `Employee ${e.name} references missing default model: ${e.defaultModelId}` });
     }
   }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
@@ -208,37 +272,40 @@ app.post('/api/config/import', async (req, reply) => {
   if (Array.isArray(body.routines)) {
     store.state.routines = body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }));
   }
-  store.audit('config.imported', `匯入組織設定：${body.departments.length} 部門、${body.employees.length} 員工`);
+  store.audit(
+    'config.imported',
+    `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees`,
+  );
   store.save();
   return { ok: true };
 });
 
 app.patch('/api/models/:id', async (req, reply) => {
   const model = store.state.models.find((m) => m.id === (req.params as { id: string }).id);
-  if (!model) return reply.code(404).send({ error: '找不到 model' });
+  if (!model) return reply.code(404).send({ error: 'Model not found' });
   const body = req.body as Partial<ModelConfig>;
   // Endpoint/model name are local settings stored in data/ (gitignored), never in the repo.
   for (const key of ['name', 'model', 'endpoint', 'apiKeyEnv'] as const) {
     if (body[key] !== undefined) Object.assign(model, { [key]: body[key] });
   }
   if (body.internal !== undefined) model.internal = body.internal;
-  store.audit('model.updated', `model「${model.name}」設定已更新`);
+  store.audit('model.updated', `Model "${model.name}" settings updated`);
   store.save();
   return model;
 });
 
 app.post('/api/routines/:id/toggle', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
-  if (!routine) return reply.code(404).send({ error: '找不到 routine' });
+  if (!routine) return reply.code(404).send({ error: 'Routine not found' });
   routine.enabled = !routine.enabled;
-  store.audit('routine.toggled', `「${routine.name}」${routine.enabled ? '啟用' : '停用'}`);
+  store.audit('routine.toggled', `"${routine.name}" ${routine.enabled ? 'enabled' : 'disabled'}`);
   store.save();
   return routine;
 });
 
 app.post('/api/routines/:id/run', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
-  if (!routine) return reply.code(404).send({ error: '找不到 routine' });
+  if (!routine) return reply.code(404).send({ error: 'Routine not found' });
   routine.lastRunAt = new Date().toISOString();
   try {
     return createTask(store, config, {
@@ -268,4 +335,4 @@ if (existsSync(distDir)) {
 
 startScheduler(store, config);
 await app.listen({ host: '127.0.0.1', port: config.port });
-console.log(`Agent Quarter 已啟動：http://127.0.0.1:${config.port}`);
+console.log(`Agent Quarter running at http://127.0.0.1:${config.port}`);

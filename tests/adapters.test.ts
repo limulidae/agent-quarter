@@ -6,18 +6,18 @@ import { isInsideAllowlist } from '../server/config.js';
 test('buildCommand expands placeholders', () => {
   const r = buildCommand(
     { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 1000 },
-    { prompt: '做事', model: 'opus', cwd: '/tmp/x', employee: '小修' },
+    { prompt: 'do it', model: 'opus', cwd: '/tmp/x', employee: 'Finn' },
   );
   assert.equal(r.command, 'claude');
-  assert.deepEqual(r.args, ['-p', '做事', '--model', 'opus']);
+  assert.deepEqual(r.args, ['-p', 'do it', '--model', 'opus']);
 });
 
 test('empty model drops flag and argument', () => {
   const r = buildCommand(
     { command: 'opencode', args: ['run', '{prompt}', '--model', '{model}'], timeoutMs: 1000 },
-    { prompt: '做事', model: '', cwd: '/tmp/x', employee: '小修' },
+    { prompt: 'do it', model: '', cwd: '/tmp/x', employee: 'Finn' },
   );
-  assert.deepEqual(r.args, ['run', '做事']);
+  assert.deepEqual(r.args, ['run', 'do it']);
 });
 
 test('workspace allowlist', () => {

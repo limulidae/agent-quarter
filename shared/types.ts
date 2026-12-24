@@ -1,11 +1,5 @@
 export type AdapterKind =
-  | 'mock'
-  | 'claude-code'
-  | 'cursor'
-  | 'antigravity'
-  | 'gemini'
-  | 'opencode'
-  | 'openai-compatible';
+  'mock' | 'claude-code' | 'cursor' | 'antigravity' | 'gemini' | 'opencode' | 'openai-compatible';
 
 export interface Department {
   id: string;
@@ -54,12 +48,10 @@ export interface ModelConfig {
 }
 
 export type TaskStatus =
-  | 'queued'
-  | 'awaiting_approval'
-  | 'running'
-  | 'done'
-  | 'failed'
-  | 'rejected';
+  'queued' | 'awaiting_approval' | 'running' | 'done' | 'failed' | 'rejected' | 'interrupted';
+
+/** Outward tasks run in two phases: draft (no outward action), then execute after approval. */
+export type TaskPhase = 'draft' | 'execute';
 
 export interface Task {
   id: string;
@@ -73,7 +65,16 @@ export interface Task {
   confidential: boolean;
   modelOverrideId: string | null;
   modelUsedId: string | null;
+  /** Current/last phase for outward tasks; 'execute' for ordinary tasks. */
+  phase: TaskPhase;
+  /** Draft produced in the draft phase, shown verbatim in the approval queue. */
+  draft: string | null;
+  draftModelUsedId: string | null;
+  /** True when the draft came from the mock adapter (never presented as real). */
+  draftIsMock: boolean;
   result: string | null;
+  /** True when the result came from the mock adapter (never presented as real). */
+  resultIsMock: boolean;
   error: string | null;
   source: 'manual' | 'routine';
   routineId: string | null;
@@ -111,6 +112,8 @@ export interface AuditEntry {
 }
 
 export interface OfficeState {
+  /** One-time migrations applied to persisted state. */
+  meta?: { mockFallbackStripped?: boolean };
   departments: Department[];
   employees: Employee[];
   models: ModelConfig[];

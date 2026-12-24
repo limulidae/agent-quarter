@@ -1,4 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
+// cross-spawn resolves .cmd/.bat shims (npm-installed CLIs like gemini.cmd on
+// Windows) and quotes arguments safely; on POSIX it behaves like spawn.
+import { spawn } from 'cross-spawn';
 import type { Employee, ModelConfig, Task } from '../shared/types.js';
 import type { AdapterCommand, AppConfig } from './config.js';
 
@@ -34,7 +37,34 @@ export function buildCommand(
   return { command: template.command, args };
 }
 
-function runCli(
+/** Kill a child and its whole process tree (CLIs often spawn grandchildren). */
+export function killProcessTree(child: ChildProcess): void {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    nodeSpawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    return;
+  }
+  // Child was spawned detached, so it leads its own process group.
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    try {
+      child.kill('SIGTERM');
+    } catch {
+      /* already gone */
+    }
+  }
+  const pid = child.pid;
+  setTimeout(() => {
+    try {
+      process.kill(-pid, 'SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  }, 3000).unref();
+}
+
+export function runCli(
   template: AdapterCommand,
   vars: { prompt: string; model: string; cwd: string; employee: string },
 ): Promise<RunResult> {
@@ -49,29 +79,61 @@ function runCli(
         resolvePromise(r);
       }
     };
-    let child;
+    let child: ChildProcess;
     try {
-      child = spawn(command, args, { cwd: vars.cwd, shell: false, env: process.env });
+      child = spawn(command, args, {
+        cwd: vars.cwd,
+        shell: false,
+        // stdin closed: an interactive CLI gets EOF immediately and fails
+        // fast instead of hanging until the timeout waiting for input.
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        env: {
+          ...process.env,
+          CI: 'true',
+          NO_COLOR: '1',
+          FORCE_COLOR: '0',
+          TERM: 'dumb',
+        },
+      });
     } catch (err) {
-      finish({ ok: false, output: '', error: `無法啟動 ${command}：${String(err)}` });
+      finish({ ok: false, output: '', error: `Failed to start ${command}: ${String(err)}` });
       return;
     }
+    const timeoutMs = template.timeoutMs > 0 ? template.timeoutMs : 300_000;
     const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      finish({ ok: false, output: stdout, error: `${command} 執行逾時（${template.timeoutMs}ms）` });
-    }, template.timeoutMs);
-    child.stdout.on('data', (d: Buffer) => { stdout += d.toString(); });
-    child.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+      killProcessTree(child);
+      finish({
+        ok: false,
+        output: stdout.trim(),
+        error: `${command} timed out after ${timeoutMs}ms; process tree killed`,
+      });
+    }, timeoutMs);
+    child.stdout?.on('data', (d: Buffer) => {
+      stdout += d.toString();
+    });
+    child.stderr?.on('data', (d: Buffer) => {
+      stderr += d.toString();
+    });
     child.on('error', (err) => {
       clearTimeout(timer);
-      finish({ ok: false, output: stdout, error: `無法啟動 ${command}（有安裝並登入嗎？）：${err.message}` });
+      finish({
+        ok: false,
+        output: stdout.trim(),
+        error: `Failed to start ${command} (installed and signed in?): ${err.message}`,
+      });
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      if (settled) return;
       if (code === 0) {
         finish({ ok: true, output: stdout.trim() || stderr.trim(), error: null });
       } else {
-        finish({ ok: false, output: stdout.trim(), error: `${command} 結束碼 ${code}：${stderr.trim().slice(0, 500)}` });
+        finish({
+          ok: false,
+          output: stdout.trim(),
+          error: `${command} exited with code ${code}: ${stderr.trim().slice(0, 500)}`,
+        });
       }
     });
   });
@@ -79,10 +141,14 @@ function runCli(
 
 async function runOpenAiCompatible(model: ModelConfig, prompt: string): Promise<RunResult> {
   if (!model.endpoint) {
-    return { ok: false, output: '', error: `model「${model.name}」尚未設定 endpoint（在本機設定，不要 commit）` };
+    return {
+      ok: false,
+      output: '',
+      error: `Model "${model.name}" has no endpoint configured (set it locally, never commit it)`,
+    };
   }
   if (!model.model) {
-    return { ok: false, output: '', error: `model「${model.name}」尚未設定 model 名稱` };
+    return { ok: false, output: '', error: `Model "${model.name}" has no model name configured` };
   }
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (model.apiKeyEnv) {
@@ -100,7 +166,11 @@ async function runOpenAiCompatible(model: ModelConfig, prompt: string): Promise<
       signal: AbortSignal.timeout(600_000),
     });
     if (!res.ok) {
-      return { ok: false, output: '', error: `endpoint 回應 ${res.status}：${(await res.text()).slice(0, 300)}` };
+      return {
+        ok: false,
+        output: '',
+        error: `Endpoint responded ${res.status}: ${(await res.text()).slice(0, 300)}`,
+      };
     }
     const data = (await res.json()) as {
       choices?: { message?: { content?: string } }[];
@@ -108,17 +178,39 @@ async function runOpenAiCompatible(model: ModelConfig, prompt: string): Promise<
     const content = data.choices?.[0]?.message?.content ?? '';
     return { ok: true, output: content, error: null };
   } catch (err) {
-    return { ok: false, output: '', error: `呼叫 endpoint 失敗：${String(err)}` };
+    return { ok: false, output: '', error: `Endpoint call failed: ${String(err)}` };
   }
 }
 
 async function runMock(employee: Employee, task: Task): Promise<RunResult> {
-  await new Promise((r) => setTimeout(r, 1200));
+  const delay = Number(process.env.AQ_MOCK_DELAY_MS ?? 1200);
+  await new Promise((r) => setTimeout(r, Number.isFinite(delay) ? delay : 1200));
+  if (task.phase === 'draft') {
+    return {
+      ok: true,
+      output: `[Mock draft] Draft of "${task.title}" by ${employee.name}:\n(Fake draft from the demo adapter; no outward action has been taken. Execution starts only after approval.)\nOriginal request: ${task.prompt}`,
+      error: null,
+    };
+  }
   return {
     ok: true,
-    output: `【Mock】${employee.name} 已完成「${task.title}」。這是示範 adapter 的假回報；把員工的 model 換成真的 runtime 後，這裡會是真實產出。`,
+    output: task.outward
+      ? `[Mock execution] ${employee.name} executed "${task.title}" per the approved draft. Fake report from the demo adapter; nothing was actually sent/merged/printed.`
+      : `[Mock] ${employee.name} completed "${task.title}". Fake report from the demo adapter; switch the employee to a real runtime for real output.`,
     error: null,
   };
+}
+
+/** Phase-aware prompt: draft phase must not perform the outward action. */
+export function buildPrompt(employee: Employee, task: Task): string {
+  const base = `You are ${employee.name} (${employee.title}). Task: ${task.title}\n\n${task.prompt}`;
+  if (task.phase === 'draft') {
+    return `${base}\n\n[Draft phase] This is an outward-action task (send mail / comment / merge / print). Produce only the complete draft or execution plan for approval: the exact content that would be sent/commented/merged/printed. Do NOT actually send, comment, merge, or print, and do not call any tool with outward effects.`;
+  }
+  if (task.outward && task.draft) {
+    return `${base}\n\n[Execute phase] The boss approved the draft below. Execute it exactly as written; do not change the content:\n---\n${task.draft}\n---\nReport the actual result when done.`;
+  }
+  return base;
 }
 
 export async function runAdapter(
@@ -128,12 +220,16 @@ export async function runAdapter(
   task: Task,
   cwd: string,
 ): Promise<RunResult> {
-  const prompt = `你是 ${employee.name}（${employee.title}）。任務：${task.title}\n\n${task.prompt}`;
+  const prompt = buildPrompt(employee, task);
   if (model.adapter === 'mock') return runMock(employee, task);
   if (model.adapter === 'openai-compatible') return runOpenAiCompatible(model, prompt);
   const template = config.adapters[model.adapter];
   if (!template || !template.command) {
-    return { ok: false, output: '', error: `adapter ${model.adapter} 尚未設定指令（config.local.json）` };
+    return {
+      ok: false,
+      output: '',
+      error: `Adapter ${model.adapter} has no command configured (config.local.json)`,
+    };
   }
   return runCli(template, { prompt, model: model.model, cwd, employee: employee.name });
 }

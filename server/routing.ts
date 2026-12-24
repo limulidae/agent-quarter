@@ -25,25 +25,31 @@ export function resolveCandidates(
 
   const violation = (model: ModelConfig): string | null => {
     if (!employee.allowedModelIds.includes(model.id)) {
-      return `員工 ${employee.name} 不允許使用 model「${model.name}」`;
+      return `Employee ${employee.name} is not allowed to use model "${model.name}"`;
     }
     if (department.allowedAdapters.length > 0 && !department.allowedAdapters.includes(model.adapter)) {
-      return `部門 ${department.name} 不允許使用 ${model.adapter} runtime`;
+      return `Department ${department.name} does not allow the ${model.adapter} runtime`;
     }
     if (confidential && !model.internal) {
-      return `機密任務只能使用公司內部 model，「${model.name}」不是內部 model`;
+      return `Confidential tasks may only use internal models; "${model.name}" is not internal`;
     }
     return null;
   };
 
   if (task.modelOverrideId) {
     const override = byId.get(task.modelOverrideId);
-    if (!override) return { candidates: [], error: `找不到指定的 model：${task.modelOverrideId}` };
+    if (!override) return { candidates: [], error: `Model override not found: ${task.modelOverrideId}` };
     const v = violation(override);
     if (v) return { candidates: [], error: v };
     const rest = [employee.defaultModelId, ...employee.fallbackModelIds]
       .map((id) => byId.get(id))
-      .filter((m): m is ModelConfig => !!m && m.id !== override.id && !violation(m));
+      .filter((m): m is ModelConfig => !!m && m.id !== override.id && !violation(m))
+      // A real override must never silently degrade to mock via the default;
+      // mock is only a fallback when explicitly listed in fallbackModelIds.
+      .filter(
+        (m) =>
+          m.adapter !== 'mock' || override.adapter === 'mock' || employee.fallbackModelIds.includes(m.id),
+      );
     return { candidates: [override, ...rest], error: null };
   }
 
@@ -55,7 +61,7 @@ export function resolveCandidates(
     const first = ordered[0];
     return {
       candidates: [],
-      error: first ? violation(first) ?? '沒有可用的 model' : '員工沒有設定任何 model',
+      error: first ? (violation(first) ?? 'No usable model') : 'Employee has no model configured',
     };
   }
   return { candidates, error: null };

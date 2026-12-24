@@ -54,7 +54,7 @@ export function startScheduler(store: Store, config: AppConfig): NodeJS.Timeout 
           source: 'routine',
           routineId: routine.id,
         });
-        store.audit('routine.fired', `「${routine.name}」已派工`);
+        store.audit('routine.fired', `"${routine.name}" dispatched`);
       } catch (err) {
         store.audit('routine.failed', `「${routine.name}」：${String(err)}`);
       }

@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Task } from '../shared/types.js';
+import type { Task, TaskPhase } from '../shared/types.js';
 import { runAdapter } from './adapters.js';
 import { isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
@@ -22,13 +22,16 @@ export interface CreateTaskInput {
 }
 
 /**
- * Create a task. Outward actions wait in the approval queue; everything else
- * dispatches immediately. Policy violations fail the task with a clear error.
+ * Create a task. Ordinary tasks dispatch immediately. Outward actions
+ * (send mail, comment, merge, print) run in two phases:
+ *   1. draft   — the agent produces the exact draft/plan, no outward effect
+ *   2. execute — only after the boss approves the visible draft
  */
 export function createTask(store: Store, config: AppConfig, input: CreateTaskInput): Task {
   const employee = store.state.employees.find((e) => e.id === input.employeeId);
-  if (!employee) throw new Error(`找不到員工：${input.employeeId}`);
+  if (!employee) throw new Error(`Employee not found: ${input.employeeId}`);
   const now = new Date().toISOString();
+  const outward = input.outward ?? false;
   const task: Task = {
     id: newId('task'),
     title: input.title,
@@ -36,11 +39,16 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     employeeId: employee.id,
     departmentId: employee.departmentId,
     status: 'queued',
-    outward: input.outward ?? false,
+    outward,
     confidential: input.confidential ?? false,
     modelOverrideId: input.modelOverrideId ?? null,
     modelUsedId: null,
+    phase: outward ? 'draft' : 'execute',
+    draft: null,
+    draftModelUsedId: null,
+    draftIsMock: false,
     result: null,
+    resultIsMock: false,
     error: null,
     source: input.source ?? 'manual',
     routineId: input.routineId ?? null,
@@ -48,21 +56,10 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     updatedAt: now,
   };
   store.state.tasks.unshift(task);
-  store.audit('task.created', `${employee.name} ← 「${task.title}」${task.outward ? '（對外動作，待批准）' : ''}`);
-
-  if (task.outward) {
-    task.status = 'awaiting_approval';
-    employee.status = 'waiting';
-    store.state.approvals.unshift({
-      id: newId('approval'),
-      taskId: task.id,
-      status: 'pending',
-      createdAt: now,
-      decidedAt: null,
-    });
-    store.save();
-    return task;
-  }
+  store.audit(
+    'task.created',
+    `${employee.name} ← 「${task.title}」${outward ? ' (outward action, draft first)' : ''}`,
+  );
   store.save();
   void runTask(store, config, task.id);
   return task;
@@ -74,26 +71,27 @@ export async function runTask(store: Store, config: AppConfig, taskId: string): 
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
   const department = store.state.departments.find((d) => d.id === task.departmentId);
   if (!employee || !department) return;
+  const phase: TaskPhase = task.phase;
+
+  const fail = (message: string) => {
+    task.status = 'failed';
+    task.error = message;
+    task.updatedAt = new Date().toISOString();
+    employee.status = 'error';
+    employee.currentTaskId = null;
+    store.audit('task.failed', `"${task.title}"${phase === 'draft' ? ' (draft phase)' : ''}: ${message}`);
+    store.save();
+  };
 
   const { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
   if (error || candidates.length === 0) {
-    task.status = 'failed';
-    task.error = error ?? '沒有可用的 model';
-    task.updatedAt = new Date().toISOString();
-    employee.status = 'error';
-    store.audit('task.failed', `「${task.title}」：${task.error}`);
-    store.save();
+    fail(error ?? 'No usable model');
     return;
   }
 
   const cwd = employee.workspace || join(config.dataDir, 'workspaces', employee.id);
   if (!isInsideAllowlist(cwd, config.workspaces)) {
-    task.status = 'failed';
-    task.error = `員工工作目錄不在允許清單內：${cwd}（在 config.local.json 的 workspaces 加入）`;
-    task.updatedAt = new Date().toISOString();
-    employee.status = 'error';
-    store.audit('task.failed', `「${task.title}」：${task.error}`);
-    store.save();
+    fail(`Employee workspace is not in the allowlist: ${cwd} (add it to workspaces in config.local.json)`);
     return;
   }
   mkdirSync(cwd, { recursive: true });
@@ -101,61 +99,103 @@ export async function runTask(store: Store, config: AppConfig, taskId: string): 
   task.status = 'running';
   employee.status = 'working';
   employee.currentTaskId = task.id;
+  task.updatedAt = new Date().toISOString();
   store.save();
 
-  let lastError = '';
+  const failures: string[] = [];
   for (const model of candidates) {
     task.modelUsedId = model.id;
     store.save();
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
+      const isMock = model.adapter === 'mock';
+      // Mock output is always labeled, and a mock fallback after a real
+      // failure says so explicitly — never a silent fake completion.
+      const mockNote =
+        isMock && failures.length > 0
+          ? `[Warning: real model failed (${failures.join('; ')}). Below is fake output from your explicitly configured mock fallback, not real work.]\n`
+          : '';
+      if (phase === 'draft') {
+        task.draft = mockNote + result.output;
+        task.draftModelUsedId = model.id;
+        task.draftIsMock = isMock;
+        task.status = 'awaiting_approval';
+        employee.status = 'waiting';
+        employee.currentTaskId = null;
+        task.updatedAt = new Date().toISOString();
+        store.state.approvals.unshift({
+          id: newId('approval'),
+          taskId: task.id,
+          status: 'pending',
+          createdAt: new Date().toISOString(),
+          decidedAt: null,
+        });
+        store.audit(
+          'task.draft_ready',
+          `"${task.title}" draft ready (${model.name}${isMock ? ', mock' : ''}), awaiting approval`,
+        );
+        store.save();
+        return;
+      }
       task.status = 'done';
-      task.result = result.output;
+      task.result = mockNote + result.output;
+      task.resultIsMock = isMock;
       task.error = null;
       employee.status = 'idle';
       employee.currentTaskId = null;
       task.updatedAt = new Date().toISOString();
-      store.audit('task.done', `「${task.title}」由 ${employee.name} 以 ${model.name} 完成`);
+      store.audit(
+        isMock && failures.length > 0 ? 'task.done_mock_fallback' : 'task.done',
+        `"${task.title}" completed by ${employee.name} via ${model.name}${isMock ? ' (mock, fake)' : ''}`,
+      );
       store.save();
       return;
     }
-    lastError = result.error ?? 'adapter 失敗';
-    store.audit('task.fallback', `「${task.title}」${model.name} 失敗：${lastError}`);
+    const message = `${model.name}: ${result.error ?? 'adapter failed'}`;
+    failures.push(message);
+    store.audit('task.fallback', `「${task.title}」${message}`);
+    store.save();
   }
 
-  task.status = 'failed';
-  task.error = lastError;
-  employee.status = 'error';
-  employee.currentTaskId = null;
-  task.updatedAt = new Date().toISOString();
-  store.audit('task.failed', `「${task.title}」：${lastError}`);
-  store.save();
+  fail(failures.join('; ') || 'All models failed');
 }
 
-export function decideApproval(
-  store: Store,
-  config: AppConfig,
-  taskId: string,
-  approve: boolean,
-): Task {
+export function decideApproval(store: Store, config: AppConfig, taskId: string, approve: boolean): Task {
   const task = store.state.tasks.find((t) => t.id === taskId);
-  if (!task) throw new Error(`找不到任務：${taskId}`);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
   const approval = store.state.approvals.find((a) => a.taskId === taskId && a.status === 'pending');
-  if (!approval) throw new Error('這個任務沒有待批准項目');
+  if (!approval) throw new Error('This task has no pending approval');
+  const employee = store.state.employees.find((e) => e.id === task.employeeId);
   approval.status = approve ? 'approved' : 'rejected';
   approval.decidedAt = new Date().toISOString();
-  const employee = store.state.employees.find((e) => e.id === task.employeeId);
-  if (approve) {
-    task.status = 'queued';
-    store.audit('approval.approved', `批准「${task.title}」`);
-    store.save();
-    void runTask(store, config, task.id);
-  } else {
+  task.updatedAt = new Date().toISOString();
+
+  if (!approve) {
     task.status = 'rejected';
     if (employee && employee.currentTaskId === null) employee.status = 'idle';
-    store.audit('approval.rejected', `拒絕「${task.title}」`);
+    store.audit('approval.rejected', `Rejected draft of "${task.title}"; no outward action taken`);
     store.save();
+    return task;
   }
-  task.updatedAt = new Date().toISOString();
+
+  if (!task.draft) {
+    // Legacy task approved before drafts existed: run the draft phase first,
+    // then it returns to the queue with a visible draft for a fresh decision.
+    task.phase = 'draft';
+    task.status = 'queued';
+    store.audit(
+      'approval.approved',
+      `Approved "${task.title}" to start drafting (legacy task had no draft; approve again to execute)`,
+    );
+    store.save();
+    void runTask(store, config, task.id);
+    return task;
+  }
+
+  task.phase = 'execute';
+  task.status = 'queued';
+  store.audit('approval.approved', `Approved draft of "${task.title}"; executing`);
+  store.save();
+  void runTask(store, config, task.id);
   return task;
 }
