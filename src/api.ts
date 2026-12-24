@@ -101,8 +101,10 @@ export interface SetupStatus {
   demo: boolean;
   provider?: string;
   model?: string;
+  baseUrl?: string;
   keyMasked?: string;
   companyName?: string;
+  companyCreated?: boolean;
 }
 
 export async function fetchSetupStatus(): Promise<SetupStatus> {

@@ -33,7 +33,7 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 
 **你的 key 只留在你的電腦上。** 它只存在本機檔案（`config.local.json`），
 不會上傳或分享，只會送到你選的那家 AI 服務商。隨時可以在設定裡移除。
-示範模式完全不用 key——回覆會清楚標示是假的，可以先安心探索再花錢。
+示範模式完全不用 key——所有員工都只會給清楚標示的假回覆，也不會真的寄出任何東西，可以先安心探索再花錢。
 
 > **Windows / Mac 第一次跳警告？** 啟動檔是未簽名的純文字腳本，所以
 > Windows SmartScreen 可能顯示「Windows 已保護您的電腦」（按

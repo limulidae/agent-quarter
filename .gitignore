@@ -8,3 +8,4 @@ data/
 config.local.json
 *.log
 .DS_Store
+.aq-build-stamp

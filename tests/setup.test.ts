@@ -212,7 +212,11 @@ test('apply-template seeds org with manager lines, floors, company name; keeps c
   assert.ok(demoWorld.store.state.employees.every((e) => e.defaultModelId === 'mock'));
 
   // Blank template: one department, one assistant.
-  applyTemplate(demoWorld.store, demoWorld.config, { companyName: 'Blank Co', template: 'blank' });
+  applyTemplate(demoWorld.store, demoWorld.config, {
+    companyName: 'Blank Co',
+    template: 'blank',
+    confirmReplace: true,
+  });
   assert.equal(demoWorld.store.state.departments.length, 1);
   assert.equal(demoWorld.store.state.employees.length, 1);
   assert.equal(demoWorld.store.state.employees[0].managerId, null);

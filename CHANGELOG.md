@@ -6,6 +6,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Issues #7–#19 hardening round**: outward execute phase never falls
+  back to another model (ambiguous failure → `needs_verification`, no
+  double-send); tool-less runtimes (chat-only API, mock/demo) can no
+  longer mark outward tasks done, and a real approved draft whose key was
+  removed is preserved instead of becoming a fake mock "done"; demo mode
+  (including wizard Skip) forces mock dispatch for every employee;
+  changing AI service/key never flows into replacing the company, and
+  template replacement over an existing company requires explicit
+  confirmation with a backup export written to `data/backups/` first;
+  keyless custom endpoints (Ollama) save in the wizard and a saved key is
+  kept when only the model changes; reporting loops are rejected
+  server-side and looped employees stay visible in the org chart; org
+  chart card mouse clicks work again; settings drawer confirms before
+  discarding unsaved edits (IME Esc and text-selection release no longer
+  close it); dev mode resolves config/data inside the repo; Windows CLI
+  prompts are delivered via stdin (multiline argv rejected by .cmd shims);
+  start scripts are executable, rebuild when source changed since the
+  last build, and repair half-finished installs.
+
 ### Added
 
 - **Exquisite visual polish + plain language**: employees are now cute

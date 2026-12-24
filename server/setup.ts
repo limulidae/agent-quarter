@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { Department, Employee, ModelConfig, OfficeState } from '../shared/types.js';
 import {
   SETUP_API_KEY_ENV,
@@ -82,6 +83,7 @@ export interface SetupStatus {
   /** Last 4 characters only, e.g. "••••a1b2". Never the full key. */
   keyMasked?: string;
   companyName?: string;
+  companyCreated?: boolean;
 }
 
 export function maskKey(key: string): string {
@@ -94,6 +96,9 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
     configured: setup !== null,
     demo: setup?.provider === 'demo',
     companyName: state.companyName,
+    companyCreated:
+      state.meta?.companyCreated === true ||
+      (state.companyName !== undefined && !['My Company', '我的公司'].includes(state.companyName)),
   };
   if (setup) {
     status.provider = setup.provider;
@@ -798,7 +803,7 @@ export interface ApplyTemplateResult extends SetupStatus {
 export function applyTemplate(
   store: Store,
   config: AppConfig,
-  input: { companyName?: string; template?: string },
+  input: { companyName?: string; template?: string; confirmReplace?: boolean },
 ): ApplyTemplateResult {
   const template = input.template as TemplateKind | undefined;
   if (!template || !(template in TEMPLATES)) {
@@ -814,6 +819,18 @@ export function applyTemplate(
       `There are ${active.length} task(s) still in progress. Let them finish (or reject the pending approvals) before replacing the company.`,
     );
   }
+  // Re-running setup to change a key/provider must never silently replace
+  // an existing company. Once a company exists (name set by a previous
+  // setup), replacing it requires explicit confirmation, and a backup
+  // export is written first either way.
+  const existingCompany =
+    store.state.meta?.companyCreated === true ||
+    (store.state.companyName !== undefined && !['My Company', '我的公司'].includes(store.state.companyName));
+  if (existingCompany && store.state.employees.length > 0 && !input.confirmReplace) {
+    throw new Error(
+      'You already have a company set up. Replacing it with a starter template would remove your departments, employees, and routines. Confirm the replacement explicitly if that is really what you want.',
+    );
+  }
   const setup = config.setup ?? null;
   // Make sure the catalog entry exists even if state was reset after setup.
   if (setup && setup.provider !== 'demo') applySetupToState(store.state, setup);
@@ -823,15 +840,24 @@ export function applyTemplate(
     defaultModelId,
     store.state.models.map((m) => m.id),
   );
+  // Backup the current org before replacing it (export format, no secrets).
+  let backupFile: string | null = null;
+  if (store.state.employees.length > 0) {
+    const backupDir = join(config.dataDir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    backupFile = `org-before-template-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2));
+  }
   store.state.departments = org.departments;
   store.state.employees = org.employees;
   store.state.routines = [];
+  store.state.meta = { ...store.state.meta, companyCreated: true };
   const companyName = input.companyName?.trim();
   if (companyName) store.state.companyName = companyName;
   else if (!store.state.companyName) store.state.companyName = 'My Company';
   store.audit(
     'setup.template_applied',
-    `Starter company "${template}" applied for ${store.state.companyName}: ${org.departments.length} departments, ${org.employees.length} employees`,
+    `Starter company "${template}" applied for ${store.state.companyName}: ${org.departments.length} departments, ${org.employees.length} employees${backupFile ? ` (previous org backed up to data/backups/${backupFile})` : ''}`,
   );
   store.save();
   return {

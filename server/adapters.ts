@@ -70,7 +70,19 @@ export function runCli(
   template: AdapterCommand,
   vars: { prompt: string; model: string; cwd: string; employee: string },
 ): Promise<RunResult> {
-  const { command, args } = buildCommand(template, vars);
+  // Windows: npm-installed CLIs are .cmd shims and cross-spawn rejects
+  // arguments containing line breaks, but prompts always contain them.
+  // Deliver the prompt on stdin instead (claude/cursor/gemini print modes
+  // read piped stdin; verified from --help where available) and leave a
+  // single-line pointer in argv. AQ_PROMPT_VIA_STDIN=1 forces this path
+  // for tests on other platforms. Windows itself is unverified.
+  const promptViaStdin =
+    (process.platform === 'win32' || process.env.AQ_PROMPT_VIA_STDIN === '1') &&
+    template.args.some((a) => a.includes('{prompt}'));
+  const effectiveVars = promptViaStdin
+    ? { ...vars, prompt: 'Read the full task instructions from stdin and follow them exactly.' }
+    : vars;
+  const { command, args } = buildCommand(template, effectiveVars);
   return new Promise((resolvePromise) => {
     let stdout = '';
     let stderr = '';
@@ -86,9 +98,10 @@ export function runCli(
       child = spawn(command, args, {
         cwd: vars.cwd,
         shell: false,
-        // stdin closed: an interactive CLI gets EOF immediately and fails
-        // fast instead of hanging until the timeout waiting for input.
-        stdio: ['ignore', 'pipe', 'pipe'],
+        // stdin: piped only to deliver the prompt on Windows, then closed
+        // immediately; otherwise ignored so an interactive CLI gets EOF and
+        // fails fast instead of hanging until the timeout waiting for input.
+        stdio: [promptViaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         env: {
           ...process.env,
@@ -102,6 +115,10 @@ export function runCli(
     } catch (err) {
       finish({ ok: false, output: '', error: `Failed to start ${command}: ${String(err)}` });
       return;
+    }
+    if (promptViaStdin && child.stdin) {
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(vars.prompt);
     }
     const timeoutMs = template.timeoutMs > 0 ? template.timeoutMs : 300_000;
     const timer = setTimeout(() => {

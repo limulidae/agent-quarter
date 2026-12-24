@@ -43,7 +43,7 @@ Then:
 **Your key stays on your computer.** It is saved only in a local file
 (`config.local.json`) that is never uploaded or shared, and it is only ever
 sent to the AI provider you chose. You can remove it any time in setup.
-Demo mode needs no key at all — replies are clearly labeled as fake, so you
+Demo mode needs no key at all — every employee answers with clearly labeled fake replies and nothing is ever sent out, so you
 can explore safely before spending anything.
 
 > **Windows / Mac warning on first launch?** The start files are plain,

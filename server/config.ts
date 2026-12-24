@@ -72,7 +72,24 @@ export interface AppConfig {
   setup?: SetupConfig | null;
 }
 
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+/**
+ * App root = nearest ancestor containing package.json. Built code lives in
+ * dist-server/server/ (two levels below root) while dev mode runs
+ * server/*.ts directly (one level below root), so a fixed '..','..' put
+ * config.local.json and data/ outside the repo in dev mode.
+ */
+export function findAppRoot(fromDir: string): string {
+  let dir = resolve(fromDir);
+  for (let i = 0; i < 8; i++) {
+    if (existsSync(join(dir, 'package.json'))) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return resolve(fromDir, '..', '..');
+}
+
+const root = findAppRoot(dirname(fileURLToPath(import.meta.url)));
 
 const defaultAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {
   'claude-code': { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },

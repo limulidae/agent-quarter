@@ -1,12 +1,15 @@
 import {
+  cloneElement,
   createContext,
   Fragment,
+  isValidElement,
   useCallback,
   useContext,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ReactElement,
   type ReactNode,
 } from 'react';
 import type { Department, Employee, OfficeState, Task } from '../shared/types';
@@ -198,6 +201,8 @@ export default function App() {
         )}
         {wizardOpen && (
           <SetupWizard
+            setup={setup}
+            hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
             onClose={() => setWizardOpen(false)}
             onDone={async () => {
               localStorage.removeItem('aq-setup-skipped');
@@ -714,8 +719,38 @@ function OrgChart({
     for (const list of children.values()) {
       list.sort((a, b) => Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name));
     }
-    const reportCount = (id: string): number =>
-      (children.get(id) ?? []).reduce((sum, c) => sum + 1 + reportCount(c.id), 0);
+    // Anyone unreachable from the boss (reporting loop in old/imported
+    // data) is re-attached under the boss so nobody disappears.
+    const reachable = new Set<string>([BOSS_ID]);
+    const walk = (id: string) => {
+      for (const c of children.get(id) ?? []) {
+        if (!reachable.has(c.id)) {
+          reachable.add(c.id);
+          walk(c.id);
+        }
+      }
+    };
+    walk(BOSS_ID);
+    for (const e of state.employees) {
+      if (!reachable.has(e.id)) {
+        const old = children.get(e.managerId ?? '');
+        if (old)
+          children.set(
+            e.managerId ?? '',
+            old.filter((x) => x.id !== e.id),
+          );
+        const list = children.get(BOSS_ID) ?? [];
+        list.push(e);
+        children.set(BOSS_ID, list);
+        reachable.add(e.id);
+        walk(e.id);
+      }
+    }
+    const reportCount = (id: string, seen = new Set<string>()): number =>
+      (children.get(id) ?? []).reduce(
+        (sum, c) => (seen.has(c.id) ? sum : (seen.add(c.id), sum + 1 + reportCount(c.id, seen))),
+        0,
+      );
 
     const layout = new Map<string, OrgNodeLayout>();
     const edgeList: { from: string; to: string }[] = [];
@@ -890,14 +925,18 @@ function OrgChart({
             origY: transform.y,
             moved: false,
           };
-          (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+          // Do NOT capture yet: capturing on pointerdown retargets the
+          // subsequent click to the viewport and card clicks never fire.
         }}
         onPointerMove={(e) => {
           const drag = dragRef.current;
           if (!drag) return;
           const dx = e.clientX - drag.startX;
           const dy = e.clientY - drag.startY;
-          if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+          if (Math.abs(dx) + Math.abs(dy) > 4 && !drag.moved) {
+            drag.moved = true;
+            (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
+          }
           if (drag.moved) setTransform((prev) => ({ ...prev, x: drag.origX + dx, y: drag.origY + dy }));
         }}
         onPointerUp={() => {
@@ -1524,9 +1563,16 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
 
 function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const t = useT();
+  const [dirty, setDirty] = useState(false);
+  const backdropPressRef = useRef(false);
+  const requestClose = useCallback(() => {
+    if (dirty && !window.confirm(t.discardConfirm)) return;
+    onClose();
+  }, [dirty, onClose, t]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // IME composition Esc (cancel candidate) must not close the drawer.
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) requestClose();
     };
     document.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
@@ -1534,23 +1580,37 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = '';
     };
-  }, [onClose]);
+  }, [requestClose]);
   return (
-    <div className="drawer-overlay" onClick={onClose}>
+    <div
+      className="drawer-overlay"
+      onMouseDown={(e) => {
+        backdropPressRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        // Only a press that STARTED on the backdrop closes; releasing a
+        // text selection over the backdrop must not discard edits.
+        if (backdropPressRef.current && e.target === e.currentTarget) requestClose();
+        backdropPressRef.current = false;
+      }}
+    >
       <aside
         className="drawer"
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        onClick={(e) => e.stopPropagation()}
+        onInput={() => setDirty(true)}
+        onChange={() => setDirty(true)}
       >
         <div className="drawer-head">
           <h3>{title}</h3>
-          <button className="link drawer-close" onClick={onClose} aria-label={t.close}>
+          <button className="link drawer-close" onClick={requestClose} aria-label={t.close}>
             ✕
           </button>
         </div>
-        {children}
+        {isValidElement(children)
+          ? cloneElement(children as ReactElement<{ onCancel?: () => void }>, { onCancel: requestClose })
+          : children}
       </aside>
     </div>
   );
@@ -1788,7 +1848,17 @@ function EmployeeForm({
             <select value={managerId} onChange={(e) => setManagerId(e.target.value)}>
               <option value="">{t.boss}</option>
               {state.employees
-                .filter((e) => e.id !== employee?.id)
+                .filter((e) => {
+                  if (e.id === employee?.id) return false;
+                  // Exclude own descendants: choosing one creates a loop.
+                  const byId = new Map(state.employees.map((x) => [x.id, x]));
+                  let cur: Employee | undefined = e;
+                  while (cur?.managerId) {
+                    if (cur.managerId === employee?.id) return false;
+                    cur = byId.get(cur.managerId);
+                  }
+                  return true;
+                })
                 .map((e) => (
                   <option key={e.id} value={e.id}>
                     {e.name} · {e.title}
@@ -1954,7 +2024,20 @@ function OfficeIllustration() {
   );
 }
 
-function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => Promise<void> }) {
+function SetupWizard({
+  setup,
+  hasCompany,
+  onClose,
+  onDone,
+}: {
+  setup: SetupStatus | null;
+  hasCompany: boolean;
+  onClose: () => void;
+  onDone: () => Promise<void>;
+}) {
+  // Changing service/key on an existing setup must never flow into the
+  // create-company template step.
+  const changeMode = Boolean(setup?.configured && !setup.demo);
   const t = useT();
   const saved = (() => {
     try {
@@ -1963,14 +2046,19 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
       return {};
     }
   })();
-  const [step, setStep] = useState(Number(saved.step ?? 1) || 1);
-  const [provider, setProvider] = useState<ProviderId>((saved.provider as ProviderId) || 'openai');
+  const [step, setStep] = useState(changeMode ? 2 : Number(saved.step ?? 1) || 1);
+  const [provider, setProvider] = useState<ProviderId>(
+    changeMode && setup?.provider
+      ? (setup.provider as ProviderId)
+      : (saved.provider as ProviderId) || 'openai',
+  );
   const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState(saved.model ?? 'gpt-4o-mini');
-  const [baseUrl, setBaseUrl] = useState(saved.baseUrl ?? '');
+  const [model, setModel] = useState((changeMode && setup?.model) || saved.model || 'gpt-4o-mini');
+  const [baseUrl, setBaseUrl] = useState((changeMode && setup?.baseUrl) || saved.baseUrl || '');
   const [cliKind, setCliKind] = useState(saved.cliKind ?? 'claude-code');
   const [companyName, setCompanyName] = useState(saved.companyName ?? '');
   const [template, setTemplate] = useState<TemplateId>((saved.template as TemplateId) || 'small-business');
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [testOk, setTestOk] = useState(false);
@@ -2001,6 +2089,8 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
     persist({ provider: id, model: def?.models[0] ?? model });
   };
   const needsKey = ['openai', 'anthropic', 'gemini', 'openrouter', 'custom'].includes(provider);
+  const savedKeyForProvider = Boolean(setup?.keyMasked && setup.provider === provider);
+  const keyRequired = needsKey && provider !== 'custom' && !savedKeyForProvider;
   const payload = () => ({
     provider,
     ...(needsKey ? { apiKey: apiKey.trim(), model: model.trim() } : {}),
@@ -2008,7 +2098,7 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
     ...(provider === 'cli' ? { cliKind } : {}),
   });
   const test = async () => {
-    if (needsKey && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+    if (keyRequired && !apiKey.trim()) return setMessage(t.wizKeyRequired);
     setBusy(true);
     setMessage('');
     try {
@@ -2027,12 +2117,19 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
     }
   };
   const save = async () => {
-    if (needsKey && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+    if (keyRequired && !apiKey.trim()) return setMessage(t.wizKeyRequired);
     setBusy(true);
     setMessage('');
     try {
       await postJson('/api/setup/save', payload());
       setApiKey('');
+      if (changeMode || hasCompany) {
+        // Key/service change only: company untouched, no template step.
+        setMessage(t.wizChangeSaved);
+        await onDone();
+        onClose();
+        return;
+      }
       go(3);
     } catch (err) {
       setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
@@ -2047,6 +2144,7 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
       await postJson('/api/setup/apply-template', {
         companyName: companyName.trim(),
         template,
+        confirmReplace: hasCompany ? confirmReplace : undefined,
       });
       go(4);
     } catch (err) {
@@ -2060,7 +2158,17 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
     await onDone();
     onClose();
   };
-  const skip = () => {
+  const skip = async () => {
+    if (!setup?.configured) {
+      // Skipping enables real demo mode server-side (mock-only dispatch),
+      // it does not leave seed employees running real agents.
+      try {
+        await postJson('/api/setup/save', { provider: 'demo' });
+        await onDone();
+      } catch {
+        /* offline: still close */
+      }
+    }
     localStorage.setItem('aq-setup-skipped', '1');
     onClose();
   };
@@ -2079,7 +2187,7 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
         <div className="wiz-head">
           <span className="wiz-logo">🏢 Agent Quarter</span>
           <span className="hint">{t.wizStep(Math.min(step, 4), 4)}</span>
-          <button className="link" onClick={skip} aria-label={t.close}>
+          <button className="link" onClick={() => void skip()} aria-label={t.close}>
             ✕
           </button>
         </div>
@@ -2102,7 +2210,7 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
             <button className="primary big" onClick={() => go(2)}>
               {t.wizStart}
             </button>
-            <button className="link" onClick={skip}>
+            <button className="link" onClick={() => void skip()}>
               {t.wizSkip}
             </button>
           </div>
@@ -2127,7 +2235,7 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
             {needsKey && (
               <>
                 <label>
-                  {t.wizKeyLabel}
+                  {provider === 'custom' ? t.wizKeyOptional : t.wizKeyLabel}
                   <input
                     type="password"
                     autoComplete="off"
@@ -2136,7 +2244,11 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
                       setApiKey(e.target.value);
                       setTestOk(false);
                     }}
-                    placeholder={t.wizKeyPlaceholder}
+                    placeholder={
+                      savedKeyForProvider && setup?.keyMasked
+                        ? t.wizKeySaved(setup.keyMasked)
+                        : t.wizKeyPlaceholder
+                    }
                   />
                 </label>
                 <p className="hint">
@@ -2236,10 +2348,27 @@ function SetupWizard({ onClose, onDone }: { onClose: () => void; onDone: () => P
                 </button>
               ))}
             </div>
+            {hasCompany && (
+              <>
+                <p className="error">{t.wizReplaceWarning}</p>
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={confirmReplace}
+                    onChange={(e) => setConfirmReplace(e.target.checked)}
+                  />{' '}
+                  {t.wizReplaceConfirm}
+                </label>
+              </>
+            )}
             {message && <p className="error">{message}</p>}
             <div className="wiz-actions">
               <button onClick={() => go(2)}>{t.wizBack}</button>
-              <button className="primary" disabled={busy} onClick={() => void createCompany()}>
+              <button
+                className="primary"
+                disabled={busy || (hasCompany && !confirmReplace)}
+                onClick={() => void createCompany()}
+              >
                 {t.wizCreateCompany}
               </button>
             </div>

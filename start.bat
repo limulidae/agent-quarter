@@ -16,20 +16,34 @@ if %NODE_MAJOR% LSS 20 goto :old_node
 where npm >nul 2>nul
 if errorlevel 1 goto :no_npm
 
-if not exist node_modules (
-  echo First run: installing dependencies ^(this can take a minute^)...
+rem Rebuild when the source changed since the last successful build (e.g.
+rem after git pull / downloading a newer ZIP), and repair a half-finished
+rem install (node_modules exists but npm never completed).
+set STAMP_FILE=.aq-build-stamp
+for /f %%h in ('node -e "const fs=require('fs'),crypto=require('crypto'),path=require('path');const h=crypto.createHash('sha256');const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.isFile()){h.update(p);h.update(fs.readFileSync(p));}}};for(const f of ['package.json','package-lock.json','index.html','vite.config.ts','tsconfig.json','tsconfig.server.json'])if(fs.existsSync(f)){h.update(f);h.update(fs.readFileSync(f));}for(const d of ['src','server','shared'])if(fs.existsSync(d))walk(d);console.log(h.digest('hex'));"') do set SOURCE_HASH=%%h
+set NEED_INSTALL=0
+if not exist node_modules set NEED_INSTALL=1
+if not exist node_modules\.package-lock.json set NEED_INSTALL=1
+if "%NEED_INSTALL%"=="1" (
+  echo Installing dependencies ^(this can take a minute^)...
   call npm install
   if errorlevel 1 goto :install_failed
 )
-
-if not exist dist\index.html goto :build
-if not exist dist-server\server\index.js goto :build
+set NEED_BUILD=0
+if not exist dist\index.html set NEED_BUILD=1
+if not exist dist-server\server\index.js set NEED_BUILD=1
+if not exist %STAMP_FILE% set NEED_BUILD=1
+if exist %STAMP_FILE% (
+  set /p STAMP_HASH=<%STAMP_FILE%
+  if not "%STAMP_HASH%"=="%SOURCE_HASH%" set NEED_BUILD=1
+)
+if "%NEED_BUILD%"=="1" (
+  echo Building Agent Quarter...
+  call npm run build
+  if errorlevel 1 goto :build_failed
+  <nul set /p "=%SOURCE_HASH%" >%STAMP_FILE%
+)
 goto :run
-
-:build
-echo Building Agent Quarter...
-call npm run build
-if errorlevel 1 goto :build_failed
 
 :run
 echo.

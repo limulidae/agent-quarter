@@ -1,15 +1,16 @@
 import { existsSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { loadConfig } from './config.js';
+import { findAppRoot, loadConfig } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { validateOriginHost } from './security.js';
 import { internalModelConfigError } from './routing.js';
+import { validateReportingLines } from './org.js';
 import {
   applyTemplate,
   buildConfigExport,
@@ -77,7 +78,11 @@ app.post('/api/setup/test', async (req) => {
 
 app.post('/api/setup/apply-template', async (req, reply) => {
   try {
-    return applyTemplate(store, config, (req.body ?? {}) as { companyName?: string; template?: string });
+    return applyTemplate(
+      store,
+      config,
+      (req.body ?? {}) as { companyName?: string; template?: string; confirmReplace?: boolean },
+    );
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
@@ -169,6 +174,13 @@ app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   const body = req.body as Partial<Employee>;
+  if (body.managerId !== undefined) {
+    const simulated = store.state.employees.map((e) =>
+      e.id === employee.id ? { ...e, managerId: body.managerId ?? null } : e,
+    );
+    const loopError = validateReportingLines(simulated);
+    if (loopError) return reply.code(400).send({ error: loopError });
+  }
   for (const key of [
     'name',
     'title',
@@ -192,6 +204,9 @@ app.post('/api/employees', async (req, reply) => {
   const body = req.body as Partial<Employee>;
   if (!body.name || !body.departmentId)
     return reply.code(400).send({ error: 'name and departmentId are required' });
+  if (body.managerId && !store.state.employees.some((e) => e.id === body.managerId)) {
+    return reply.code(400).send({ error: 'That manager does not exist.' });
+  }
   const employee: Employee = {
     id: newId('emp'),
     name: body.name,
@@ -323,6 +338,8 @@ app.post('/api/config/import', async (req, reply) => {
       .code(400)
       .send({ error: 'Invalid import: departments / employees / models arrays are required' });
   }
+  const loopError = validateReportingLines(body.employees);
+  if (loopError) return reply.code(400).send({ error: `Invalid import: ${loopError}` });
   const deptIds = new Set(body.departments.map((d) => d.id));
   const modelIds = new Set(body.models.map((m) => m.id));
   for (const e of body.employees) {
@@ -432,7 +449,7 @@ app.post('/api/routines/:id/run', async (req, reply) => {
 });
 
 // Serve the built frontend in production (npm run build first).
-const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const root = findAppRoot(dirname(fileURLToPath(import.meta.url)));
 const distDir = join(root, 'dist');
 if (existsSync(distDir)) {
   await app.register(fastifyStatic, { root: distDir });

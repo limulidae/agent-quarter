@@ -142,11 +142,39 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     store.save();
   };
 
-  const { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
+  const needsVerification = (message: string, result: string | null, resultIsMock: boolean) => {
+    task.status = 'needs_verification';
+    task.result = result;
+    task.resultIsMock = resultIsMock;
+    task.error = message;
+    task.updatedAt = new Date().toISOString();
+    employee.status = 'error';
+    employee.currentTaskId = null;
+    store.audit('task.needs_verification', `"${task.title}": ${message}`);
+    store.save();
+  };
+
+  const demoMode = config.setup?.provider === 'demo';
+  let { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
+  if (demoMode) {
+    // Demo mode must never run a real agent, spend quota, or act outward,
+    // no matter what model each employee is assigned to (seed employees
+    // ship assigned to real CLIs). Force the mock adapter for everyone.
+    const mock =
+      store.state.models.find((m) => m.adapter === 'mock') ??
+      ({ id: 'mock', name: 'Mock (demo)', adapter: 'mock', model: '', internal: true } as const);
+    candidates = [mock];
+    error = null;
+  }
   if (error || candidates.length === 0) {
     fail(error ?? 'No usable model');
     return;
   }
+  // Outward execute phase: exactly one attempt, never a fallback retry.
+  // If the first runtime fails or times out, the action may already have
+  // happened; retrying on another model could send/comment/merge twice.
+  const outwardExecute = task.outward && phase === 'execute';
+  if (outwardExecute) candidates = candidates.slice(0, 1);
 
   // Draft phase runs in the employee workspace by default (allowlist-checked,
   // read-only tools) so it can see the repo/PR context it must draft about.
@@ -172,6 +200,24 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   for (const model of candidates) {
     task.modelUsedId = model.id;
     store.save();
+    if (outwardExecute && (model.adapter === 'mock' || model.adapter === 'openai-compatible')) {
+      // Tool-less runtimes cannot perform an outward action: a chat API has
+      // no tools, and mock/demo performs nothing. Their self-reported
+      // performed:true is not proof, so never mark done. This also covers a
+      // real approved draft whose key was removed / demo switched on, which
+      // would otherwise become a fake mock "done"; the draft is preserved.
+      const realDraft = task.draft !== null && !task.draftIsMock;
+      needsVerification(
+        model.adapter === 'mock'
+          ? realDraft
+            ? 'This approved draft was written by a real AI, but only demo mode is available now, so nothing was sent. Your draft is preserved: reconnect your AI service, then approve again.'
+            : 'Demo mode: nothing was actually sent, commented, merged, or printed. Connect a real AI service with tools to perform outward actions.'
+          : `"${model.name}" is a chat-only AI service with no tools, so it cannot actually send, comment, merge, or print. Nothing was performed. Use an employee on a CLI runtime (Claude Code, Cursor, Antigravity) for outward actions.`,
+        null,
+        model.adapter === 'mock',
+      );
+      return;
+    }
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
       const isMock = model.adapter === 'mock';
@@ -246,6 +292,17 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     }
     const message = `${model.name}: ${result.error ?? 'adapter failed'}`;
     failures.push(message);
+    if (outwardExecute) {
+      // Ambiguous outcome: the action may or may not have happened before
+      // the failure/timeout. Do not retry on another model (could repeat
+      // the outward action); a human must check first.
+      needsVerification(
+        `The execute phase failed (${message}). The outward action may already have happened, so it was NOT retried automatically. Check whether it went through before approving or dispatching again.`,
+        result.output || null,
+        model.adapter === 'mock',
+      );
+      return;
+    }
     store.audit('task.fallback', `「${task.title}」${message}`);
     store.save();
   }

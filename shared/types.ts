@@ -123,7 +123,7 @@ export interface OfficeState {
   /** Company display name, set by the setup wizard (older state files may lack it). */
   companyName?: string;
   /** One-time migrations applied to persisted state. */
-  meta?: { mockFallbackStripped?: boolean };
+  meta?: { mockFallbackStripped?: boolean; companyCreated?: boolean };
   departments: Department[];
   employees: Employee[];
   models: ModelConfig[];
