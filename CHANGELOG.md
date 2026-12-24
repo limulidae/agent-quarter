@@ -27,11 +27,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Antigravity `--mode plan --sandbox`; mock/OpenAI-compatible have no
   tools. Gemini/OpenCode drafts are blocked by default because restriction
   cannot be guaranteed; configure `draftAdapters.<kind>` or explicitly
-  `acknowledgeDraftRisk` in local config. Drafts run in an isolated
-  directory by default.
+  `acknowledgeDraftRisk` in local config.
 
 ### Fixed
 
+- **Claude Code drafts can read** (#1): draft template now allows read-only
+  tools (`Read,Grep,Glob` plus read-only `gh pr/issue` commands) instead of
+  no tools, so the Code review patrol can see the PR; write/outward tools
+  stay denied. Drafts run in the employee workspace by default for repo
+  context (`draftUseEmployeeWorkspace: false` isolates them).
+- **Approved drafts are never corrupted** (#2): command-template
+  substitution is single-pass with a function replacer, so `$`, `$&`, `$'`
+  and literal `{model}` in a draft reach the CLI verbatim.
+- **Execute phase must prove it** (#3): outward execute requires an
+  `AQ_RESULT: {"performed": true, ...}` marker; missing/false ends as
+  `needs_verification`, never `done`, with no fallback retry.
+- **Development mode works** (#4): `npm run dev` sets `AQ_DEV=1` via
+  cross-env (Windows-safe) and the Vite proxy forwards WebSocket.
+- **No orphaned tasks** (#5): deleting an employee/department with
+  queued/running/awaiting-approval tasks is blocked, imports that would
+  orphan active tasks are refused, and approving/running a task whose
+  employee or department is gone fails it visibly.
+- **Cursor/Antigravity model honored** (#6): default commands now include
+  `--model {model}` outside the draft phase too.
 - **Token mode**: config export and department/employee delete now send
   `AQ_TOKEN` like every other request (all client requests go through the
   shared api helpers).

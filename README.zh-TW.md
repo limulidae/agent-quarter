@@ -15,7 +15,7 @@ npm start
 # 打開 http://127.0.0.1:4600
 ```
 
-開發模式（前端熱更新，API 代理到 4600）：
+開發模式（前端熱更新，API 與 WebSocket 代理到 4600；`npm run dev` 會用 cross-env 設定 `AQ_DEV=1`，讓 Origin 檢查放行 Vite 來源——正式 `npm start` 不會）：
 
 ```bash
 npm run dev        # 終端機 1：後端
@@ -32,21 +32,21 @@ npm run dev:web    # 終端機 2：前端 http://127.0.0.1:5173
 - **部門**：新增／編輯／刪除部門，設定名稱、樓層、說明，以及「機密部門（只准內部 model）」。部門裡還有員工時不能刪除，先把員工搬走。
 - **員工**：新增／編輯／刪除員工，設定姓名、職稱、部門、**主管（匯報線）**、預設 model、允許使用的 model、備援 model、工作目錄。刪除主管時，下屬自動改向其主管匯報。
 - 組織圖、3D 辦公室、部門卡片即時反映所有變更，設定存在本機 `data/state.json`（已 gitignore）。
-- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。
+- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。會讓進行中任務（排隊/執行/待批准）失去員工或部門的匯入會被拒絕；刪除有進行中任務的員工或部門也會被擋。
 
 ## Model 與 Adapter
 
 Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model 一個。員工綁的是 model 目錄裡的一筆設定（adapter + model 名稱），可以隨時換：
 
-| Adapter             | 怎麼跑                                  | 備註                        |
-| ------------------- | --------------------------------------- | --------------------------- |
-| `mock`              | 內建假回報                              | 開箱即用，驗證流程          |
-| `claude-code`       | `claude -p {prompt} --model {model}`    | 需安裝並登入 Claude Code    |
-| `cursor`            | `cursor-agent -p {prompt}`              | 指令可在本機設定改          |
-| `antigravity`       | `agy -p {prompt}`                       | 指令可在本機設定改          |
-| `gemini`            | `gemini -p {prompt} --model {model}`    | 需安裝並登入 Gemini CLI     |
-| `opencode`          | `opencode run {prompt} --model {model}` | 接公司內部 model 的主要路徑 |
-| `openai-compatible` | `POST {endpoint}/chat/completions`      | endpoint 與金鑰只存本機     |
+| Adapter             | 怎麼跑                                     | 備註                        |
+| ------------------- | ------------------------------------------ | --------------------------- |
+| `mock`              | 內建假回報                                 | 開箱即用，驗證流程          |
+| `claude-code`       | `claude -p {prompt} --model {model}`       | 需安裝並登入 Claude Code    |
+| `cursor`            | `cursor-agent -p {prompt} --model {model}` | 指令可在本機設定改          |
+| `antigravity`       | `agy -p {prompt} --model {model}`          | 指令可在本機設定改          |
+| `gemini`            | `gemini -p {prompt} --model {model}`       | 需安裝並登入 Gemini CLI     |
+| `opencode`          | `opencode run {prompt} --model {model}`    | 接公司內部 model 的主要路徑 |
+| `openai-compatible` | `POST {endpoint}/chat/completions`         | endpoint 與金鑰只存本機     |
 
 **Model 路由**（server 端強制）：派工可指定 model，不指定用員工預設；主力失敗自動切備援清單。員工的允許清單、部門的 runtime 限制、機密任務只准內部 model，都在 server 端檢查，違規的指定會直接報錯，不會偷偷換掉。
 
@@ -66,7 +66,8 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 - **Routines**：cron 排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。在「主動巡邏」分頁啟用或立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
 - **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
-- **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿用 `--tools "" --strict-mcp-config --permission-mode plan`；Cursor 用 `--mode ask --sandbox enabled`；Antigravity 用 `--mode plan --sandbox`。Gemini 與 OpenCode 無法保證工具限制（Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。草稿預設也在 `data/draft-workspaces/` 隔離目錄跑，不碰員工工作目錄（可用 `draftUseEmployeeWorkspace` 關閉）。
+- **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿唯讀執行：`--tools Read,Grep,Glob,Bash`、`--allowedTools` 只放唯讀工具與唯讀 `gh` 指令（`gh pr view/diff/list/checks`、`gh issue view/list`），讓 code review 草稿看得到 PR，另加 `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`、`--strict-mcp-config --permission-mode plan`（allowlist 可用本機設定 `draftReadOnlyTools` 覆寫）；Cursor 用 `--mode ask --sandbox enabled`；Antigravity 用 `--mode plan --sandbox`。Gemini 與 OpenCode 無法保證工具限制（Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。草稿預設在員工工作目錄跑（有 allowlist 檢查），唯讀工具才有 repo context；設 `draftUseEmployeeWorkspace: false` 可改到 `data/draft-workspaces/` 隔離目錄。
+- **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。
 - **同一員工一次一件**：派給同一員工的任務（手動、routine、批准執行階段）以 FIFO 排隊，狀態顯示 `queued`，不會同時共用一個資料夾跑兩件。不同員工仍平行。
 - **即時更新**：狀態變化經 WebSocket（`/api/ws`，遵守 `AQ_TOKEN`）推送；斷線自動重連，僅在斷線時以 15 秒輪詢備援。更新不會重置 3D 視角或洗掉表單草稿。
 

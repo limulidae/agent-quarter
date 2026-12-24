@@ -17,6 +17,7 @@
     "@types/react-dom": "^19.0.0",
     "@types/three": "^0.170.0",
     "@vitejs/plugin-react": "^4.3.0",
+    "cross-env": "^10.1.0",
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.15.1",
@@ -33,7 +34,7 @@
   "private": true,
   "scripts": {
     "build": "tsc -p tsconfig.server.json && vite build",
-    "dev": "tsx watch server/index.ts",
+    "dev": "cross-env AQ_DEV=1 tsx watch server/index.ts",
     "dev:web": "vite",
     "start": "node dist-server/server/index.js",
     "test": "tsx --test tests/*.test.ts",

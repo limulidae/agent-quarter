@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Task, TaskPhase } from '../shared/types.js';
-import { runAdapter } from './adapters.js';
+import { parseExecuteReport, runAdapter } from './adapters.js';
 import { isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
 import type { Store } from './store.js';
@@ -113,7 +113,23 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   if (!task || task.status === 'running') return;
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
   const department = store.state.departments.find((d) => d.id === task.departmentId);
-  if (!employee || !department) return;
+  if (!employee || !department) {
+    // Never leave a task queued forever because its employee/department was
+    // deleted or removed by an import: fail it visibly and close approvals.
+    const missing = !employee ? `employee ${task.employeeId}` : `department ${task.departmentId}`;
+    task.status = 'failed';
+    task.error = `Cannot run: ${missing} no longer exists (deleted or removed by config import)`;
+    task.updatedAt = new Date().toISOString();
+    for (const approval of store.state.approvals) {
+      if (approval.taskId === task.id && approval.status === 'pending') {
+        approval.status = 'rejected';
+        approval.decidedAt = task.updatedAt;
+      }
+    }
+    store.audit('task.failed', `"${task.title}": ${task.error}`);
+    store.save();
+    return;
+  }
   const phase: TaskPhase = task.phase;
 
   const fail = (message: string) => {
@@ -132,9 +148,10 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     return;
   }
 
-  // Draft phase runs in an isolated directory by default so a draft cannot
-  // touch the employee's real workspace before approval. Opt out with
-  // draftUseEmployeeWorkspace in config.local.json.
+  // Draft phase runs in the employee workspace by default (allowlist-checked,
+  // read-only tools) so it can see the repo/PR context it must draft about.
+  // Set draftUseEmployeeWorkspace:false in config.local.json to isolate
+  // drafts in an empty directory instead.
   const useIsolatedDraftDir = phase === 'draft' && !config.draftUseEmployeeWorkspace;
   const cwd = useIsolatedDraftDir
     ? join(config.dataDir, 'draft-workspaces', task.id)
@@ -186,6 +203,29 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
         store.save();
         return;
       }
+      if (task.outward) {
+        // Exit code 0 is not proof the outward action happened (a CLI can
+        // exit 0 after reporting permission denied). Require the explicit
+        // AQ_RESULT marker; without performed:true the task needs human
+        // verification and must NOT fall back to another model (that could
+        // perform the action twice).
+        const report = parseExecuteReport(result.output);
+        if (report.performed !== true) {
+          task.status = 'needs_verification';
+          task.result = mockNote + result.output;
+          task.resultIsMock = isMock;
+          task.error =
+            report.performed === false
+              ? `Execute phase reported the outward action did NOT happen${report.evidence ? `: ${report.evidence}` : ''}. Verify manually before retrying.`
+              : 'Execute phase ended without an AQ_RESULT performed:true marker, so there is no proof the outward action happened. Verify manually; not marked done.';
+          employee.status = 'error';
+          employee.currentTaskId = null;
+          task.updatedAt = new Date().toISOString();
+          store.audit('task.needs_verification', `"${task.title}": ${task.error}`);
+          store.save();
+          return;
+        }
+      }
       task.status = 'done';
       task.result = mockNote + result.output;
       task.resultIsMock = isMock;
@@ -219,6 +259,18 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
   const approval = store.state.approvals.find((a) => a.taskId === taskId && a.status === 'pending');
   if (!approval) throw new Error('This task has no pending approval');
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
+  const department = store.state.departments.find((d) => d.id === task.departmentId);
+  if (approve && (!employee || !department)) {
+    const missing = !employee ? `employee ${task.employeeId}` : `department ${task.departmentId}`;
+    approval.status = 'rejected';
+    approval.decidedAt = new Date().toISOString();
+    task.status = 'failed';
+    task.error = `Cannot execute approved draft: ${missing} no longer exists (deleted or removed by config import)`;
+    task.updatedAt = approval.decidedAt;
+    store.audit('task.failed', `"${task.title}": ${task.error}`);
+    store.save();
+    throw new Error(task.error);
+  }
   approval.status = approve ? 'approved' : 'rejected';
   approval.decidedAt = new Date().toISOString();
   task.updatedAt = new Date().toISOString();

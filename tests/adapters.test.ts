@@ -93,3 +93,34 @@ test('draft plan: gemini/opencode blocked by default, unblocked by config or ack
   assert.equal(plan.kind, 'template');
   if (plan.kind === 'template') assert.equal(plan.source, 'acknowledged');
 });
+
+test('buildCommand preserves $ patterns and literal placeholders in the prompt verbatim', () => {
+  const draft = "cost $$5, run printf $'a' and {model} and $& and $1 and {prompt} and {cwd}";
+  const r = buildCommand(
+    { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 1000 },
+    { prompt: draft, model: 'gpt-x', cwd: '/tmp/x', employee: 'Finn' },
+  );
+  assert.deepEqual(r.args, ['-p', draft, '--model', 'gpt-x']);
+});
+
+test('claude draft template has read-only tools, no write/outward tools', async () => {
+  const { parseExecuteReport } = await import('../server/adapters.js');
+  const plan = resolveDraftPlan(baseConfig, modelOf('claude-code'));
+  assert.equal(plan.kind, 'template');
+  if (plan.kind === 'template') {
+    const args = plan.template.args;
+    assert.equal(args[args.indexOf('--tools') + 1], 'Read,Grep,Glob,Bash');
+    assert.ok(args.includes('Bash(gh pr view *)'));
+    assert.ok(args.includes('Bash(gh pr diff *)'));
+    const allowed = args.slice(args.indexOf('--allowedTools') + 1, args.indexOf('--disallowedTools'));
+    assert.ok(!allowed.includes('Edit') && !allowed.includes('Write') && !allowed.includes('WebFetch'));
+    assert.ok(args.includes('--strict-mcp-config'));
+  }
+  assert.deepEqual(parseExecuteReport('done\nAQ_RESULT: {"performed": true, "evidence": "https://x/1"}'), {
+    performed: true,
+    evidence: 'https://x/1',
+  });
+  assert.equal(parseExecuteReport('AQ_RESULT: {"performed": false, "evidence": "denied"}').performed, false);
+  assert.equal(parseExecuteReport('I could not post the comment: permission denied').performed, null);
+  assert.equal(parseExecuteReport('AQ_RESULT: not json').performed, null);
+});

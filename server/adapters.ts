@@ -26,12 +26,14 @@ export function buildCommand(
       if (args.length > 0 && args[args.length - 1].startsWith('-')) args.pop();
       continue;
     }
+    // Single pass over the template with a function replacer: placeholder
+    // values are inserted verbatim. Sequential replaceAll would corrupt an
+    // approved draft containing $$, $&, $' (special in replacement strings)
+    // or literal {model}/{cwd} text inside the prompt.
     args.push(
-      raw
-        .replaceAll('{prompt}', vars.prompt)
-        .replaceAll('{model}', vars.model)
-        .replaceAll('{cwd}', vars.cwd)
-        .replaceAll('{employee}', vars.employee),
+      raw.replace(/\{(prompt|model|cwd|employee)\}/g, (_match, key: string) =>
+        String(vars[key as keyof typeof vars]),
+      ),
     );
   }
   return { command: template.command, args };
@@ -196,7 +198,7 @@ async function runMock(employee: Employee, task: Task): Promise<RunResult> {
   return {
     ok: true,
     output: task.outward
-      ? `[Mock execution] ${employee.name} executed "${task.title}" per the approved draft. Fake report from the demo adapter; nothing was actually sent/merged/printed.`
+      ? `[Mock execution] ${employee.name} executed "${task.title}" per the approved draft. Fake report from the demo adapter; nothing was actually sent/merged/printed.\nAQ_RESULT: {"performed": true, "evidence": "mock adapter; no real outward action"}`
       : `[Mock] ${employee.name} completed "${task.title}". Fake report from the demo adapter; switch the employee to a real runtime for real output.`,
     error: null,
   };
@@ -209,18 +211,49 @@ export function buildPrompt(employee: Employee, task: Task): string {
     return `${base}\n\n[Draft phase] This is an outward-action task (send mail / comment / merge / print). Produce only the complete draft or execution plan for approval: the exact content that would be sent/commented/merged/printed. Do NOT actually send, comment, merge, or print, and do not call any tool with outward effects.`;
   }
   if (task.outward && task.draft) {
-    return `${base}\n\n[Execute phase] The boss approved the draft below. Execute it exactly as written; do not change the content:\n---\n${task.draft}\n---\nReport the actual result when done.`;
+    return `${base}\n\n[Execute phase] The boss approved the draft below. Execute it exactly as written; do not change the content:\n---\n${task.draft}\n---\nWhen finished, end your reply with exactly one line:\nAQ_RESULT: {"performed": true, "evidence": "<link, id, or concrete proof the outward action happened>"}\nIf you could not perform the action (permission denied, tool unavailable, error), end with:\nAQ_RESULT: {"performed": false, "evidence": "<why it did not happen>"}\nNever claim performed:true unless the action actually happened.`;
   }
   return base;
+}
+
+/** Marker the execute phase must emit so `done` is never assumed from exit code 0. */
+export interface ExecuteReport {
+  /** true/false when a valid AQ_RESULT line was found, null when missing/invalid. */
+  performed: boolean | null;
+  evidence: string | null;
+}
+
+export function parseExecuteReport(output: string): ExecuteReport {
+  const lines = output.split(/\r?\n/).filter((l) => l.trim().startsWith('AQ_RESULT:'));
+  const last = lines[lines.length - 1];
+  if (!last) return { performed: null, evidence: null };
+  try {
+    const parsed = JSON.parse(last.trim().slice('AQ_RESULT:'.length).trim()) as {
+      performed?: unknown;
+      evidence?: unknown;
+    };
+    if (typeof parsed.performed !== 'boolean') return { performed: null, evidence: null };
+    return {
+      performed: parsed.performed,
+      evidence: typeof parsed.evidence === 'string' ? parsed.evidence : null,
+    };
+  } catch {
+    return { performed: null, evidence: null };
+  }
 }
 
 /**
  * Draft-phase tool restriction. The draft phase must not be able to perform
  * the outward action, so it is enforced by the runtime, not just the prompt:
  * - mock / openai-compatible: no tools exist in our call at all — safe.
- * - claude-code: `--tools ""` removes built-in tools, `--strict-mcp-config`
- *   ignores configured MCP servers, `--permission-mode plan` is read-only.
- *   (Verified against `claude --help`.)
+ * - claude-code: `--tools Read,Grep,Glob,Bash` makes only read tools plus
+ *   Bash available, `--allowedTools` auto-allows the read tools and a small
+ *   set of read-only `gh` commands (pr/issue view/list/diff/checks) so a
+ *   code-review draft can actually see the PR, `--disallowedTools` denies
+ *   Edit/Write/WebFetch/WebSearch, `--strict-mcp-config` ignores configured
+ *   MCP servers, and `--permission-mode plan` is read-only. The allowlist is
+ *   overridable via `draftReadOnlyTools` in config.local.json.
+ *   (Flag semantics verified against `claude --help`.)
  * - cursor: `--mode ask` is read-only Q&A, plus `--sandbox enabled`.
  *   (Verified against `cursor-agent --help`.)
  * - antigravity: `--mode plan` + `--sandbox`. (Verified against `agy --help`.)
@@ -234,18 +267,42 @@ export function buildPrompt(employee: Employee, task: Task): string {
 export const DRAFT_SAFE_ADAPTERS: AdapterKind[] = ['mock', 'openai-compatible'];
 export const DRAFT_RESTRICTED_ADAPTERS: AdapterKind[] = ['claude-code', 'cursor', 'antigravity'];
 
-const BUILTIN_DRAFT_ARGS: Partial<Record<AdapterKind, string[]>> = {
-  'claude-code': [
+export const DEFAULT_DRAFT_READ_ONLY_TOOLS = [
+  'Read',
+  'Grep',
+  'Glob',
+  'Bash(gh pr view *)',
+  'Bash(gh pr diff *)',
+  'Bash(gh pr list *)',
+  'Bash(gh pr checks *)',
+  'Bash(gh issue view *)',
+  'Bash(gh issue list *)',
+];
+
+function claudeDraftArgs(readOnlyTools: string[]): string[] {
+  const builtinTools = [...new Set(readOnlyTools.map((t) => t.replace(/\(.*$/, '')))];
+  return [
     '-p',
     '{prompt}',
     '--model',
     '{model}',
     '--tools',
-    '',
+    builtinTools.join(','),
+    '--allowedTools',
+    ...readOnlyTools,
+    '--disallowedTools',
+    'Edit',
+    'Write',
+    'NotebookEdit',
+    'WebFetch',
+    'WebSearch',
     '--strict-mcp-config',
     '--permission-mode',
     'plan',
-  ],
+  ];
+}
+
+const BUILTIN_DRAFT_ARGS: Partial<Record<AdapterKind, string[]>> = {
   cursor: ['-p', '{prompt}', '--model', '{model}', '--mode', 'ask', '--sandbox', 'enabled'],
   antigravity: ['-p', '{prompt}', '--model', '{model}', '--mode', 'plan', '--sandbox'],
 };
@@ -269,7 +326,14 @@ export function resolveDraftPlan(config: AppConfig, model: ModelConfig): DraftPl
   if (configured && configured.command) {
     return { kind: 'template', template: configured, source: 'configured' };
   }
-  const builtinArgs = BUILTIN_DRAFT_ARGS[model.adapter];
+  const builtinArgs =
+    model.adapter === 'claude-code'
+      ? claudeDraftArgs(
+          config.draftReadOnlyTools && config.draftReadOnlyTools.length > 0
+            ? config.draftReadOnlyTools
+            : DEFAULT_DRAFT_READ_ONLY_TOOLS,
+        )
+      : BUILTIN_DRAFT_ARGS[model.adapter];
   if (builtinArgs) {
     const base = config.adapters[model.adapter];
     return {

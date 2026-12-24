@@ -236,3 +236,82 @@ test('outward draft via gemini is blocked by default (no guaranteed tool restric
   assert.ok(String(task.error).includes('Draft phase blocked'));
   assert.equal(task.draft, null);
 });
+
+test('execute phase without AQ_RESULT performed:true is needs_verification, never done', async () => {
+  const { store, config } = makeStore();
+  // Stand-in CLI: exits 0 after refusing, like a permission-denied Claude run.
+  config.adapters = {
+    'claude-code': {
+      command: process.execPath,
+      args: ['-e', 'console.log("I could not post the comment: permission denied")'],
+      timeoutMs: 5000,
+    },
+  };
+  const task = createTask(store, config, {
+    title: 'post review comment',
+    prompt: 'comment on the PR',
+    employeeId: 'admin-1', // mock draft
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval', 'failed']);
+  assert.equal(task.status, 'awaiting_approval');
+  // Switch the employee to the refusing real runtime for the execute phase.
+  const employee = store.state.employees.find((e) => e.id === 'admin-1')!;
+  employee.defaultModelId = 'claude-sonnet';
+  employee.allowedModelIds = ['claude-sonnet'];
+  employee.fallbackModelIds = [];
+  decideApproval(store, config, task.id, true);
+  await waitFor(task, ['needs_verification', 'done', 'failed']);
+  assert.equal(task.status, 'needs_verification');
+  assert.ok(String(task.error).includes('no proof'));
+  assert.ok(String(task.result).includes('permission denied'));
+  assert.ok(store.state.audit.some((a) => a.action === 'task.needs_verification'));
+});
+
+test('approving a draft whose employee was deleted fails visibly, never queues forever', async () => {
+  const { store, config } = makeStore();
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: 'admin-1',
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval', 'failed']);
+  store.state.employees = store.state.employees.filter((e) => e.id !== 'admin-1');
+  assert.throws(() => decideApproval(store, config, task.id, true), /no longer exists/);
+  assert.equal(task.status, 'failed');
+  assert.ok(String(task.error).includes('no longer exists'));
+});
+
+test('queued task with missing employee/department fails visibly instead of hanging', async () => {
+  const { store, config } = makeStore();
+  const { runTask } = await import('../server/dispatch.js');
+  const now = new Date().toISOString();
+  const task: Task = {
+    id: 'task-orphan',
+    title: 'orphan',
+    prompt: 'x',
+    employeeId: 'ghost',
+    departmentId: 'admin',
+    status: 'queued',
+    outward: false,
+    confidential: false,
+    modelOverrideId: null,
+    modelUsedId: null,
+    phase: 'execute',
+    draft: null,
+    draftModelUsedId: null,
+    draftIsMock: false,
+    result: null,
+    resultIsMock: false,
+    error: null,
+    source: 'manual',
+    routineId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.state.tasks.unshift(task);
+  await runTask(store, config, task.id);
+  assert.equal(task.status, 'failed');
+  assert.ok(String(task.error).includes('no longer exists'));
+});

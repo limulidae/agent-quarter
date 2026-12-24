@@ -216,6 +216,16 @@ app.delete('/api/departments/:id', async (req, reply) => {
   const department = store.state.departments.find((d) => d.id === id);
   if (!department) return reply.code(404).send({ error: 'Department not found' });
   const members = store.state.employees.filter((e) => e.departmentId === id);
+  const activeTasks = store.state.tasks.filter(
+    (t) =>
+      t.departmentId === id &&
+      (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval'),
+  );
+  if (activeTasks.length > 0) {
+    return reply.code(400).send({
+      error: `Department has ${activeTasks.length} active task(s) (queued/running/awaiting approval); resolve them before deleting`,
+    });
+  }
   if (members.length > 0) {
     return reply.code(400).send({
       error: `Department still has ${members.length} employees; move them elsewhere before deleting`,
@@ -233,9 +243,15 @@ app.delete('/api/employees/:id', async (req, reply) => {
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   if (
     employee.status === 'working' ||
-    store.state.tasks.some((t) => t.employeeId === id && (t.status === 'queued' || t.status === 'running'))
+    store.state.tasks.some(
+      (t) =>
+        t.employeeId === id &&
+        (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval'),
+    )
   ) {
-    return reply.code(400).send({ error: 'Employee has queued/running tasks and cannot be deleted' });
+    return reply
+      .code(400)
+      .send({ error: 'Employee has queued/running/awaiting-approval tasks and cannot be deleted' });
   }
   // Direct reports move up to the deleted employee's manager.
   for (const e of store.state.employees) {
@@ -281,6 +297,23 @@ app.post('/api/config/import', async (req, reply) => {
         .code(400)
         .send({ error: `Employee ${e.name} references missing default model: ${e.defaultModelId}` });
     }
+  }
+  // Refuse imports that would orphan active tasks (queued/running/awaiting
+  // approval) by removing their employee or department.
+  const importedEmployeeIds = new Set(body.employees.map((e) => e.id));
+  const orphaned = store.state.tasks.filter(
+    (t) =>
+      (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval') &&
+      (!importedEmployeeIds.has(t.employeeId) || !deptIds.has(t.departmentId)),
+  );
+  if (orphaned.length > 0) {
+    return reply.code(400).send({
+      error: `Import would orphan ${orphaned.length} active task(s) (${orphaned
+        .map((t) => `"${t.title}"`)
+        .join(
+          ', ',
+        )}); resolve or reject them before importing an organization without their employee/department`,
+    });
   }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
   const existingModels = new Map(store.state.models.map((m) => [m.id, m]));

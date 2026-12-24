@@ -48,7 +48,15 @@ export interface ModelConfig {
 }
 
 export type TaskStatus =
-  'queued' | 'awaiting_approval' | 'running' | 'done' | 'failed' | 'rejected' | 'interrupted';
+  | 'queued'
+  | 'awaiting_approval'
+  | 'running'
+  | 'done'
+  | 'failed'
+  | 'rejected'
+  | 'interrupted'
+  /** Execute phase ended without proof the outward action happened; needs a human check. */
+  | 'needs_verification';
 
 /** Outward tasks run in two phases: draft (no outward action), then execute after approval. */
 export type TaskPhase = 'draft' | 'execute';

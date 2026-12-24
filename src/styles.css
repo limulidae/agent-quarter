@@ -240,7 +240,8 @@ button.link {
 .pill.rejected {
   background: #f9e2de;
 }
-.pill.awaiting_approval {
+.pill.awaiting_approval,
+.pill.needs_verification {
   background: #fdf3e3;
 }
 .pill.running {

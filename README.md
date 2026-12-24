@@ -29,7 +29,7 @@ npm start
 # open http://127.0.0.1:4600
 ```
 
-Development mode (frontend hot reload, API proxied to port 4600):
+Development mode (frontend hot reload, API + WebSocket proxied to port 4600; `npm run dev` sets `AQ_DEV=1` via cross-env so the Origin guard allows the Vite origin — production `npm start` does not):
 
 ```bash
 npm run dev        # terminal 1: backend
@@ -46,21 +46,21 @@ Everything is configured in the web UI's **Organization** tab — no JSON editin
 - **Departments**: add / edit / delete, with name, floor, description, and a "confidential department (internal models only)" flag. A department with employees cannot be deleted until they are moved out.
 - **Employees**: add / edit / delete, with name, title, department, **manager (reporting line)**, default model, allowed models, fallback models, and workspace directory. Deleting a manager reassigns their reports to the manager's own manager.
 - The org chart, 3D office, and department cards reflect every change immediately. State is stored locally in `data/state.json` (gitignored).
-- **Import / export**: export the organization (departments / employees / model catalog / routines, without endpoints or keys) as JSON for backup or moving to another machine, and import it back. Locally configured endpoints are preserved on import.
+- **Import / export**: export the organization (departments / employees / model catalog / routines, without endpoints or keys) as JSON for backup or moving to another machine, and import it back. Locally configured endpoints are preserved on import. Imports that would orphan active (queued/running/awaiting-approval) tasks are refused; deleting an employee or department with active tasks is likewise blocked.
 
 ## Models and adapters
 
 An adapter is a connector: **one adapter per runtime kind**, not one per model. An employee is bound to a model-catalog entry (adapter + model name) and can be switched at any time:
 
-| Adapter             | How it runs                             | Notes                                         |
-| ------------------- | --------------------------------------- | --------------------------------------------- |
-| `mock`              | Built-in fake reports                   | Works out of the box, for validating the flow |
-| `claude-code`       | `claude -p {prompt} --model {model}`    | Requires Claude Code installed and signed in  |
-| `cursor`            | `cursor-agent -p {prompt}`              | Command configurable in local config          |
-| `antigravity`       | `agy -p {prompt}`                       | Command configurable in local config          |
-| `gemini`            | `gemini -p {prompt} --model {model}`    | Requires Gemini CLI installed and signed in   |
-| `opencode`          | `opencode run {prompt} --model {model}` | Main path to a company-internal model         |
-| `openai-compatible` | `POST {endpoint}/chat/completions`      | Endpoint and key stay on your machine         |
+| Adapter             | How it runs                                | Notes                                         |
+| ------------------- | ------------------------------------------ | --------------------------------------------- |
+| `mock`              | Built-in fake reports                      | Works out of the box, for validating the flow |
+| `claude-code`       | `claude -p {prompt} --model {model}`       | Requires Claude Code installed and signed in  |
+| `cursor`            | `cursor-agent -p {prompt} --model {model}` | Command configurable in local config          |
+| `antigravity`       | `agy -p {prompt} --model {model}`          | Command configurable in local config          |
+| `gemini`            | `gemini -p {prompt} --model {model}`       | Requires Gemini CLI installed and signed in   |
+| `opencode`          | `opencode run {prompt} --model {model}`    | Main path to a company-internal model         |
+| `openai-compatible` | `POST {endpoint}/chat/completions`         | Endpoint and key stay on your machine         |
 
 **Model routing** (enforced server-side): dispatch can specify a model, otherwise the employee's default is used; if the primary fails, the fallback list is tried automatically. Employee allowlists, department runtime restrictions, and "confidential tasks use internal models only" are all checked on the server — a violating assignment errors out instead of being silently swapped.
 
@@ -80,7 +80,8 @@ Optional local access token: set the `AQ_TOKEN` environment variable; the API th
 
 - **Routines**: cron-scheduled automatic dispatch (email digest, GitHub issues, code review, and news patrol are built in, disabled by default). Enable or run them now from the Routines tab. What an employee can actually do depends on their runtime's tools (e.g. Claude Code MCP connectors).
 - **Approval queue (two-phase)**: outward actions (sending mail, commenting, merging, printing) first run in **draft phase** — the agent produces the exact draft/plan; the queue shows it verbatim; approving runs the **execute phase** with the approved draft, rejecting ends the task. You never approve blind. Every phase is written to the audit log.
-- **Draft-phase tool restriction** (enforced by the runtime, not just the prompt): mock and OpenAI-compatible calls have no tools at all. Claude Code drafts run with `--tools "" --strict-mcp-config --permission-mode plan`; Cursor with `--mode ask --sandbox enabled`; Antigravity with `--mode plan --sandbox`. For Gemini and OpenCode, tool restriction cannot be guaranteed (Gemini plan mode is preview; OpenCode permission precedence and MCP coverage are not documented as enforceable), so their draft phase is **blocked by default** — configure a read-only `draftAdapters.<kind>` command in `config.local.json`, or explicitly list the kind in `acknowledgeDraftRisk` there to accept the risk. Drafts also run in an isolated directory under `data/draft-workspaces/` by default, not the employee's workspace (opt out with `draftUseEmployeeWorkspace`).
+- **Draft-phase tool restriction** (enforced by the runtime, not just the prompt): mock and OpenAI-compatible calls have no tools at all. Claude Code drafts run read-only with `--tools Read,Grep,Glob,Bash`, an `--allowedTools` list of the read tools plus read-only `gh` commands (`gh pr view/diff/list/checks`, `gh issue view/list`) so a code-review draft can see the PR, `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`, `--strict-mcp-config --permission-mode plan` (allowlist overridable via `draftReadOnlyTools` in local config); Cursor with `--mode ask --sandbox enabled`; Antigravity with `--mode plan --sandbox`. For Gemini and OpenCode, tool restriction cannot be guaranteed (Gemini plan mode is preview; OpenCode permission precedence and MCP coverage are not documented as enforceable), so their draft phase is **blocked by default** — configure a read-only `draftAdapters.<kind>` command in `config.local.json`, or explicitly list the kind in `acknowledgeDraftRisk` there to accept the risk. Drafts run in the employee workspace (allowlist-checked) so read-only tools have repo context; set `draftUseEmployeeWorkspace: false` to isolate drafts in `data/draft-workspaces/` instead.
+- **Execute phase must prove it**: exit code 0 is not proof an outward action happened. The execute prompt requires a final `AQ_RESULT: {"performed": true, "evidence": "<link/id>"}` line; without `performed: true` the task ends as `needs_verification` (never `done`, and never auto-retried on a fallback model, which could act twice). This is the agent's self-report, not independent proof — check the evidence. To let an employee actually perform actions, allow the specific tools in local config, e.g. Claude Code: `"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`.
 - **One task per employee**: dispatches to the same employee (manual, routine, or approval execute phase) queue FIFO with visible `queued` status instead of running concurrently in one workspace. Different employees run in parallel.
 - **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
 

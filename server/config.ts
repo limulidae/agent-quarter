@@ -27,8 +27,14 @@ export interface AppConfig {
   draftAdapters: Partial<Record<AdapterKind, AdapterCommand>>;
   /** Adapter kinds whose draft-phase tool risk the user explicitly accepted. */
   draftRiskAcknowledged: AdapterKind[];
-  /** Draft phase runs in an isolated temp dir unless this is true. */
+  /**
+   * Draft phase runs in the employee workspace (read-only tools) so it can
+   * see the repo/PR context; set false in local config to isolate drafts in
+   * an empty directory instead.
+   */
   draftUseEmployeeWorkspace: boolean;
+  /** Override Claude Code draft read-only tool allowlist (config.local.json). */
+  draftReadOnlyTools?: string[];
   /** Extra exact Host values allowed by the Origin/Host guard. */
   allowedHosts: string[];
   /** Extra exact Origin values allowed by the Origin/Host guard. */
@@ -41,8 +47,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 const defaultAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {
   'claude-code': { command: 'claude', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
-  cursor: { command: 'cursor-agent', args: ['-p', '{prompt}'], timeoutMs: 300_000 },
-  antigravity: { command: 'agy', args: ['-p', '{prompt}'], timeoutMs: 300_000 },
+  cursor: { command: 'cursor-agent', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
+  antigravity: { command: 'agy', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
   gemini: { command: 'gemini', args: ['-p', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
   opencode: { command: 'opencode', args: ['run', '{prompt}', '--model', '{model}'], timeoutMs: 300_000 },
 };
@@ -98,7 +104,10 @@ export function loadConfig(): AppConfig {
     adapters,
     draftAdapters,
     draftRiskAcknowledged,
-    draftUseEmployeeWorkspace: local.draftUseEmployeeWorkspace === true,
+    draftUseEmployeeWorkspace: local.draftUseEmployeeWorkspace !== false,
+    draftReadOnlyTools: Array.isArray(local.draftReadOnlyTools)
+      ? (local.draftReadOnlyTools as string[]).filter((v) => typeof v === 'string')
+      : undefined,
     allowedHosts: stringList(local.allowedHosts),
     allowedOrigins: stringList(local.allowedOrigins),
     devMode: process.env.AQ_DEV === '1' || process.env.NODE_ENV === 'development',

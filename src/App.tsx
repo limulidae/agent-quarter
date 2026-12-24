@@ -27,6 +27,7 @@ function taskLabel(t: Messages, status: Task['status']): string {
     failed: t.taskFailed,
     rejected: t.taskRejected,
     interrupted: t.taskInterrupted,
+    needs_verification: t.taskNeedsVerification,
   }[status];
 }
 

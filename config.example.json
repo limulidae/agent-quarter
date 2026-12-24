@@ -1,7 +1,7 @@
 {
   "adapters": {
     "antigravity": {
-      "args": ["-p", "{prompt}"],
+      "args": ["-p", "{prompt}", "--model", "{model}"],
       "command": "agy",
       "timeoutMs": 300000
     },
@@ -11,7 +11,7 @@
       "timeoutMs": 300000
     },
     "cursor": {
-      "args": ["-p", "{prompt}"],
+      "args": ["-p", "{prompt}", "--model", "{model}"],
       "command": "cursor-agent",
       "timeoutMs": 300000
     },
@@ -32,5 +32,5 @@
   "allowedOrigins": [],
   "draftAdapters": {},
   "acknowledgeDraftRisk": [],
-  "draftUseEmployeeWorkspace": false
+  "draftUseEmployeeWorkspace": true
 }
