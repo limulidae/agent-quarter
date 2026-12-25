@@ -29,6 +29,46 @@ export function validateReportingLines(
   return null;
 }
 
+/**
+ * Move an employee to another department, taking their not-yet-finished
+ * tasks along. Routing reads the task's department for the confidential
+ * (internal-only) rule and allowed runtimes, so a task left pointing at
+ * the old department would keep the old policy: moving INTO a
+ * confidential department would still run on outside models, and moving
+ * OUT would lose the internal-only stamp if that department later
+ * changes. Leaving a confidential department pins `confidential` on the
+ * task itself, same as the department-delete cascade.
+ */
+export function moveEmployeeToDepartment(
+  state: OfficeState,
+  employee: Employee,
+  newDepartmentId: string,
+  audit: (action: string, detail: string) => void,
+): void {
+  const oldDepartment = state.departments.find((d) => d.id === employee.departmentId);
+  const newDepartment = state.departments.find((d) => d.id === newDepartmentId);
+  employee.departmentId = newDepartmentId;
+  if (!oldDepartment || !newDepartment || oldDepartment.id === newDepartment.id) return;
+  const now = new Date().toISOString();
+  for (const task of state.tasks) {
+    if (task.employeeId !== employee.id) continue;
+    if (
+      task.status !== 'queued' &&
+      task.status !== 'awaiting_approval' &&
+      task.status !== 'needs_verification'
+    )
+      continue;
+    task.departmentId = newDepartment.id;
+    if (oldDepartment.confidentialOnlyInternal) task.confidential = true;
+    task.updatedAt = now;
+    audit(
+      'task.reassigned',
+      `"${task.title}" moved with ${employee.name} from ${oldDepartment.name} to ${newDepartment.name}` +
+        (oldDepartment.confidentialOnlyInternal ? ' (kept confidential: internal models only)' : ''),
+    );
+  }
+}
+
 export interface DepartmentDeletionSummary {
   departmentName: string;
   deletedEmployees: string[];

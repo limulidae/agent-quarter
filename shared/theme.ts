@@ -222,8 +222,13 @@ export function validateTheme(
     theme.accentPalette = [...raw.accentPalette];
   }
   if (raw.floorOverrides !== undefined) {
-    if (typeof raw.floorOverrides !== 'object' || raw.floorOverrides === null)
-      return { error: 'Theme floorOverrides must be an object.' };
+    if (
+      typeof raw.floorOverrides !== 'object' ||
+      raw.floorOverrides === null ||
+      Array.isArray(raw.floorOverrides) ||
+      Object.keys(raw.floorOverrides).length > 50
+    )
+      return { error: 'Theme floorOverrides must be an object mapping floors to colors.' };
     // A patch carrying floorOverrides replaces the whole map (#63):
     // merging key-by-key made per-floor colors impossible to clear,
     // because presets and the floor-color picker send {} to clear them.

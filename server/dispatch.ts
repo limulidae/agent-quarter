@@ -171,7 +171,9 @@ export function runTask(store: Store, config: AppConfig, taskId: string): Promis
 
 async function runTaskNow(store: Store, config: AppConfig, taskId: string): Promise<void> {
   const task = store.state.tasks.find((t) => t.id === taskId);
-  if (!task || task.status === 'running') return;
+  // Only a queued task may start: a task cancelled/closed/rejected while
+  // waiting in the per-employee chain must not run when its turn comes.
+  if (!task || task.status !== 'queued') return;
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
   const department = store.state.departments.find((d) => d.id === task.departmentId);
   if (!employee || !department) {
@@ -459,11 +461,26 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   fail(failures.join('; ') || 'All models failed');
 }
 
-export function decideApproval(store: Store, config: AppConfig, taskId: string, approve: boolean): Task {
+export function decideApproval(
+  store: Store,
+  config: AppConfig,
+  taskId: string,
+  approve: boolean,
+  approvalId?: string,
+): Task {
   const task = store.state.tasks.find((t) => t.id === taskId);
   if (!task) throw new Error(`Task not found: ${taskId}`);
   const approval = store.state.approvals.find((a) => a.taskId === taskId && a.status === 'pending');
   if (!approval) throw new Error('This task has no pending approval');
+  // The boss approves the exact draft they read: if the client names the
+  // approval it displayed and a newer draft has since replaced it (the
+  // pretend draft was approved in another tab and a real draft written),
+  // refuse instead of executing a draft nobody reviewed.
+  if (approvalId !== undefined && approvalId !== approval.id) {
+    throw new Error(
+      'STALE_APPROVAL: The draft changed since you read it. Review the current draft, then approve again — nothing was sent.',
+    );
+  }
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
   const department = store.state.departments.find((d) => d.id === task.departmentId);
   if (approve && (!employee || !department)) {
@@ -672,4 +689,79 @@ export function resolveNeedsVerification(store: Store, taskId: string, outcome: 
   }
   store.save();
   return task;
+}
+
+/**
+ * Cancel a task that has not started executing (queued or waiting for
+ * approval). A running task is refused plainly: its outward action may
+ * already be in flight, so "cancelled" would be a lie.
+ */
+export function cancelTask(store: Store, taskId: string): Task {
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  if (task.status === 'running') {
+    throw new Error(
+      'This task is already running, so it cannot be cancelled safely — its action may already be happening. Wait for it to finish, then check the result.',
+    );
+  }
+  if (task.status !== 'queued' && task.status !== 'awaiting_approval') {
+    throw new Error(`This task is ${task.status}; only a queued or waiting task can be cancelled.`);
+  }
+  const now = new Date().toISOString();
+  task.status = 'closed';
+  task.error = 'Cancelled by you before it ran. Nothing was sent or done.';
+  task.updatedAt = now;
+  for (const approval of store.state.approvals) {
+    if (approval.taskId === task.id && approval.status === 'pending') {
+      approval.status = 'rejected';
+      approval.decidedAt = now;
+    }
+  }
+  const employee = store.state.employees.find((e) => e.id === task.employeeId);
+  if (employee && employee.currentTaskId === null) {
+    employee.status = store.state.tasks.some(
+      (t) => t.employeeId === employee.id && t.status === 'awaiting_approval',
+    )
+      ? 'waiting'
+      : 'idle';
+  }
+  store.audit('task.cancelled', `"${task.title}" cancelled before it ran; nothing was sent or done`);
+  store.save();
+  return task;
+}
+
+/**
+ * Dispatch a fresh copy of a task that ended without doing the work
+ * (failed, interrupted by a restart, rejected, or cancelled), keeping
+ * title/prompt/outward/confidential/model choice — no retyping.
+ * needs_verification is refused: the action may already have happened.
+ */
+export function redispatchTask(store: Store, config: AppConfig, taskId: string): Task {
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  if (task.status === 'needs_verification') {
+    throw new Error(
+      'This task may already have performed its outward action. Check whether it went through first — use "Approve again" only if it did not happen.',
+    );
+  }
+  if (!['failed', 'interrupted', 'rejected', 'closed'].includes(task.status)) {
+    throw new Error(
+      `This task is ${task.status}; only a finished-without-doing task can be dispatched again.`,
+    );
+  }
+  if (task.executeAttempted) {
+    throw new Error(
+      'An execute attempt already ran for this task, so dispatching it again could repeat the outward action. Create a new task if you are sure it did not happen.',
+    );
+  }
+  return createTask(store, config, {
+    title: task.title,
+    prompt: task.prompt,
+    employeeId: task.employeeId,
+    outward: task.outward,
+    confidential: task.confidential,
+    modelOverrideId: task.modelOverrideId,
+    source: 'manual',
+    routineId: null,
+  });
 }

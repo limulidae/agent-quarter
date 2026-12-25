@@ -74,6 +74,8 @@ const en = {
   approveMockAddService: 'Add an AI service first',
   approveMockBlocked: 'Drafts are blocked for this service — add Claude Code or Cursor',
   approveAgain: 'Approve again',
+  cancelTask: 'Cancel task',
+  dispatchAgain: 'Dispatch again',
   approveAgainHint:
     'First check whether the action already happened. If it did, mark it done; if you no longer want it, close it; only approve again if it did not happen.',
   verifiedDone: 'It already happened \u2014 mark as done',
@@ -458,7 +460,7 @@ const en = {
     'For OpenCode, enter the exact model name (e.g. company/qwen) if it points at your own AI; blank still works for ordinary tasks, but confidential work will not use it.',
   svcDemoConfirm:
     'Turn on demo mode? Everyone will give pretend answers while it is on. Your real services, keys and brains stay untouched — turn demo off and everything is back as it was.',
-  svcDemoNote: 'Pretend answers for everyone while on. Real setup stays untouched.',
+  svcDemoNote: 'Turn it off any time — your real services and keys stay exactly as they are.',
   svcTurnOff: 'Turn off',
   svcTurnOn: 'Turn on',
   svcDefaultTitle: 'Who is the default brain for new employees?',
@@ -582,6 +584,8 @@ const zh: Messages = {
   approveMockAddService: '先加入一個 AI 服務',
   approveMockBlocked: '這個服務的草稿被擋下——先加入 Claude Code 或 Cursor',
   approveAgain: '重新批准',
+  cancelTask: '取消任務',
+  dispatchAgain: '重新派發',
   approveAgainHint:
     '先確認動作是不是已經發生了。如果已經發生，標記完成；如果不想做了，直接關閉；只有確定沒發生時才重新批准。',
   verifiedDone: '已經發生了 \u2014 標記完成',
@@ -953,7 +957,7 @@ const zh: Messages = {
     'OpenCode 如果接的是公司自己的 AI，請填確切的 model 名稱（例如 company/qwen）；留空一般任務還是能用，但機密工作不會用它。',
   svcDemoConfirm:
     '要開啟示範模式嗎？開啟期間所有人都會給假裝的回答。你的真服務、金鑰和大腦都不會被動到——關掉示範就全部恢復原樣。',
-  svcDemoNote: '開啟期間所有人都是假裝回答。真設定完全不受影響。',
+  svcDemoNote: '隨時可關閉——你真正的服務與金鑰完全不受影響。',
   svcTurnOff: '關閉',
   svcTurnOn: '開啟',
   svcDefaultTitle: '新員工的預設大腦是誰？',

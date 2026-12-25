@@ -217,6 +217,22 @@ export const REFRESH_MODELS_SPEC: BodySpec = {
   force: { kind: 'boolean' },
 };
 
+/**
+ * Action routes (round 8): approve/reject carry the approval the boss
+ * actually read, so a stale tab cannot approve a newer draft unseen;
+ * toggle carries the target value so a retry/double-click is idempotent
+ * instead of flipping twice. Empty-spec actions refuse unknown fields.
+ */
+export const APPROVAL_ACTION_SPEC: BodySpec = {
+  approvalId: { kind: 'string', max: 100 },
+};
+
+export const TOGGLE_SPEC: BodySpec = {
+  enabled: { kind: 'boolean' },
+};
+
+export const EMPTY_ACTION_SPEC: BodySpec = {};
+
 /** API keys travel in an Authorization header: no whitespace/control chars. */
 export function apiKeyError(key: string | undefined): string | null {
   if (!key) return null;

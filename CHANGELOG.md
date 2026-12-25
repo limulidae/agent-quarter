@@ -6,7 +6,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Cancel and dispatch-again for tasks.** A queued or waiting task can
+  be cancelled before it runs (a running task is refused plainly, since
+  its action may already be happening), and a failed, interrupted,
+  rejected, or cancelled task can be dispatched again with the same
+  wording and settings — no retyping. A task whose execute attempt
+  already ran can never be dispatched again this way.
+
 ### Fixed
+
+- **Drawers were clipped to the panel behind them.** The glass panels
+  use `backdrop-filter`, which confines fixed-position descendants to
+  the panel's box, so task/employee drawers, the theme studio, and the
+  service picker rendered only as tall as the panel and cut off their
+  content. They now portal to the page body and cover the full window.
+- **Changing an employee's department takes their active tasks along,**
+  so the confidential (internal-only) and allowed-runtime policy
+  follows the employee; leaving a confidential department pins the
+  internal-only rule onto the task itself.
+- **Approval decisions name the draft that was read.** A stale tab
+  approving after a newer draft replaced the one on screen now gets a
+  plain "the draft changed" refusal instead of executing an unread
+  draft; approval buttons lock while deciding and show errors.
+- **Routine toggle is idempotent** (the client sends the target state,
+  so double-clicks and retries cannot flip twice), routines skip a
+  firing while their previous task is still in progress instead of
+  stacking quota-spending runs, and "last run" is only recorded after
+  a task really exists.
+- **Connection tests are burst-bounded** (each API test spends a real
+  request), action routes refuse unknown fields, theme
+  `floorOverrides` refuses arrays, and Enter during IME composition no
+  longer triggers search/palette selection.
 
 - **Setup and AI-service forms can no longer be inverted by wrong-typed
   JSON.** `internal:"false"` used to mark an outside endpoint as

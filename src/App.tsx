@@ -14,6 +14,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type {
   AdapterKind,
   Approval,
@@ -761,6 +762,7 @@ function CommandPalette({
             setActive(0);
           }}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Escape') onClose();
             else if (e.key === 'ArrowDown') {
               e.preventDefault();
@@ -824,6 +826,7 @@ function EmployeeSearch({ state, onPick }: { state: OfficeState; onPick: (employ
         onFocus={() => setOpen(true)}
         onBlur={() => setTimeout(() => setOpen(false), 150)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
           if (e.key === 'Enter' && results[0]) pick(results[0]);
           if (e.key === 'Escape') setOpen(false);
         }}
@@ -1256,6 +1259,7 @@ function OrgChart({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') onSearchEnter();
           }}
           placeholder={t.searchEmployee}
@@ -1368,7 +1372,6 @@ function OrgChart({
                   <div className="org-card-main">
                     <strong>{t.boss}</strong>
                     <span>{t.owner}</span>
-                    <small>{t.reportsCount(node.subtreeReports)}</small>
                     <small>
                       {t.subtitle(
                         state.departments.length,
@@ -1740,6 +1743,24 @@ function TaskDetail({
 }) {
   const t = useT();
   const employee = state.employees.find((e) => e.id === task.employeeId);
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState('');
+  const act = async (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      await fn();
+      await onChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const canCancel = task.status === 'queued' || task.status === 'awaiting_approval';
+  const canRedispatch =
+    ['failed', 'interrupted', 'rejected', 'closed'].includes(task.status) && !task.executeAttempted;
   return (
     <div className="drawer-body detail-body">
       <div className="row">
@@ -1767,7 +1788,33 @@ function TaskDetail({
           <pre>{task.result}</pre>
         </>
       )}
+      {(canCancel || canRedispatch) && (
+        <div className="actions">
+          {canCancel && (
+            <button
+              disabled={busy}
+              onClick={() => void act(() => postJson(`/api/tasks/${task.id}/cancel`, {}))}
+            >
+              {t.cancelTask}
+            </button>
+          )}
+          {canRedispatch && (
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => void act(() => postJson(`/api/tasks/${task.id}/redispatch`, {}))}
+            >
+              {t.dispatchAgain}
+            </button>
+          )}
+        </div>
+      )}
       {task.error && <p className="error">{task.error}</p>}
+      {actionError && (
+        <p className="error" role="alert">
+          {actionError}
+        </p>
+      )}
       {task.status === 'needs_verification' && task.outward && task.draft && (
         <div className="actions">
           <button
@@ -1865,7 +1912,11 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                     <input
                       type="checkbox"
                       checked={routine.enabled}
-                      onChange={() => void act(() => postJson(`/api/routines/${routine.id}/toggle`, {}))}
+                      onChange={(e) =>
+                        void act(() =>
+                          postJson(`/api/routines/${routine.id}/toggle`, { enabled: e.target.checked }),
+                        )
+                      }
                     />
                     <span className="switch-track" />
                     <span className="switch-label">{routine.enabled ? t.routineOn : t.routineOff}</span>
@@ -2158,9 +2209,23 @@ function ApprovalsPanel({
   const pending = state.approvals.filter((a) => a.status === 'pending');
   const needsCheck = state.tasks.filter((x) => x.status === 'needs_verification' && x.outward && x.draft);
   const detail = state.tasks.find((x) => x.id === detailId) ?? null;
-  const act = async (fn: () => Promise<unknown>) => {
-    await fn();
-    await onChanged();
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState('');
+  // Busy lock + visible error: a double-click must not fire twice, and a
+  // refused decision (e.g. the draft changed) must say so, not vanish.
+  const act = async (id: string, fn: () => Promise<unknown>) => {
+    if (busyId) return;
+    setBusyId(id);
+    setActionError('');
+    try {
+      await fn();
+      await onChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t.wizErrorGeneric);
+      await onChanged();
+    } finally {
+      setBusyId(null);
+    }
   };
   const approvalCard = (approval: Approval) => {
     const task = state.tasks.find((x) => x.id === approval.taskId);
@@ -2222,13 +2287,24 @@ function ApprovalsPanel({
           ) : (
             <button
               className="primary"
-              disabled={!task.draft}
-              onClick={() => void act(() => postJson(`/api/tasks/${task.id}/approve`, {}))}
+              disabled={!task.draft || busyId === approval.id}
+              onClick={() =>
+                void act(approval.id, () =>
+                  postJson(`/api/tasks/${task.id}/approve`, { approvalId: approval.id }),
+                )
+              }
             >
               {task.draftIsMock ? t.approveMockDraft : t.approveDraft}
             </button>
           )}
-          <button onClick={() => void act(() => postJson(`/api/tasks/${task.id}/reject`, {}))}>
+          <button
+            disabled={busyId === approval.id}
+            onClick={() =>
+              void act(approval.id, () =>
+                postJson(`/api/tasks/${task.id}/reject`, { approvalId: approval.id }),
+              )
+            }
+          >
             {t.reject}
           </button>
           <button className="link" onClick={() => setDetailId(task.id)}>
@@ -2244,6 +2320,11 @@ function ApprovalsPanel({
         <div>
           <h2>{t.approvalQueue}</h2>
           <p className="hint">{t.approvalHint}</p>
+          {actionError && (
+            <p className="error" role="alert">
+              {actionError}
+            </p>
+          )}
         </div>
       </div>
       {pending.length === 0 && needsCheck.length === 0 ? (
@@ -2269,18 +2350,25 @@ function ApprovalsPanel({
                     <div className="tile-actions">
                       <button
                         className="primary"
-                        onClick={() => void act(() => postJson(`/api/tasks/${task.id}/verified-done`, {}))}
+                        disabled={busyId === task.id}
+                        onClick={() =>
+                          void act(task.id, () => postJson(`/api/tasks/${task.id}/verified-done`, {}))
+                        }
                       >
                         {t.verifiedDone}
                       </button>
                       <button
-                        onClick={() => void act(() => postJson(`/api/tasks/${task.id}/retry-approval`, {}))}
+                        disabled={busyId === task.id}
+                        onClick={() =>
+                          void act(task.id, () => postJson(`/api/tasks/${task.id}/retry-approval`, {}))
+                        }
                       >
                         {t.approveAgain}
                       </button>
                       <button
+                        disabled={busyId === task.id}
                         onClick={() =>
-                          void act(() => postJson(`/api/tasks/${task.id}/close-without-doing`, {}))
+                          void act(task.id, () => postJson(`/api/tasks/${task.id}/close-without-doing`, {}))
                         }
                       >
                         {t.closeWithoutDoing}
@@ -3000,7 +3088,10 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
       document.body.style.overflow = '';
     };
   }, [requestClose]);
-  return (
+  // Portal to <body>: panels use backdrop-filter (glass), which makes
+  // them the containing block for fixed descendants — a drawer rendered
+  // inside a panel was confined to the panel's box and clipped.
+  return createPortal(
     <div
       className="drawer-overlay"
       onMouseDown={(e) => {
@@ -3031,7 +3122,8 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
           ? cloneElement(children as ReactElement<{ onCancel?: () => void }>, { onCancel: requestClose })
           : children}
       </aside>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
@@ -4439,7 +4531,7 @@ function ThemeStudio({
       </span>
     </div>
   );
-  return (
+  return createPortal(
     <aside className="drawer theme-studio" aria-label={t.themeTitle}>
       <div className="drawer-head">
         <div>
@@ -4640,7 +4732,8 @@ function ThemeStudio({
       >
         {t.themeImportApply}
       </button>
-    </aside>
+    </aside>,
+    document.body,
   );
 }
 

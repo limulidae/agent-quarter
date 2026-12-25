@@ -7,15 +7,25 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { findAppRoot, isDemoMode, isInsideAllowlist, loadConfig, SETUP_MODEL_ID } from './config.js';
 import { Store } from './store.js';
-import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
+import {
+  cancelTask,
+  createTask,
+  decideApproval,
+  newId,
+  redispatchTask,
+  resolveNeedsVerification,
+  retryApproval,
+} from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
 import { MAX_DEPARTMENTS, MAX_EMPLOYEES, MAX_MODELS, MAX_ROUTINES, sanitizeImport } from './import.js';
 import {
+  APPROVAL_ACTION_SPEC,
   CONNECT_SPEC,
   DEFAULT_BRAIN_SPEC,
   DEPARTMENT_SPEC,
+  EMPTY_ACTION_SPEC,
   EMPLOYEE_SPEC,
   MODEL_SPEC,
   REFRESH_MODELS_SPEC,
@@ -24,9 +34,10 @@ import {
   SETUP_SPEC,
   TASK_SPEC,
   TEMPLATE_SPEC,
+  TOGGLE_SPEC,
   parseBody,
 } from './validate.js';
-import { deleteDepartmentCascade, validateReportingLines } from './org.js';
+import { deleteDepartmentCascade, moveEmployeeToDepartment, validateReportingLines } from './org.js';
 import {
   applyTemplate,
   buildConfigExport,
@@ -187,6 +198,24 @@ app.get('/api/routines/schedule-info', async () => ({
   ),
 }));
 
+/** Burst bound for connection tests: each API test spends a real
+ *  completion, so a looping caller must not burn the key's quota.
+ *  Same shape as the refresh-models bound (5/min per service). */
+const testAttempts = new Map<string, number[]>();
+function testBurstExceeded(key: string): boolean {
+  const now = Date.now();
+  const attempts = (testAttempts.get(key) ?? []).filter((at) => now - at < 60_000);
+  if (attempts.length >= 5) {
+    testAttempts.set(key, attempts);
+    return true;
+  }
+  attempts.push(now);
+  testAttempts.set(key, attempts);
+  return false;
+}
+const TEST_BURST_MESSAGE =
+  'Too many connection tests in a minute — each one spends a real request. Wait a moment and try again.';
+
 // First-run setup wizard. All routes sit behind the same Origin/Host guard
 // and optional AQ_TOKEN as every other /api route (onRequest hook above).
 // The API key is stored only in config.local.json; status masks it to the
@@ -207,7 +236,11 @@ app.post('/api/setup/test', async (req) => {
   // Always 200 with { ok, error? }: a failed probe is a normal wizard outcome.
   const parsed = parseBody(req.body ?? {}, SETUP_SPEC, { what: 'setup' });
   if ('error' in parsed) return { ok: false, error: parsed.error };
-  return testSetupConnection(parsed.value as SetupInput, config.setup ?? null);
+  const input = parsed.value as SetupInput;
+  if (testBurstExceeded(`setup:${input.provider ?? ''}:${input.baseUrl ?? ''}`)) {
+    return { ok: false, error: TEST_BURST_MESSAGE };
+  }
+  return testSetupConnection(input, config.setup ?? null);
 });
 
 app.post('/api/setup/apply-template', async (req, reply) => {
@@ -270,8 +303,12 @@ app.post('/api/services/disconnect', async (req, reply) => {
 app.post('/api/services/test', async (req) => {
   const parsed = parseBody(req.body ?? {}, CONNECT_SPEC, { what: 'testing a service' });
   if ('error' in parsed) return { ok: false, message: parsed.error };
+  const input = parsed.value as ConnectInput;
+  if (testBurstExceeded(`service:${input.id ?? ''}:${input.baseUrl ?? ''}`)) {
+    return { ok: false, message: TEST_BURST_MESSAGE };
+  }
   try {
-    return await testService(config, parsed.value as ConnectInput);
+    return await testService(config, input);
   } catch (err) {
     return { ok: false, message: String(err instanceof Error ? err.message : err) };
   }
@@ -363,45 +400,74 @@ app.post('/api/tasks', async (req, reply) => {
   }
 });
 
-app.post('/api/tasks/:id/approve', async (req, reply) => {
-  try {
-    return decideApproval(store, config, (req.params as { id: string }).id, true);
-  } catch (err) {
-    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
-  }
-});
+// Approval actions name the approval the boss read: a stale tab holding
+// an older draft gets a plain 409 instead of approving a newer draft
+// unseen. Other actions take no fields; unknown ones are refused.
+function approvalAction(approve: boolean) {
+  return async (
+    req: { params: unknown; body: unknown },
+    reply: {
+      code: (n: number) => { send: (b: unknown) => unknown };
+    },
+  ) => {
+    const parsed = parseBody(req.body ?? {}, APPROVAL_ACTION_SPEC, { what: 'an approval decision' });
+    if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+    try {
+      return decideApproval(
+        store,
+        config,
+        (req.params as { id: string }).id,
+        approve,
+        parsed.value.approvalId as string | undefined,
+      );
+    } catch (err) {
+      const message = String(err instanceof Error ? err.message : err);
+      if (message.startsWith('STALE_APPROVAL: ')) {
+        return reply.code(409).send({ error: message.slice('STALE_APPROVAL: '.length) });
+      }
+      return reply.code(400).send({ error: message });
+    }
+  };
+}
+app.post('/api/tasks/:id/approve', approvalAction(true));
+app.post('/api/tasks/:id/reject', approvalAction(false));
 
-app.post('/api/tasks/:id/reject', async (req, reply) => {
-  try {
-    return decideApproval(store, config, (req.params as { id: string }).id, false);
-  } catch (err) {
-    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
-  }
-});
-
-app.post('/api/tasks/:id/retry-approval', async (req, reply) => {
-  try {
-    return retryApproval(store, (req.params as { id: string }).id);
-  } catch (err) {
-    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
-  }
-});
-
-app.post('/api/tasks/:id/verified-done', async (req, reply) => {
-  try {
-    return resolveNeedsVerification(store, (req.params as { id: string }).id, 'done');
-  } catch (err) {
-    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
-  }
-});
-
-app.post('/api/tasks/:id/close-without-doing', async (req, reply) => {
-  try {
-    return resolveNeedsVerification(store, (req.params as { id: string }).id, 'closed');
-  } catch (err) {
-    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
-  }
-});
+function emptyAction(what: string, run: (id: string) => unknown) {
+  return async (
+    req: { params: unknown; body: unknown },
+    reply: {
+      code: (n: number) => { send: (b: unknown) => unknown };
+    },
+  ) => {
+    const parsed = parseBody(req.body ?? {}, EMPTY_ACTION_SPEC, { what });
+    if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+    try {
+      return run((req.params as { id: string }).id);
+    } catch (err) {
+      return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+    }
+  };
+}
+app.post(
+  '/api/tasks/:id/retry-approval',
+  emptyAction('an approval retry', (id) => retryApproval(store, id)),
+);
+app.post(
+  '/api/tasks/:id/verified-done',
+  emptyAction('marking a task done', (id) => resolveNeedsVerification(store, id, 'done')),
+);
+app.post(
+  '/api/tasks/:id/close-without-doing',
+  emptyAction('closing a task', (id) => resolveNeedsVerification(store, id, 'closed')),
+);
+app.post(
+  '/api/tasks/:id/cancel',
+  emptyAction('cancelling a task', (id) => cancelTask(store, id)),
+);
+app.post(
+  '/api/tasks/:id/redispatch',
+  emptyAction('dispatching a task again', (id) => redispatchTask(store, config, id)),
+);
 
 app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);
@@ -438,6 +504,14 @@ app.patch('/api/employees/:id', async (req, reply) => {
     body.modelName === undefined
   ) {
     moveEmployeeToBrain(employee, body.defaultModelId);
+  }
+  // Moving departments takes not-yet-finished tasks along, so their
+  // confidential/allowed-runtime policy follows the employee instead of
+  // silently keeping the old department's rules.
+  if (body.departmentId !== undefined && body.departmentId !== employee.departmentId) {
+    moveEmployeeToDepartment(store.state, employee, body.departmentId, (action, detail) =>
+      store.audit(action, detail),
+    );
   }
   for (const key of [
     'name',
@@ -1082,11 +1156,18 @@ app.delete('/api/routines/:id', async (req, reply) => {
 app.post('/api/routines/:id/toggle', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
   if (!routine) return reply.code(404).send({ error: 'Routine not found' });
-  if (!routine.enabled) {
+  const parsed = parseBody(req.body ?? {}, TOGGLE_SPEC, { what: 'toggling a routine' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  // The client sends the target state, so a double-click or retry lands
+  // on the same state instead of flipping twice. No field = flip (old
+  // clients); already-there = no-op, no duplicate audit entry.
+  const target = (parsed.value.enabled as boolean | undefined) ?? !routine.enabled;
+  if (target === routine.enabled) return routine;
+  if (target) {
     const error = validateRoutine(routine);
     if (error) return reply.code(400).send({ error: `Cannot turn on: ${error}` });
   }
-  routine.enabled = !routine.enabled;
+  routine.enabled = target;
   store.audit('routine.toggled', `"${routine.name}" ${routine.enabled ? 'enabled' : 'disabled'}`);
   store.save();
   return routine;
@@ -1095,9 +1176,10 @@ app.post('/api/routines/:id/toggle', async (req, reply) => {
 app.post('/api/routines/:id/run', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
   if (!routine) return reply.code(404).send({ error: 'Routine not found' });
-  routine.lastRunAt = new Date().toISOString();
+  const parsed = parseBody(req.body ?? {}, EMPTY_ACTION_SPEC, { what: 'running a routine' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
-    return createTask(store, config, {
+    const task = createTask(store, config, {
       title: routine.title,
       prompt: routine.prompt,
       employeeId: routine.employeeId,
@@ -1106,6 +1188,10 @@ app.post('/api/routines/:id/run', async (req, reply) => {
       source: 'routine',
       routineId: routine.id,
     });
+    // Only after the task exists: a failed run must not read as "last run".
+    routine.lastRunAt = new Date().toISOString();
+    store.save();
+    return task;
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }

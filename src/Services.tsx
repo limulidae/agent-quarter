@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CATALOG_PAGE_SIZE,
   SERVICES,
@@ -688,7 +689,9 @@ export function ServicePicker({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // Portal: the glass panel's backdrop-filter would otherwise confine
+  // this fixed overlay to the panel's box.
+  return createPortal(
     <div className="svc-picker-overlay" onClick={onClose}>
       <div
         className="svc-picker"
@@ -763,7 +766,8 @@ export function ServicePicker({
         </div>
         <p className="hint svc-showing">{t.svcShowing(Math.min(visible, results.length), results.length)}</p>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
