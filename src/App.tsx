@@ -375,7 +375,9 @@ export default function App() {
   const navRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
     navRef.current?.querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-  }, [tab]);
+    // Also once state first loads (nav may not exist on the first render).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, Boolean(state)]);
   const pendingApprovals = state?.approvals.filter((a) => a.status === 'pending').length ?? 0;
   const selected = state?.employees.find((e) => e.id === selectedId) ?? null;
 
@@ -1916,7 +1918,9 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                 </p>
                 <p className="tile-desc">{routine.prompt}</p>
                 <p className="tile-meta">
-                  {routine.enabled && next ? `${t.nextRun}: ${next.toLocaleString()}` : `${t.nextRun}: —`}
+                  {routine.enabled && next
+                    ? `${t.nextRun}: ${next.toLocaleString(undefined, scheduleInfo?.timeZone ? { timeZone: scheduleInfo.timeZone } : undefined)}`
+                    : `${t.nextRun}: —`}
                   {' · '}
                   {routine.lastRunAt
                     ? `${t.lastRun}: ${new Date(routine.lastRunAt).toLocaleString()}`

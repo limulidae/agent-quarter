@@ -2209,8 +2209,9 @@ button.floor-card {
   }
 }
 /* Tabs get their own row before they can be cut off (#40): seven English
-   tabs do not fit beside brand + side controls below ~1200px. */
-@media (max-width: 1200px) {
+   tabs do not fit beside brand + side controls below ~1400px (at 1280px
+   the last tab was still clipped by the side controls). */
+@media (max-width: 1400px) {
   header.topbar {
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
@@ -3460,7 +3461,7 @@ html[data-theme='dark'] .hidden-reports {
   top: 88px;
   z-index: 30;
 }
-@media (max-width: 1200px) {
+@media (max-width: 1400px) {
   /* Topbar is two rows here (brand/side + tabs). */
   .settings-toolbar {
     top: 142px;

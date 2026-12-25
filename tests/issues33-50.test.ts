@@ -494,3 +494,61 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
     child.kill('SIGKILL');
   }
 });
+
+test('#42 outside provider cannot be marked internal via the API; untick works', async () => {
+  const { store, config } = makeWorld();
+  await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY, internal: true });
+  assert.equal(store.state.models.find((m) => m.id === 'svc-openai-api')!.internal, false);
+  // Custom: explicit untick after a tick really clears it.
+  await connectService(store, config, {
+    id: 'custom',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'llama3',
+    internal: true,
+  });
+  assert.equal(store.state.models.find((m) => m.id === 'svc-custom')!.internal, true);
+  await connectService(store, config, {
+    id: 'custom',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'llama3',
+    internal: false,
+  });
+  assert.equal(store.state.models.find((m) => m.id === 'svc-custom')!.internal, false);
+});
+
+test('#45 migration merges into an already-joined service and keeps legacy internal', async () => {
+  const { store, config } = makeWorld();
+  await connectService(store, config, {
+    id: 'custom',
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'llama3',
+  });
+  // Legacy setup appears alongside (e.g. restored config) with a key.
+  config.setup = {
+    provider: 'custom',
+    apiKey: FAKE_KEY,
+    baseUrl: 'http://localhost:11434/v1',
+    model: 'llama3',
+  } as AppConfig['setup'];
+  store.state.models.push({
+    id: 'setup-model',
+    name: 'Legacy',
+    adapter: 'openai-compatible',
+    model: 'llama3',
+    internal: true,
+    endpoint: 'http://localhost:11434/v1',
+  });
+  assert.equal(migrateLegacySetup(store, config), true);
+  assert.equal(config.services?.custom?.apiKey, FAKE_KEY, 'legacy key must not be discarded');
+  assert.equal(store.state.models.find((m) => m.id === 'svc-custom')!.internal, true);
+  assert.equal(config.setup, null);
+});
+
+test('#47 connecting a real service while demo is on still promotes brains', async () => {
+  const { store, config } = makeWorld();
+  await connectService(store, config, { id: 'demo' });
+  await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
+  assert.equal(store.state.defaultModelId, 'svc-openai-api');
+  await disconnectService(store, config, 'demo');
+  assert.ok(store.state.employees.some((e) => e.defaultModelId === 'svc-openai-api'));
+});

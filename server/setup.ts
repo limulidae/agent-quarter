@@ -190,7 +190,11 @@ export function resolveSetupInput(input: SetupInput, existing: SetupConfig | nul
  * setting already in the file. Written via tmp+rename with mode 0o600;
  * chmod is best-effort because Windows does not support POSIX modes.
  */
-export function writeSetupToConfigFile(configPath: string, setup: SetupConfig | null): void {
+export function writeSetupToConfigFile(
+  configPath: string,
+  setup: SetupConfig | null,
+  opts: { clearDemoMode?: boolean } = {},
+): void {
   let local: Record<string, unknown> = {};
   if (existsSync(configPath)) {
     try {
@@ -203,6 +207,7 @@ export function writeSetupToConfigFile(configPath: string, setup: SetupConfig | 
   }
   if (setup) local.setup = setup;
   else delete local.setup;
+  if (opts.clearDemoMode) delete local.demoMode;
   const tmp = `${configPath}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(local, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, configPath);
@@ -301,7 +306,10 @@ export function saveSetup(store: Store, config: AppConfig, input: SetupInput): S
     return { ok: true, ...setupStatus(config, store.state) };
   }
   const setup = resolveSetupInput(input, config.setup ?? null);
-  writeSetupToConfigFile(config.configPath ?? 'config.local.json', setup);
+  // Choosing a real setup ends demo mode (#47): a persisted demo switch
+  // must not keep the company on pretend answers.
+  config.demoMode = false;
+  writeSetupToConfigFile(config.configPath ?? 'config.local.json', setup, { clearDemoMode: true });
   config.setup = setup;
   applySetupToState(store.state, setup);
   // Audit names the provider/model only — never the key.

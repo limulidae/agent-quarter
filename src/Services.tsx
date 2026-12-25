@@ -96,9 +96,10 @@ interface CardProps {
   locale: Locale;
   onReport: (report: ServicesReport) => void;
   onChanged: () => Promise<void>;
+  hasReal?: boolean;
 }
 
-function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardProps) {
+function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal }: CardProps) {
   const [open, setOpen] = useState(false);
   const [showUsers, setShowUsers] = useState(false);
   const [apiKey, setApiKey] = useState('');
@@ -285,7 +286,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
                 className="primary"
                 disabled={busy}
                 onClick={() => {
-                  if (def.kind === 'demo' && !window.confirm(t.svcDemoConfirm)) return;
+                  if (def.kind === 'demo' && hasReal && !window.confirm(t.svcDemoConfirm)) return;
                   void act(() => postJson('/api/services/connect', payload()));
                 }}
               >
@@ -553,8 +554,13 @@ export function ServicePicker({
   const byId = new Map((report?.services ?? []).map((s) => [s.id, s]));
   const results = useMemo(() => filterCatalog(SERVICES, query, category), [query, category]);
 
+  // Focus the search box only when the picker opens (#51): the page
+  // re-renders on every live update, and refocusing would steal the
+  // cursor (and typed key text) from an open row's fields.
   useEffect(() => {
     searchRef.current?.focus();
+  }, []);
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
@@ -674,6 +680,7 @@ export function SubscriptionsPanel({
     setPickerInitial(initial ?? null);
     setPickerOpen(true);
   };
+  const closePicker = useCallback(() => setPickerOpen(false), []);
   return (
     <section className="subs-panel">
       <div className="panel-head">
@@ -752,6 +759,7 @@ export function SubscriptionsPanel({
               locale={locale}
               onReport={setReport}
               onChanged={afterChange}
+              hasReal={joinedCount > 0}
             />
           ))}
         </div>
@@ -771,7 +779,7 @@ export function SubscriptionsPanel({
           t={t}
           locale={locale}
           initialId={pickerInitial}
-          onClose={() => setPickerOpen(false)}
+          onClose={closePicker}
           onReport={setReport}
           onChanged={afterChange}
         />

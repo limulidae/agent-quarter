@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Issues #33–#50 hardening round.** Scenery colour drags preview locally,
+- **Issues #33–#51 hardening round.** Scenery colour drags preview locally,
   save after a pause, and coalesce into one audit entry instead of erasing
   history. Refused imports now validate everything (theme, default brain,
   routines) before touching the company, honour the exported default brain,
@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   next-run results are cached. Choosing a catalog model as an employee's
   default also allows it. The sticky topbar/toolbar work again
   (`overflow-x: clip`, toolbar offset below the topbar) and tabs move to their
-  own row below 1200px with the active tab scrolled into view. First-time
+  own row below 1400px with the active tab scrolled into view. First-time
   users keep the company step after connecting a service (wizard mode frozen
   at open; service entries no longer count as company data). "My own AI
   service" and OpenCode are **not** internal by default — tick "This runs on
@@ -37,7 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   cross-spawn (paths with spaces) and `claude.cmd`-style commands are found
   as given. The default brain and connected-service brains cannot be deleted
   out from under new employees, and a new employee with a nonexistent brain
-  is refused.
+  is refused. The service picker no longer steals focus from a key being
+  typed when live updates re-render the page (#51), and tabs move to their
+  own row below 1400px so the last tab is never clipped.
 
 ### Added
 

@@ -218,7 +218,7 @@ export async function serviceStatuses(
       if (found && opts.probe !== false) info.version = await cliVersion(found);
       info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
       info.internal =
-        connection?.internal ?? state.models.find((m) => m.id === def.modelId)?.internal ?? false;
+        state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
       // Legacy single-setup and seed brains never prove anything: at most
       // "joined, sign-in unverified". Verified needs a real task.
       if (isJoined(connection) || legacy === def.id) {
@@ -230,7 +230,7 @@ export async function serviceStatuses(
       info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
       info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
       info.internal =
-        connection?.internal ?? state.models.find((m) => m.id === def.modelId)?.internal ?? false;
+        state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
       if (key) info.keyMasked = maskKey(key);
       if (isJoined(connection) || legacyHere) {
         const fp = credentialFingerprint(key ?? '', info.baseUrl ?? '', info.model ?? '');
@@ -289,6 +289,7 @@ function serviceModelEntry(
   def: ServiceDef,
   connection: ServiceConnection,
   existing?: ModelConfig,
+  internalOverride?: boolean,
 ): ModelConfig {
   // Internal is never assumed from the service kind (#42/#43): a custom
   // address or OpenCode may point at an outside provider. It is true only
@@ -297,7 +298,7 @@ function serviceModelEntry(
   // model name is known — an empty name would fall back to a runtime
   // default that may be external, and routing refuses such entries anyway.
   const modelName = connection.model ?? (def.kind === 'api' ? (def.defaultModel ?? '') : '');
-  const wantsInternal = connection.internal ?? existing?.internal ?? false;
+  const wantsInternal = internalOverride ?? existing?.internal ?? connection.internal ?? false;
   const internal = wantsInternal && modelName.trim() !== '';
   if (def.kind === 'cli') {
     return {
@@ -320,9 +321,19 @@ function serviceModelEntry(
 }
 
 /** Make sure the brain entry exists and every employee may use it. */
-function ensureBrainEntry(state: OfficeState, def: ServiceDef, connection: ServiceConnection): void {
+function ensureBrainEntry(
+  state: OfficeState,
+  def: ServiceDef,
+  connection: ServiceConnection,
+  internalOverride?: boolean,
+): void {
   const existing = state.models.findIndex((m) => m.id === def.modelId);
-  const entry = serviceModelEntry(def, connection, existing >= 0 ? state.models[existing] : undefined);
+  const entry = serviceModelEntry(
+    def,
+    connection,
+    existing >= 0 ? state.models[existing] : undefined,
+    internalOverride,
+  );
   if (existing >= 0) state.models[existing] = entry;
   else state.models.push(entry);
   for (const employee of state.employees) {
@@ -369,8 +380,8 @@ export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
   if (setup.provider === 'demo') {
     config.demoMode = true;
     config.setup = null;
-    writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
     writeServicesToConfigFile(config);
+    writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
     store.audit('config.migrated', 'Legacy demo setup moved to the separate demo switch');
     store.save();
     return true;
@@ -379,18 +390,31 @@ export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
   const def = id ? serviceDef(id) : undefined;
   if (!def || def.kind === 'demo') return false;
   const existing = config.services?.[def.id];
+  // A legacy brain the user marked internal keeps that marking (#45).
+  const legacyInternal = store.state.models.find((m) => m.id === SETUP_MODEL_ID)?.internal;
   if (!isJoined(existing)) {
     const connection: ServiceConnection = {
       ...existing,
+      internal: existing?.internal ?? legacyInternal,
       apiKey: setup.apiKey ?? existing?.apiKey,
       baseUrl: setup.baseUrl ?? existing?.baseUrl,
       model: setup.model ?? existing?.model,
       connectedAt: existing?.connectedAt ?? new Date().toISOString(),
     };
     config.services = { ...config.services, [def.id]: connection };
-    ensureBrainEntry(store.state, def, connection);
+    ensureBrainEntry(store.state, def, connection, legacyInternal);
   } else {
-    ensureBrainEntry(store.state, def, existing!);
+    // Already joined: fill any missing fields from the legacy setup
+    // instead of silently discarding its key/address/model (#45).
+    const merged: ServiceConnection = {
+      ...existing!,
+      apiKey: existing!.apiKey ?? setup.apiKey,
+      baseUrl: existing!.baseUrl ?? setup.baseUrl,
+      model: existing!.model ?? setup.model,
+      internal: existing!.internal ?? legacyInternal,
+    };
+    config.services = { ...config.services, [def.id]: merged };
+    ensureBrainEntry(store.state, def, merged, legacyInternal);
   }
   for (const employee of store.state.employees) {
     if (employee.defaultModelId === SETUP_MODEL_ID) employee.defaultModelId = def.modelId;
@@ -406,8 +430,10 @@ export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
   if (config.defaultBrainModelId === SETUP_MODEL_ID) config.defaultBrainModelId = def.modelId;
   store.state.models = store.state.models.filter((m) => m.id !== SETUP_MODEL_ID);
   config.setup = null;
-  writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
+  // Services (with the key) land on disk before setup is cleared, so a
+  // failed second write cannot lose the credential (#45).
   writeServicesToConfigFile(config);
+  writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
   store.audit('config.migrated', `Legacy setup moved into AI services: ${def.name}`);
   store.save();
   return true;
@@ -418,7 +444,11 @@ export function restoreConnectedServiceBrains(state: OfficeState, config: AppCon
   for (const def of SERVICES) {
     if (def.kind === 'demo') continue;
     const connection = config.services?.[def.id];
-    if (isJoined(connection)) ensureBrainEntry(state, def, connection!);
+    // Only recreate what is missing: an imported brain (restricted allowed
+    // lists, edited model/internal) must not be overwritten (#50).
+    if (isJoined(connection) && !state.models.some((m) => m.id === def.modelId)) {
+      ensureBrainEntry(state, def, connection!);
+    }
   }
 }
 
@@ -445,7 +475,11 @@ export async function connectService(
   }
   const existing = config.services?.[def.id];
   const connection: ServiceConnection = { ...existing, connectedAt: new Date().toISOString() };
-  if (input.internal !== undefined) connection.internal = input.internal;
+  if (input.internal !== undefined) {
+    // Only a user's own endpoint/OpenCode may be marked internal (#42);
+    // an outside provider must never become confidential-eligible.
+    connection.internal = input.internal && (def.id === 'custom' || def.id === 'opencode');
+  }
   if (def.kind === 'cli') {
     if (!findOnPath(cliCommandFor(config, def))) {
       throw new Error(
@@ -490,13 +524,18 @@ export async function connectService(
   }
   config.services = { ...config.services, [def.id]: connection };
   writeServicesToConfigFile(config);
-  ensureBrainEntry(store.state, def, connection);
+  ensureBrainEntry(
+    store.state,
+    def,
+    connection,
+    input.internal !== undefined ? connection.internal : undefined,
+  );
   // First real brain while the default is still pretend demo: make it the
   // default and move demo employees onto it — joining must just work.
   // (The demo switch itself is left alone; the wizard turns it off when the
   // user picks real services there, and the banner/card show it meanwhile.)
   const currentDefault = config.defaultBrainModelId ?? store.state.defaultModelId ?? 'mock';
-  if (currentDefault === 'mock' && !isDemoMode(config)) {
+  if (currentDefault === 'mock') {
     config.defaultBrainModelId = def.modelId;
     store.state.defaultModelId = def.modelId;
     for (const employee of store.state.employees) {
