@@ -34,7 +34,9 @@ import {
 } from './setup.js';
 import type { Store } from './store.js';
 import { childEnv } from './adapters.js';
-import { moveEmployeeToBrain } from './routing.js';
+import { modelNameError, moveEmployeeToBrain } from './routing.js';
+import { apiKeyError } from './validate.js';
+import { readCappedJson } from './readBody.js';
 import { MAX_MODELS } from './import.js';
 
 /**
@@ -346,14 +348,22 @@ export function parseOpencodeModelList(out: string): AvailableModel[] {
 }
 
 /** OpenAI-compatible `GET /models`: { data: [{ id, display_name? }] }. */
+export const MAX_AVAILABLE_MODELS = 1000;
+
 export function parseApiModelList(payload: unknown): AvailableModel[] {
   const root = payload as { data?: unknown; models?: unknown } | null;
   const rows = Array.isArray(root?.data) ? root.data : Array.isArray(root?.models) ? root.models : [];
   const models: AvailableModel[] = [];
+  const seen = new Set<string>();
   for (const row of rows as Record<string, unknown>[]) {
+    if (models.length >= MAX_AVAILABLE_MODELS) break;
     const id = str(row?.id) ?? str(row?.name)?.replace(/^models\//, '');
-    if (!id || models.some((x) => x.id === id)) continue;
-    models.push({ id, label: str(row.display_name) ?? str(row.displayName) ?? id });
+    // Endpoint-supplied ids become --model argv later: flag-shaped or
+    // control-character ids never enter the picker.
+    if (!id || id.length > 200 || seen.has(id) || modelNameError(id)) continue;
+    seen.add(id);
+    const label = (str(row.display_name) ?? str(row.displayName) ?? id).slice(0, 200);
+    models.push({ id, label });
   }
   return models.sort((a, b) => a.id.localeCompare(b.id));
 }
@@ -534,7 +544,7 @@ async function fetchApiModels(
         : `${def.name} could not list its models (HTTP ${res.status}).`,
     );
   }
-  const models = parseApiModelList(await res.json().catch(() => null));
+  const models = parseApiModelList(await readCappedJson(res));
   if (models.length === 0) throw new Error(`${def.name} returned no models.`);
   return models;
 }
@@ -545,6 +555,10 @@ async function fetchApiModels(
  * A failed refresh keeps the previous list, labeled stale with the reason
  * — never silently swapped, never presented as fresh.
  */
+export const FORCE_REFRESH_BURST = 5;
+export const FORCE_REFRESH_WINDOW_MS = 60_000;
+const forceRefreshAttempts = new Map<string, number[]>();
+
 export async function refreshServiceModels(
   config: AppConfig,
   id: string,
@@ -564,6 +578,21 @@ export async function refreshServiceModels(
   }
   if (!opts.force && entry && now - entry.lastAttemptAt < MODEL_LIST_TTL_MS) {
     return cachedResult(def, entry, now);
+  }
+  // Force is the Refresh button, not a loop: re-probing spawns the CLI
+  // or calls the endpoint with the saved key. A small burst is fine
+  // (fix the key, press Refresh again); sustained hammering serves the
+  // last result instead of spawning/calling without bound.
+  if (opts.force && entry) {
+    const attempts = (forceRefreshAttempts.get(def.id) ?? []).filter(
+      (at) => now - at < FORCE_REFRESH_WINDOW_MS,
+    );
+    if (attempts.length >= FORCE_REFRESH_BURST) {
+      forceRefreshAttempts.set(def.id, attempts);
+      return cachedResult(def, entry, now);
+    }
+    attempts.push(now);
+    forceRefreshAttempts.set(def.id, attempts);
   }
   const inFlight = modelRefreshInFlight.get(def.id);
   if (inFlight) return inFlight;
@@ -919,7 +948,12 @@ function normalizeBaseUrl(raw: string): string {
   if (url.username || url.password) {
     throw new Error('Please remove the username/password from the address and paste the key separately.');
   }
-  return raw.trim().replace(/\/+$/, '');
+  if (url.search || url.hash) {
+    throw new Error(
+      'Please remove the ?query and #fragment from the address — only the base address belongs here.',
+    );
+  }
+  return url.href.replace(/\/+$/, '');
 }
 
 export interface ConnectInput {
@@ -1080,7 +1114,7 @@ export async function connectService(
   if (input.internal !== undefined) {
     // Only a user's own endpoint/OpenCode may be marked internal (#42);
     // an outside provider must never become confidential-eligible.
-    connection.internal = input.internal && (def.id === 'custom' || def.id === 'opencode');
+    connection.internal = input.internal === true && (def.id === 'custom' || def.id === 'opencode');
   }
   if (def.kind === 'cli') {
     if (!findOnPath(cliCommandFor(config, def))) {
@@ -1092,6 +1126,8 @@ export async function connectService(
     // saved one (#46). The wizard/cards always send the field they show.
     connection.model =
       input.model !== undefined ? input.model.trim() || undefined : existing?.model || undefined;
+    const cliModelError = connection.model ? modelNameError(connection.model) : null;
+    if (cliModelError) throw new Error(cliModelError);
   } else {
     // Empty address/model fields fall back to the saved ones, then the
     // catalog default — editing only a key must not reset the model (#46).
@@ -1101,6 +1137,10 @@ export async function connectService(
     if (!baseUrl) throw new Error('Please paste the service address (it starts with http).');
     const model = input.model?.trim() || existing?.model || def.defaultModel;
     if (!model) throw new Error('Please enter the model name your service expects.');
+    const apiModelError = modelNameError(model);
+    if (apiModelError) throw new Error(apiModelError);
+    const connectKeyError = apiKeyError(input.apiKey?.trim());
+    if (connectKeyError) throw new Error(connectKeyError);
     // A saved key is only reused for the address it was saved with; a
     // different server address requires re-pasting the key (see setup.ts).
     if (

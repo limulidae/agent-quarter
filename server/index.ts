@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { findAppRoot, isDemoMode, loadConfig, SETUP_MODEL_ID } from './config.js';
+import { findAppRoot, isDemoMode, isInsideAllowlist, loadConfig, SETUP_MODEL_ID } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
@@ -13,11 +13,17 @@ import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
 import { MAX_DEPARTMENTS, MAX_EMPLOYEES, MAX_MODELS, MAX_ROUTINES, sanitizeImport } from './import.js';
 import {
+  CONNECT_SPEC,
+  DEFAULT_BRAIN_SPEC,
   DEPARTMENT_SPEC,
   EMPLOYEE_SPEC,
   MODEL_SPEC,
+  REFRESH_MODELS_SPEC,
   ROUTINE_SPEC,
+  SERVICE_ID_SPEC,
+  SETUP_SPEC,
   TASK_SPEC,
+  TEMPLATE_SPEC,
   parseBody,
 } from './validate.js';
 import { deleteDepartmentCascade, validateReportingLines } from './org.js';
@@ -48,6 +54,44 @@ import {
   type ConnectInput,
 } from './services.js';
 import { SERVICES } from '../shared/services.js';
+
+/** Employee workspace must sit inside the allowlist — checked when saved,
+ *  not first discovered as a failed task at dispatch time. */
+function workspaceError(workspace: string | undefined): string | null {
+  if (!workspace?.trim()) return null;
+  if (isInsideAllowlist(workspace.trim(), config.workspaces)) return null;
+  return 'That workspace folder is not in the allowed list. Add its parent folder to "workspaces" in config.local.json, or leave the workspace empty to use the built-in one.';
+}
+
+/** A catalog model's endpoint/env-key pair: the env value is sent as a
+ *  Bearer key to the endpoint, so AQ_* (our own token/config) and
+ *  non-URL endpoints are refused at save time. */
+function modelEndpointError(model: ModelConfig): string | null {
+  if (model.endpoint?.trim()) {
+    let url: URL;
+    try {
+      url = new URL(model.endpoint.trim());
+    } catch {
+      return 'That endpoint does not look like a web address (it should start with http:// or https://).';
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+      return 'The endpoint must start with http:// or https://.';
+    }
+    if (url.username || url.password || url.search || url.hash) {
+      return 'Please remove the username/password, query, and fragment from the endpoint address.';
+    }
+    model.endpoint = url.href.replace(/\/+$/, '');
+  }
+  if (model.apiKeyEnv) {
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(model.apiKeyEnv)) {
+      return 'The key environment variable name may only contain letters, digits, and underscores.';
+    }
+    if (/^AQ_/i.test(model.apiKeyEnv)) {
+      return "Agent Quarter's own AQ_* variables cannot be used as a model API key.";
+    }
+  }
+  return null;
+}
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
@@ -150,8 +194,10 @@ app.get('/api/routines/schedule-info', async () => ({
 app.get('/api/setup/status', async () => setupStatus(config, store.state));
 
 app.post('/api/setup/save', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, SETUP_SPEC, { what: 'setup' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
-    return saveSetup(store, config, (req.body ?? {}) as SetupInput);
+    return saveSetup(store, config, parsed.value as SetupInput);
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
@@ -159,15 +205,19 @@ app.post('/api/setup/save', async (req, reply) => {
 
 app.post('/api/setup/test', async (req) => {
   // Always 200 with { ok, error? }: a failed probe is a normal wizard outcome.
-  return testSetupConnection((req.body ?? {}) as SetupInput, config.setup ?? null);
+  const parsed = parseBody(req.body ?? {}, SETUP_SPEC, { what: 'setup' });
+  if ('error' in parsed) return { ok: false, error: parsed.error };
+  return testSetupConnection(parsed.value as SetupInput, config.setup ?? null);
 });
 
 app.post('/api/setup/apply-template', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, TEMPLATE_SPEC, { what: 'a starter company' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
     return applyTemplate(
       store,
       config,
-      (req.body ?? {}) as { companyName?: string; template?: string; confirmReplace?: boolean },
+      parsed.value as { companyName?: string; template?: string; confirmReplace?: boolean },
     );
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
@@ -179,8 +229,10 @@ app.post('/api/setup/apply-template', async (req, reply) => {
 app.get('/api/services', async () => serviceStatuses(config, store.state));
 
 app.post('/api/services/connect', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, CONNECT_SPEC, { what: 'connecting a service' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
-    return await connectService(store, config, (req.body ?? {}) as ConnectInput, { fetchFn: fetch });
+    return await connectService(store, config, parsed.value as ConnectInput, { fetchFn: fetch });
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
@@ -190,12 +242,14 @@ app.post('/api/services/connect', async (req, reply) => {
 // picker/card can re-probe the account's current models any time.
 // force=true is the Refresh button; without it the 5-minute TTL applies.
 // A failed refresh returns the stale list labeled as such, not an error page.
-app.post('/api/services/refresh-models', async (req) => {
-  const body = (req.body ?? {}) as { id?: string; force?: boolean };
+app.post('/api/services/refresh-models', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, REFRESH_MODELS_SPEC, { what: 'refreshing models' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as { id?: string; force?: boolean };
   // #60: refreshing models runs the program / calls the endpoint, so
   // it only happens for a service the user actually added.
-  if (isServiceJoined(config, String(body.id ?? ''))) {
-    await refreshServiceModels(config, String(body.id ?? ''), {
+  if (body.id && isServiceJoined(config, body.id)) {
+    await refreshServiceModels(config, body.id, {
       force: body.force === true,
       fetchFn: fetch,
     });
@@ -204,18 +258,30 @@ app.post('/api/services/refresh-models', async (req) => {
 });
 
 app.post('/api/services/disconnect', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, SERVICE_ID_SPEC, { what: 'disconnecting a service' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
-    return await disconnectService(store, config, String((req.body as { id?: string })?.id ?? ''));
+    return await disconnectService(store, config, (parsed.value as { id?: string }).id ?? '');
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
 });
 
-app.post('/api/services/test', async (req) => testService(config, (req.body ?? {}) as ConnectInput));
+app.post('/api/services/test', async (req) => {
+  const parsed = parseBody(req.body ?? {}, CONNECT_SPEC, { what: 'testing a service' });
+  if ('error' in parsed) return { ok: false, message: parsed.error };
+  try {
+    return await testService(config, parsed.value as ConnectInput);
+  } catch (err) {
+    return { ok: false, message: String(err instanceof Error ? err.message : err) };
+  }
+});
 
 app.post('/api/services/default-brain', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, DEFAULT_BRAIN_SPEC, { what: 'the default brain' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   try {
-    return await setDefaultBrain(store, config, String((req.body as { modelId?: string })?.modelId ?? ''));
+    return await setDefaultBrain(store, config, (parsed.value as { modelId?: string }).modelId ?? '');
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
@@ -353,6 +419,8 @@ app.patch('/api/employees/:id', async (req, reply) => {
     const nameError = modelNameError(String(body.modelName));
     if (nameError) return reply.code(400).send({ error: nameError });
   }
+  const wsError = workspaceError(body.workspace);
+  if (wsError) return reply.code(400).send({ error: wsError });
   if (body.managerId !== undefined) {
     const simulated = store.state.employees.map((e) =>
       e.id === employee.id ? { ...e, managerId: body.managerId ?? null } : e,
@@ -430,6 +498,8 @@ app.post('/api/employees', async (req, reply) => {
     const nameError = modelNameError(body.modelName);
     if (nameError) return reply.code(400).send({ error: nameError });
   }
+  const wsError = workspaceError(body.workspace);
+  if (wsError) return reply.code(400).send({ error: wsError });
   const configuredDefault =
     config.defaultBrainModelId && modelIds.has(config.defaultBrainModelId)
       ? config.defaultBrainModelId
@@ -853,6 +923,8 @@ app.patch('/api/models/:id', async (req, reply) => {
   if (body.adapter !== undefined) next.adapter = body.adapter;
   const modelFlagError = modelNameError(String(next.model ?? ''));
   if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
+  const endpointError = modelEndpointError(next);
+  if (endpointError) return reply.code(400).send({ error: endpointError });
   const clearingInternal = model.internal && next.internal && !String(next.model).trim();
   const markingInternal = body.internal === true && !model.internal;
   if (clearingInternal || markingInternal) {
@@ -884,6 +956,8 @@ app.post('/api/models', async (req, reply) => {
   };
   const modelFlagError = modelNameError(model.model);
   if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
+  const endpointError = modelEndpointError(model);
+  if (endpointError) return reply.code(400).send({ error: endpointError });
   const configError = internalModelConfigError(model);
   if (configError) return reply.code(400).send({ error: configError });
   store.state.models.push(model);

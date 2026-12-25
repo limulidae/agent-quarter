@@ -3699,3 +3699,19 @@ html[data-theme='dark'] .office-loading {
     animation: none;
   }
 }
+
+/* Round 7 screenshot pass: org viewport and empty states left a large
+   blank lower half at 900px-tall windows. */
+.org-viewport {
+  height: min(64dvh, 700px);
+}
+.empty-state {
+  max-width: 720px;
+  margin-inline: auto;
+}
+@media (max-width: 760px) {
+  .org-viewport {
+    height: calc(100dvh - 435px);
+    min-height: 380px;
+  }
+}

@@ -11,7 +11,9 @@ import {
   isDemoMode,
 } from './config.js';
 import { hasExistingData } from './seed.js';
-import { moveEmployeeToBrain } from './routing.js';
+import { modelNameError, moveEmployeeToBrain } from './routing.js';
+import { apiKeyError } from './validate.js';
+import { readCappedJson } from './readBody.js';
 import type { Store } from './store.js';
 import { resolveDraftPlan } from './adapters.js';
 import type { AdapterKind } from '../shared/types.js';
@@ -170,7 +172,14 @@ function normalizeBaseUrl(raw: string): string {
       'Please remove the username/password from the server address and paste the key separately.',
     );
   }
-  return raw.trim().replace(/\/+$/, '');
+  if (url.search || url.hash) {
+    throw new Error(
+      'Please remove the ?query and #fragment from the server address — only the base address belongs here.',
+    );
+  }
+  // Return the parsed, normalized address (dot segments resolved), not
+  // the raw text: "/v1/../admin" must not quietly aim requests elsewhere.
+  return url.href.replace(/\/+$/, '');
 }
 
 /**
@@ -180,7 +189,7 @@ function normalizeBaseUrl(raw: string): string {
  */
 export function resolveSetupInput(input: SetupInput, existing: SetupConfig | null): SetupConfig {
   const provider = input.provider as SetupProvider | undefined;
-  if (!provider || !(provider in PROVIDER_LABELS)) {
+  if (!provider || !Object.hasOwn(PROVIDER_LABELS, provider)) {
     throw new Error('Please choose how your company should run: an API key, a local CLI, or demo mode.');
   }
   if (provider === 'demo') return { provider: 'demo', demo: true };
@@ -191,7 +200,10 @@ export function resolveSetupInput(input: SetupInput, existing: SetupConfig | nul
         'Please choose which installed CLI to use (Claude Code, Cursor, Antigravity, Gemini CLI, or OpenCode).',
       );
     }
-    return { provider: 'cli', cliKind, model: input.model?.trim() || undefined };
+    const cliModel = input.model?.trim() || undefined;
+    const cliModelError = cliModel ? modelNameError(cliModel) : null;
+    if (cliModelError) throw new Error(cliModelError);
+    return { provider: 'cli', cliKind, model: cliModel };
   }
   // API-key providers (including custom OpenAI-compatible endpoints).
   const baseUrl = input.baseUrl?.trim()
@@ -209,6 +221,10 @@ export function resolveSetupInput(input: SetupInput, existing: SetupConfig | nul
   if (!model) {
     throw new Error('Please enter the model name your endpoint expects.');
   }
+  const modelError = modelNameError(model);
+  if (modelError) throw new Error(modelError);
+  const keyError = apiKeyError(input.apiKey?.trim());
+  if (keyError) throw new Error(keyError);
   let apiKey = input.apiKey?.trim() || undefined;
   if (!apiKey && existing?.provider === provider && existing.apiKey) {
     // A saved key may only be reused for the address it was saved with.
@@ -446,7 +462,7 @@ export async function testSetupConnection(
   if (res.ok) return { ok: true };
   let detail: string | null = null;
   try {
-    const body = (await res.json()) as { error?: { message?: unknown }; message?: unknown };
+    const body = (await readCappedJson(res, 65536)) as { error?: { message?: unknown }; message?: unknown };
     const message = body.error?.message ?? body.message;
     if (typeof message === 'string' && message.trim()) {
       detail = message.trim().slice(0, 200);
@@ -911,7 +927,7 @@ export function applyTemplate(
   input: { companyName?: string; template?: string; confirmReplace?: boolean },
 ): ApplyTemplateResult {
   const template = input.template as TemplateKind | undefined;
-  if (!template || !(template in TEMPLATES)) {
+  if (!template || !Object.hasOwn(TEMPLATES, template)) {
     throw new Error(
       'Please choose a starter company: solo, small business, newsroom, software team, or blank.',
     );
@@ -936,6 +952,14 @@ export function applyTemplate(
       'You already have a company set up. Replacing it with a starter template would remove your departments, employees, and routines. Confirm the replacement explicitly if that is really what you want.',
     );
   }
+  // Validate everything before the first mutation: a bad companyName
+  // used to throw after departments/employees were already replaced in
+  // memory, and the next save persisted the half-applied replace.
+  const companyName = typeof input.companyName === 'string' ? input.companyName.trim() : '';
+  if (input.companyName !== undefined && typeof input.companyName !== 'string') {
+    throw new Error('companyName must be text.');
+  }
+  if (companyName.length > 200) throw new Error('companyName is too long (max 200 characters).');
   const setup = config.setup ?? null;
   // Make sure the catalog entry exists even if state was reset after setup.
   if (setup && setup.provider !== 'demo') applySetupToState(store.state, setup);
@@ -964,7 +988,6 @@ export function applyTemplate(
   store.state.employees = org.employees;
   store.state.routines = [];
   store.state.meta = { ...store.state.meta, companyCreated: true };
-  const companyName = input.companyName?.trim();
   if (companyName) store.state.companyName = companyName;
   else if (!store.state.companyName) store.state.companyName = 'My Company';
   store.audit(

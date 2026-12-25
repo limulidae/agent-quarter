@@ -100,7 +100,11 @@ export function parseBody(
         break;
       }
       case 'stringList': {
-        if (!Array.isArray(raw) || raw.some((v) => typeof v !== 'string' || v.length > 100)) {
+        if (
+          !Array.isArray(raw) ||
+          raw.length > 1000 ||
+          raw.some((v) => typeof v !== 'string' || v.length > 100)
+        ) {
           return { error: `${key} must be a list of ids.` };
         }
         out[key] = [...new Set(raw as string[])];
@@ -168,3 +172,57 @@ export const TASK_SPEC: BodySpec = {
   confidential: { kind: 'boolean' },
   modelOverrideId: { kind: 'nullableString', max: 100 },
 };
+
+/**
+ * Setup / AI-service bodies (round 7). These routes used to cast the raw
+ * JSON: `internal:"false"` marked an outside endpoint internal (the
+ * string is truthy), `confirmReplace:"false"` replaced the company,
+ * `fromSkip:"false"` counted as skipping, numeric keys leaked
+ * "input.apiKey?.trim is not a function", and a 100k-character key was
+ * persisted verbatim. Same spec treatment as the org routes.
+ */
+export const SETUP_SPEC: BodySpec = {
+  provider: { kind: 'string', max: 100 },
+  apiKey: { kind: 'string', max: 4096 },
+  baseUrl: { kind: 'string', max: 1000 },
+  model: { kind: 'string', max: 200 },
+  cliKind: { kind: 'string', max: 100 },
+  fromSkip: { kind: 'boolean' },
+};
+
+export const CONNECT_SPEC: BodySpec = {
+  id: { kind: 'string', max: 100 },
+  apiKey: { kind: 'string', max: 4096 },
+  baseUrl: { kind: 'string', max: 1000 },
+  model: { kind: 'string', max: 200 },
+  internal: { kind: 'boolean' },
+};
+
+export const TEMPLATE_SPEC: BodySpec = {
+  companyName: { kind: 'string', max: 200 },
+  template: { kind: 'string', max: 100 },
+  confirmReplace: { kind: 'boolean' },
+};
+
+export const SERVICE_ID_SPEC: BodySpec = {
+  id: { kind: 'string', max: 100 },
+};
+
+export const DEFAULT_BRAIN_SPEC: BodySpec = {
+  modelId: { kind: 'string', max: 100 },
+};
+
+export const REFRESH_MODELS_SPEC: BodySpec = {
+  id: { kind: 'string', max: 100 },
+  force: { kind: 'boolean' },
+};
+
+/** API keys travel in an Authorization header: no whitespace/control chars. */
+export function apiKeyError(key: string | undefined): string | null {
+  if (!key) return null;
+  // eslint-disable-next-line no-control-regex
+  if (/[\s\u0000-\u001f\u007f]/.test(key)) {
+    return 'That API key contains spaces or line breaks — paste only the key itself and try again.';
+  }
+  return null;
+}

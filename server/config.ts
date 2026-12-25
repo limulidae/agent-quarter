@@ -1,5 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
 import type { ServiceId } from '../shared/services.js';
@@ -205,7 +205,9 @@ export function loadConfig(): AppConfig {
   }
   const dataDir = resolve(process.env.AQ_DATA_DIR ?? join(root, 'data'));
   const workspaces = Array.isArray(local.workspaces)
-    ? (local.workspaces as string[]).map((p) => resolve(p))
+    ? local.workspaces
+        .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
+        .map((p) => resolve(p))
     : [];
   // The app's own data/workspaces area is always allowed so the mock/demo works out of the box.
   workspaces.push(join(dataDir, 'workspaces'));
@@ -307,9 +309,35 @@ export function loadConfig(): AppConfig {
   };
 }
 
+/**
+ * Resolve symlinks for the nearest existing ancestor, then re-attach
+ * the not-yet-created remainder. A purely lexical check let
+ * `<allowed>/link` (a symlink to somewhere else) pass and the CLI then
+ * ran outside the allowlist.
+ */
+function realResolve(path: string): string {
+  let current = resolve(path);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      const real = realpathSync(current);
+      return rest.length ? join(real, ...rest.reverse()) : real;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(path);
+      rest.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
 export function isInsideAllowlist(path: string, allowlist: string[]): boolean {
-  const resolved = resolve(path);
-  return allowlist.some(
-    (base) => resolved === base || resolved.startsWith(base + '/') || resolved.startsWith(base + '\\'),
-  );
+  const target = realResolve(path);
+  // Windows and macOS default filesystems are case-insensitive.
+  const fold = (p: string) =>
+    process.platform === 'win32' || process.platform === 'darwin' ? p.toLowerCase() : p;
+  return allowlist.some((base) => {
+    const rel = relative(fold(realResolve(base)), fold(target));
+    return rel === '' || (!rel.startsWith('..' + sep) && rel !== '..' && !isAbsolute(rel));
+  });
 }

@@ -8,6 +8,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Setup and AI-service forms can no longer be inverted by wrong-typed
+  JSON.** `internal:"false"` used to mark an outside endpoint as
+  internal (confidential work could route there), `confirmReplace:
+"false"` replaced the company, and `fromSkip:"false"` counted as
+  skipping the wizard. Those routes now validate every field like the
+  org routes: booleans are booleans, unknown fields are refused, keys
+  and model names are length-capped, flag-shaped model names are
+  rejected on every path, and server addresses are normalized (query,
+  fragment, and dot segments refused/resolved). Workspace allowlist
+  checks resolve symlinks, employee workspaces are validated when
+  saved, catalog-model endpoints must be real URLs and cannot borrow
+  Agent Quarter's own `AQ_*` variables as a key, endpoint replies are
+  size-capped, and model-list force-refresh is burst-bounded.
+
 - **A specific model name stays with its own service (#58/#59).**
   Switching an employee's brain (form, quick switch, disconnecting a
   service, picking a new default brain, legacy import remap) used to

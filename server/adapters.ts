@@ -5,6 +5,7 @@ import { spawn } from 'cross-spawn';
 import type { AdapterKind, Employee, ModelConfig, Task } from '../shared/types.js';
 import { SETUP_API_KEY_ENV, type AdapterCommand, type AppConfig } from './config.js';
 import { serviceIdFromSentinel } from '../shared/services.js';
+import { readCappedJson, readCappedText } from './readBody.js';
 
 export interface RunResult {
   ok: boolean;
@@ -269,7 +270,7 @@ async function runOpenAiCompatible(
       signal: AbortSignal.timeout(600_000),
     });
     if (!res.ok) {
-      let detail = (await res.text()).slice(0, 300);
+      let detail = (await readCappedText(res, 65536)).text.slice(0, 300);
       if (key) detail = detail.split(key).join('[key]');
       return {
         ok: false,
@@ -277,9 +278,16 @@ async function runOpenAiCompatible(
         error: `Endpoint responded ${res.status}: ${detail}`,
       };
     }
-    const data = (await res.json()) as {
+    const data = (await readCappedJson(res)) as {
       choices?: { message?: { content?: string } }[];
-    };
+    } | null;
+    if (!data) {
+      return {
+        ok: false,
+        output: '',
+        error: 'The endpoint reply was too large or not valid JSON, so it was not used.',
+      };
+    }
     const content = data.choices?.[0]?.message?.content ?? '';
     return { ok: true, output: content, error: null };
   } catch (err) {
