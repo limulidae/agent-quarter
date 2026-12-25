@@ -85,6 +85,34 @@ export function killProcessTree(child: ChildProcess): void {
   }, 3000).unref();
 }
 
+/**
+ * Environment for agent CLI children. Inherits the user's environment (the
+ * CLIs need HOME/PATH and may use their own sign-in), but Agent Quarter's
+ * own variables never pass through: AQ_TOKEN would let a prompt-injected
+ * agent call the local API and approve its own outward task, and
+ * AQ_CONFIG_PATH/AQ_DATA_DIR point straight at the saved keys.
+ */
+export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (!key.startsWith('AQ_')) env[key] = value;
+  }
+  for (const [key, value] of Object.entries(templateEnv ?? {})) {
+    if (!key.startsWith('AQ_')) env[key] = value;
+  }
+  return { ...env, CI: 'true', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
+}
+
+/** Cap accumulated CLI output so a runaway agent cannot OOM the server. */
+export const MAX_CLI_OUTPUT_CHARS = 2_000_000;
+export function appendCapped(current: string, chunk: string): string {
+  if (current.length >= MAX_CLI_OUTPUT_CHARS) return current;
+  const next = current + chunk;
+  return next.length > MAX_CLI_OUTPUT_CHARS
+    ? `${next.slice(0, MAX_CLI_OUTPUT_CHARS)}\n[output truncated by Agent Quarter]`
+    : next;
+}
+
 export function runCli(
   template: AdapterCommand,
   vars: { prompt: string; model: string; cwd: string; employee: string },
@@ -122,14 +150,7 @@ export function runCli(
         // fails fast instead of hanging until the timeout waiting for input.
         stdio: [promptViaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
-        env: {
-          ...process.env,
-          ...(template.env ?? {}),
-          CI: 'true',
-          NO_COLOR: '1',
-          FORCE_COLOR: '0',
-          TERM: 'dumb',
-        },
+        env: childEnv(template.env),
       });
     } catch (err) {
       finish({
@@ -153,10 +174,10 @@ export function runCli(
       });
     }, timeoutMs);
     child.stdout?.on('data', (d: Buffer) => {
-      stdout += d.toString();
+      stdout = appendCapped(stdout, d.toString());
     });
     child.stderr?.on('data', (d: Buffer) => {
-      stderr += d.toString();
+      stderr = appendCapped(stderr, d.toString());
     });
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -198,7 +219,10 @@ async function runOpenAiCompatible(
   // lives only in config.local.json under `services`.
   const serviceId = serviceIdFromSentinel(model.apiKeyEnv);
   const service = serviceId ? config.services?.[serviceId] : undefined;
-  const endpoint = model.endpoint || service?.baseUrl || (isSetupModel ? config.setup?.baseUrl : undefined);
+  // For brains backed by a saved connection, the connection's own address
+  // wins over the catalog entry: editing/importing a model row must not
+  // redirect the saved key to a different server.
+  const endpoint = service?.baseUrl || (isSetupModel ? config.setup?.baseUrl : undefined) || model.endpoint;
   const modelName = model.model || service?.model || (isSetupModel ? config.setup?.model : undefined);
   if (!endpoint) {
     return {

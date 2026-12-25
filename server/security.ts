@@ -79,6 +79,35 @@ export function isAllowedOrigin(origin: string | undefined, options: OriginHostO
   return false;
 }
 
+/**
+ * Decoded pathname of a raw request URL, or null when the percent-encoding
+ * is malformed. The router decodes `%61pi` to `api`, so any guard that
+ * pattern-matches the raw string (`startsWith('/api/')`) can be bypassed
+ * with `/%61pi/state` — the guard must judge the same path the router
+ * will dispatch. Decoding repeats (bounded) so double-encoded prefixes
+ * are judged by their final form too.
+ */
+export function decodedPathname(rawUrl: string): string | null {
+  let path = rawUrl.split('?')[0].split('#')[0];
+  for (let i = 0; i < 4; i++) {
+    let next: string;
+    try {
+      next = decodeURIComponent(path);
+    } catch {
+      return null;
+    }
+    if (next === path) return path;
+    path = next;
+  }
+  return path;
+}
+
+/** True when the (decoded) request path targets the API, however encoded. */
+export function isApiPath(rawUrl: string): boolean {
+  const path = decodedPathname(rawUrl);
+  return path !== null && (path === '/api' || path.startsWith('/api/'));
+}
+
 export interface OriginHostVerdict {
   ok: boolean;
   reason: string | null;

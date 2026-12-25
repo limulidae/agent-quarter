@@ -956,7 +956,9 @@ function TaskForm({
 // level is slightly narrower so a wide team fits without shrinking text.
 const ORG_NODE_W = 228;
 const ORG_NODE_W_LEAF = 206;
-const ORG_NODE_H = 120;
+// Tall enough for name + 2-line title + 2-line dept/model plus the
+// collapse pill straddling the bottom edge without covering text.
+const ORG_NODE_H = 136;
 const ORG_H_GAP = 18;
 const ORG_V_GAP = 42;
 const orgNodeWidth = (depth: number) => (depth >= 2 ? ORG_NODE_W_LEAF : ORG_NODE_W);

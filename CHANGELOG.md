@@ -6,7 +6,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **Encoded URLs can no longer bypass the local guard.** The
+  Host/Origin/token check judged the raw URL string, but the router
+  decodes percent-encoding — so `/%61pi/state` (and the WebSocket and
+  approve routes) skipped every check, letting a malicious webpage read
+  state or approve tasks. The guard now judges the decoded path, covers
+  the static UI as well as `/api/`, compares the token in constant time,
+  accepts `?token=` only for the WebSocket upgrade, and the page scrubs
+  the token from the address bar after reading it. Responses also carry
+  `X-Frame-Options: DENY` / `frame-ancestors 'none'` (the office cannot
+  be iframed for clickjacking), `nosniff`, and `Referrer-Policy:
+no-referrer`.
+- **A saved API key is never sent to a different server.** Changing a
+  provider's base URL to another origin without re-pasting the key used
+  to reuse the stored key against the new address (setup save, service
+  connect, and the test probe). It now asks for the key again, and a
+  connection-backed brain always uses the connection's own address, so
+  editing a model row cannot redirect the saved key.
+- **Agent CLIs no longer inherit Agent Quarter's environment.**
+  `AQ_TOKEN`/`AQ_CONFIG_PATH`/`AQ_DATA_DIR` are stripped from CLI
+  children (including account probes), so a prompt-injected agent cannot
+  call the local API to approve its own outward task. CLI output
+  accumulation is capped at 2M characters with a truncation note instead
+  of growing without bound.
+
 ### Changed
+
+- **Organization page in plain language.** "Export/Import organization
+  JSON" is now "Download company backup" / "Restore company from
+  backup", the hint no longer mentions `data/`, and the department /
+  employee search placeholders fit their boxes. Org-chart cards reserve
+  bottom room so the collapse and "+N below" pills no longer cover the
+  department/model line. `PATCH /api/theme` now merges into the current
+  theme and rejects unknown or empty patches instead of silently
+  resetting the office scenery to defaults.
 
 - **Faster first paint, calmer 3D office.** The 3D office (three.js) now
   loads as its own chunk behind a same-size loading placeholder, so the

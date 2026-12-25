@@ -25,8 +25,15 @@ import {
 } from '../shared/services.js';
 import type { ModelConfig, OfficeState } from '../shared/types.js';
 import { isDemoMode, SETUP_MODEL_ID, type AppConfig, type ServiceConnection } from './config.js';
-import { maskKey, testSetupConnection, writeSetupToConfigFile, type SetupInput } from './setup.js';
+import {
+  maskKey,
+  sameUrlOrigin,
+  testSetupConnection,
+  writeSetupToConfigFile,
+  type SetupInput,
+} from './setup.js';
 import type { Store } from './store.js';
+import { childEnv } from './adapters.js';
 
 /**
  * Many AI services at once. The user may connect every subscription they
@@ -157,7 +164,7 @@ export function probeVersion(
     try {
       // cross-spawn quotes .cmd/.bat paths correctly on Windows, including
       // user folders with spaces; a bare shell spawn did not (#49).
-      child = spawn(commandPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(commandPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
     } catch {
       return done({ ok: false });
     }
@@ -202,7 +209,7 @@ export function runCliProbe(
     };
     let child;
     try {
-      child = spawn(commandPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(commandPath, args, { stdio: ['ignore', 'pipe', 'pipe'], env: childEnv() });
     } catch {
       return done({ ok: false, code: null, out: '' });
     }
@@ -1009,6 +1016,17 @@ export async function connectService(
     if (!baseUrl) throw new Error('Please paste the service address (it starts with http).');
     const model = input.model?.trim() || existing?.model || def.defaultModel;
     if (!model) throw new Error('Please enter the model name your service expects.');
+    // A saved key is only reused for the address it was saved with; a
+    // different server address requires re-pasting the key (see setup.ts).
+    if (
+      !input.apiKey?.trim() &&
+      existing?.apiKey &&
+      !sameUrlOrigin(baseUrl, existing.baseUrl || def.baseUrl)
+    ) {
+      throw new Error(
+        'The server address changed, so for safety please paste your API key again for the new address. Your saved key is never sent to a different server automatically.',
+      );
+    }
     const apiKey = input.apiKey?.trim() || existing?.apiKey;
     if (!apiKey && def.id !== 'custom') {
       throw new Error(`Please paste your ${def.name} key first.`);
@@ -1185,10 +1203,16 @@ export async function testService(
   // Legacy single-setup installs: Test uses the saved key/address/model
   // instead of demanding the key again (#45).
   const legacy = legacyServiceId(config) === def.id ? config.setup : null;
+  const testBaseUrl = input.baseUrl?.trim() || existing?.baseUrl || legacy?.baseUrl || def.baseUrl;
+  // The saved key only travels to the address it was saved with. Testing a
+  // different address without re-pasting the key tests it keyless (custom)
+  // or asks for the key (named providers) — never leaks the stored one.
+  const savedKey = existing?.apiKey || legacy?.apiKey;
+  const savedBase = existing?.baseUrl || legacy?.baseUrl || def.baseUrl;
   const setupInput: SetupInput = {
     provider: providerMap[def.id],
-    apiKey: input.apiKey?.trim() || existing?.apiKey || legacy?.apiKey,
-    baseUrl: input.baseUrl?.trim() || existing?.baseUrl || legacy?.baseUrl || def.baseUrl,
+    apiKey: input.apiKey?.trim() || (sameUrlOrigin(testBaseUrl, savedBase) ? savedKey : undefined),
+    baseUrl: testBaseUrl,
     model: input.model?.trim() || existing?.model || legacy?.model || def.defaultModel,
   };
   const result = await testSetupConnection(setupInput, null, fetchFn);

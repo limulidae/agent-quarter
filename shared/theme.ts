@@ -136,10 +136,43 @@ const isHex = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
  * Validate/normalize an unknown theme value. Returns the theme, or an
  * error string naming the first invalid field (for import/API rejection).
  */
-export function validateTheme(input: unknown): { theme: OfficeTheme } | { error: string } {
-  if (typeof input !== 'object' || input === null) return { error: 'Theme must be an object.' };
+const THEME_FIELDS = new Set([
+  'presetId',
+  'frameColor',
+  'floorMaterial',
+  'floorColor',
+  'glassTint',
+  'accentPalette',
+  'furniture',
+  'plantDensity',
+  'lighting',
+  'roofSignText',
+  'roofSignColor',
+  'groundColor',
+  'treeColor',
+  'floorOverrides',
+]);
+
+export function validateTheme(
+  input: unknown,
+  opts: { base?: OfficeTheme; strict?: boolean } = {},
+): { theme: OfficeTheme } | { error: string } {
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return { error: 'Theme must be an object.' };
   const raw = input as Record<string, unknown>;
-  const theme: OfficeTheme = { ...DEFAULT_THEME, floorOverrides: {}, accentPalette: [] };
+  if (opts.strict) {
+    // PATCH semantics: unknown fields and empty patches are errors, never
+    // a silent reset to defaults.
+    const unknown = Object.keys(raw).filter((k) => !THEME_FIELDS.has(k));
+    if (unknown.length > 0) return { error: `Unknown theme field: ${unknown[0]}` };
+    if (Object.keys(raw).length === 0) return { error: 'Theme patch is empty.' };
+  }
+  const base = opts.base ?? DEFAULT_THEME;
+  const theme: OfficeTheme = {
+    ...base,
+    floorOverrides: { ...base.floorOverrides },
+    accentPalette: [...base.accentPalette],
+  };
   const colorFields = [
     'frameColor',
     'floorColor',

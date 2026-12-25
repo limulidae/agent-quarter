@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,7 +9,7 @@ import { findAppRoot, isDemoMode, loadConfig, SETUP_MODEL_ID } from './config.js
 import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
-import { validateOriginHost } from './security.js';
+import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError } from './routing.js';
 import { deleteDepartmentCascade, validateReportingLines } from './org.js';
 import {
@@ -70,7 +71,25 @@ const app = Fastify({ logger: false });
 // tasks through the user's browser. Runs before the token check and also
 // when no AQ_TOKEN is configured.
 app.addHook('onRequest', async (req, reply) => {
-  if (!req.url.startsWith('/api/')) return;
+  // The office must never be framed by another site: an iframed copy could
+  // trick the user into clicking Approve (clickjacking). nosniff/referrer
+  // keep state and tokens from leaking through content-type confusion or
+  // outbound links.
+  reply
+    .header('x-frame-options', 'DENY')
+    .header('content-security-policy', "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
+    .header('x-content-type-options', 'nosniff')
+    .header('referrer-policy', 'no-referrer');
+  // Judge the decoded path: the router decodes /%61pi/state to the API,
+  // so a raw-string prefix check would let encoded requests skip every
+  // check below (Host, Origin, and token alike).
+  if (decodedPathname(req.url) === null) {
+    await reply.code(400).send({ error: 'Malformed URL encoding' });
+    return;
+  }
+  const api = isApiPath(req.url);
+  // Host/Origin guard covers the static UI too, not just /api/: a
+  // DNS-rebound hostname must not even load the office page.
   const verdict = validateOriginHost(
     { host: req.headers.host, origin: req.headers.origin },
     {
@@ -84,11 +103,19 @@ app.addHook('onRequest', async (req, reply) => {
     await reply.code(403).send({ error: verdict.reason });
     return;
   }
-  // Optional local token; the server only ever binds 127.0.0.1.
+  if (!api) return;
+  // Optional local token; the server only ever binds 127.0.0.1. The query
+  // form is accepted only for the WebSocket upgrade (browsers cannot set
+  // headers there); every other route needs the Authorization header so
+  // the token stays out of URLs, history, and logs.
   if (!config.token) return;
   const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
-  if (header !== `Bearer ${config.token}` && query !== config.token) {
+  const isWs = decodedPathname(req.url) === '/api/ws';
+  const presented = header.startsWith('Bearer ') ? header.slice(7) : isWs ? (query ?? '') : '';
+  const expected = Buffer.from(config.token);
+  const given = Buffer.from(presented);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
     await reply.code(401).send({ error: 'unauthorized' });
   }
 });
@@ -221,7 +248,9 @@ app.get('/api/ws', { websocket: true }, (socket, req) => {
 });
 
 app.patch('/api/theme', async (req, reply) => {
-  const result = validateTheme(req.body ?? {});
+  // PATCH merges into the current theme; unknown/empty patches are 400,
+  // never a silent reset to defaults.
+  const result = validateTheme(req.body ?? {}, { base: store.state.theme, strict: true });
   if ('error' in result) return reply.code(400).send({ error: result.error });
   store.state.theme = result.theme;
   store.audit('theme.updated', `Office scenery changed (${result.theme.presetId})`);
@@ -921,7 +950,7 @@ const distDir = join(root, 'dist');
 if (existsSync(distDir)) {
   await app.register(fastifyStatic, { root: distDir });
   app.setNotFoundHandler(async (req, reply) => {
-    if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'not found' });
+    if (isApiPath(req.url)) return reply.code(404).send({ error: 'not found' });
     return reply.sendFile('index.html');
   });
 }

@@ -1,6 +1,27 @@
 import type { OfficeState, Task } from '../shared/types';
 
-const token = new URLSearchParams(location.search).get('token') ?? '';
+// The local token arrives in the URL once; keep it in sessionStorage and
+// scrub it from the address bar so it does not linger in browser history.
+const tokenFromUrl = new URLSearchParams(location.search).get('token');
+if (tokenFromUrl) {
+  try {
+    sessionStorage.setItem('aq-token', tokenFromUrl);
+  } catch {
+    /* private mode: in-memory copy below still works for this page */
+  }
+  const url = new URL(location.href);
+  url.searchParams.delete('token');
+  history.replaceState(null, '', url);
+}
+const token =
+  tokenFromUrl ??
+  (() => {
+    try {
+      return sessionStorage.getItem('aq-token') ?? '';
+    } catch {
+      return '';
+    }
+  })();
 // Only declare a JSON body when there is one: Fastify rejects
 // `content-type: application/json` with an empty body (DELETE/GET).
 const headers = (hasBody = false): Record<string, string> => ({

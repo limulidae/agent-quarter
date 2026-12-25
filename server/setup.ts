@@ -128,6 +128,16 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
   return status;
 }
 
+/** True when two base URLs share scheme+host+port (the key's destination). */
+export function sameUrlOrigin(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  try {
+    return new URL(a).origin === new URL(b).origin;
+  } catch {
+    return false;
+  }
+}
+
 function normalizeBaseUrl(raw: string): string {
   let url: URL;
   try {
@@ -183,7 +193,19 @@ export function resolveSetupInput(input: SetupInput, existing: SetupConfig | nul
     throw new Error('Please enter the model name your endpoint expects.');
   }
   let apiKey = input.apiKey?.trim() || undefined;
-  if (!apiKey && existing?.provider === provider) apiKey = existing.apiKey;
+  if (!apiKey && existing?.provider === provider && existing.apiKey) {
+    // A saved key may only be reused for the address it was saved with.
+    // Pointing the same provider at a different server must not quietly
+    // send the stored key there — the user re-pastes it for the new
+    // address, which is also the confirmation that they mean to.
+    const savedBase = existing.baseUrl ?? PROVIDER_BASE_URLS[provider];
+    if (!sameUrlOrigin(baseUrl, savedBase)) {
+      throw new Error(
+        'The server address changed, so for safety please paste your API key again for the new address. Your saved key is never sent to a different server automatically.',
+      );
+    }
+    apiKey = existing.apiKey;
+  }
   if (!apiKey && provider !== 'custom') {
     throw new Error(`Please paste your ${PROVIDER_LABELS[provider]} API key.`);
   }
