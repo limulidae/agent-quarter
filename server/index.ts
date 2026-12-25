@@ -7,6 +7,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { findAppRoot, isDemoMode, isInsideAllowlist, loadConfig, SETUP_MODEL_ID } from './config.js';
 import { Store } from './store.js';
+import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import {
   cancelTask,
   createTask,
@@ -185,7 +186,10 @@ app.addHook('onRequest', async (req, reply) => {
 });
 
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
-app.get('/api/state', async () => store.state);
+// The browser gets active work plus the newest slice of history and
+// honest totals (publicState); the full history stays in the saved
+// file and is reachable through GET /api/tasks search/paging.
+app.get('/api/state', async () => publicState(store.state, store.archivedTasks()));
 
 // Next runs are computed on the server, in the scheduler's own time zone
 // (#36): the browser may be elsewhere, and its clock must not move a
@@ -332,7 +336,8 @@ app.delete('/api/setup/key', async (req, reply) => {
   }
 });
 
-// Live state push: every persisted mutation broadcasts the full state.
+// Live state push: every persisted mutation broadcasts the public
+// state (active work + newest history slice + honest totals).
 // The client applies it without resetting camera/form drafts and only
 // falls back to slow polling while the socket is disconnected.
 await app.register(fastifyWebsocket);
@@ -342,7 +347,7 @@ store.onSave = () => {
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
-    const payload = JSON.stringify({ type: 'state', state: store.state });
+    const payload = JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) });
     for (const socket of sockets) {
       if (socket.readyState === 1) {
         try {
@@ -358,7 +363,7 @@ app.get('/api/ws', { websocket: true }, (socket, req) => {
   // AQ_TOKEN is enforced by the onRequest hook above (header or ?token=).
   void req;
   sockets.add(socket);
-  socket.send(JSON.stringify({ type: 'state', state: store.state }));
+  socket.send(JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) }));
   socket.on('close', () => sockets.delete(socket));
   socket.on('error', () => sockets.delete(socket));
 });
@@ -372,6 +377,66 @@ app.patch('/api/theme', async (req, reply) => {
   store.audit('theme.updated', `Office scenery changed (${result.theme.presetId})`);
   store.save();
   return result.theme;
+});
+
+// Search/page the full task history (the state push only carries
+// active work plus the newest finished slice). Query values are
+// validated strictly: unknown parameters and malformed numbers are
+// refused instead of silently coerced.
+const TASK_STATUSES = new Set([
+  'queued',
+  'awaiting_approval',
+  'running',
+  'needs_verification',
+  ...TERMINAL_STATUSES,
+]);
+app.get('/api/tasks', async (req, reply) => {
+  const query = (req.query ?? {}) as Record<string, unknown>;
+  const allowed = new Set(['q', 'employeeId', 'statuses', 'offset', 'limit']);
+  for (const key of Object.keys(query)) {
+    if (!allowed.has(key)) return reply.code(400).send({ error: `Unknown query parameter "${key}".` });
+  }
+  const text = (key: string, max: number): string | undefined | null => {
+    const value = query[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || value.length > max) return null;
+    return value;
+  };
+  const q = text('q', 200);
+  const employeeId = text('employeeId', 100);
+  const statusesRaw = text('statuses', 200);
+  if (q === null || employeeId === null || statusesRaw === null) {
+    return reply.code(400).send({ error: 'Search text is too long.' });
+  }
+  const statuses = statusesRaw ? statusesRaw.split(',').filter(Boolean) : undefined;
+  if (statuses?.some((s) => !TASK_STATUSES.has(s as never))) {
+    return reply.code(400).send({ error: 'Unknown task status in the search.' });
+  }
+  const number = (key: string): number | undefined | null => {
+    const value = query[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !/^\d{1,7}$/.test(value)) return null;
+    return Number(value);
+  };
+  const offset = number('offset');
+  const limit = number('limit');
+  if (offset === null || limit === null) {
+    return reply.code(400).send({ error: 'Page numbers must be plain whole numbers.' });
+  }
+  return queryTasks(
+    store.state,
+    { q, employeeId, statuses: statuses as never, offset, limit },
+    store.archivedTasks(),
+  );
+});
+
+// One task with its full text (the push trims finished tasks to a
+// preview; the detail view fetches the real thing before showing it).
+app.get('/api/tasks/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const task = store.state.tasks.find((x) => x.id === id) ?? store.archivedTasks().find((x) => x.id === id);
+  if (!task) return reply.code(404).send({ error: 'That task no longer exists.' });
+  return task;
 });
 
 app.post('/api/tasks', async (req, reply) => {
@@ -1201,7 +1266,18 @@ app.post('/api/routines/:id/run', async (req, reply) => {
 const root = findAppRoot(dirname(fileURLToPath(import.meta.url)));
 const distDir = join(root, 'dist');
 if (existsSync(distDir)) {
-  await app.register(fastifyStatic, { root: distDir });
+  await app.register(fastifyStatic, {
+    root: distDir,
+    // Vite asset filenames carry a content hash, so they can be
+    // cached forever; index.html (sendFile below) must not be.
+    setHeaders: (res, path) => {
+      if (path.includes('/assets/')) {
+        res.setHeader('cache-control', 'public, max-age=31536000, immutable');
+      } else {
+        res.setHeader('cache-control', 'no-cache');
+      }
+    },
+  });
   app.setNotFoundHandler(async (req, reply) => {
     if (isApiPath(req.url)) return reply.code(404).send({ error: 'not found' });
     return reply.sendFile('index.html');

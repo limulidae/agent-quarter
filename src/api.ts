@@ -51,6 +51,47 @@ export async function fetchState(): Promise<OfficeState> {
   return (await res.json()) as OfficeState;
 }
 
+export interface TaskPage {
+  tasks: Task[];
+  total: number;
+  counts: Record<string, number>;
+}
+
+/**
+ * Search/page the full task history on the server. The pushed state
+ * only carries active work plus the newest finished slice, so older
+ * tasks are fetched here on demand (search, or a column's Show more).
+ */
+export async function fetchTasksPage(params: {
+  q?: string;
+  employeeId?: string;
+  statuses?: string[];
+  offset?: number;
+  limit?: number;
+}): Promise<TaskPage> {
+  const query = new URLSearchParams();
+  if (params.q) query.set('q', params.q);
+  if (params.employeeId) query.set('employeeId', params.employeeId);
+  if (params.statuses?.length) query.set('statuses', params.statuses.join(','));
+  if (params.offset) query.set('offset', String(params.offset));
+  if (params.limit) query.set('limit', String(params.limit));
+  const res = await fetch(`/api/tasks?${query.toString()}`, { headers: headers(), cache: 'no-store' });
+  const data = (await res.json()) as TaskPage & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `tasks ${res.status}`);
+  return data;
+}
+
+/** One task with full text (pushed finished tasks are previews). */
+export async function fetchTask(id: string): Promise<Task> {
+  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
+    headers: headers(),
+    cache: 'no-store',
+  });
+  const data = (await res.json()) as Task & { error?: string };
+  if (!res.ok) throw new Error(data.error ?? `task ${res.status}`);
+  return data;
+}
+
 export async function postJson<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(path, {
     method: 'POST',

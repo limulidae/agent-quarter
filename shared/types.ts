@@ -97,6 +97,13 @@ export interface Task {
   error: string | null;
   source: 'manual' | 'routine';
   routineId: string | null;
+  /**
+   * Present only in the pushed state: a finished task's long text was
+   * trimmed to a preview so one huge result cannot bloat every push.
+   * The full text is fetched on demand (GET /api/tasks/:id) before
+   * the detail view shows it. Never set in the saved state file.
+   */
+  historyTruncated?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -148,4 +155,16 @@ export interface OfficeState {
   routines: Routine[];
   approvals: Approval[];
   audit: AuditEntry[];
+  /**
+   * Present only in the state pushed to the browser: the push keeps
+   * active work plus the newest slice of history (see
+   * server/publicState.ts), and these are the honest full totals so
+   * counts never under-report. Absent in the saved state file.
+   */
+  history?: {
+    tasksTotal: number;
+    taskCounts: Record<string, number>;
+    approvalsTotal: number;
+    auditTotal: number;
+  };
 }

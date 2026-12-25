@@ -1,7 +1,29 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
-import type { OfficeState } from '../shared/types.js';
+import type { OfficeState, Task } from '../shared/types.js';
 import { hasExistingData, seedState } from './seed.js';
+import { TERMINAL_STATUSES } from './publicState.js';
+
+/**
+ * Finished-task retention in the live state file. Routines create
+ * tasks on their own, so without a bound every save rewrites (and
+ * startup parses) an ever-growing file — measured ~4.3 MB at 500
+ * typical finished tasks, ~21.6 MB with long results. Older finished
+ * tasks move to data/task-archive.jsonl (append-only, same folder):
+ * nothing is deleted, search and task detail still find them, and
+ * the live file stays bounded. Active work, pending approvals, and
+ * each routine's newest task are never archived.
+ */
+export const RETAIN_TERMINAL_TASKS = 500;
+const ARCHIVE_TRIGGER = RETAIN_TERMINAL_TASKS + 100;
 
 /**
  * JSON file store under data/ (gitignored). The interface is deliberately small so it
@@ -9,6 +31,8 @@ import { hasExistingData, seedState } from './seed.js';
  */
 export class Store {
   private file: string;
+  private archiveFile: string;
+  private archiveCache: { key: string; tasks: Task[] } | null = null;
   state: OfficeState;
   /** Called after every persisted mutation; index.ts broadcasts it over WebSocket. */
   onSave: (() => void) | null = null;
@@ -16,6 +40,7 @@ export class Store {
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.file = join(dataDir, 'state.json');
+    this.archiveFile = join(dataDir, 'task-archive.jsonl');
     if (existsSync(this.file)) {
       this.state = JSON.parse(readFileSync(this.file, 'utf8')) as OfficeState;
       if (normalizeLoadedState(this.state)) this.save();
@@ -26,10 +51,79 @@ export class Store {
   }
 
   save(): void {
+    this.archiveOldFinishedTasks();
     const tmp = `${this.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify(this.state, null, 2));
+    // Compact JSON: this file is rewritten on every mutation, and
+    // pretty-printing only made each synchronous write bigger.
+    writeFileSync(tmp, JSON.stringify(this.state));
     renameSync(tmp, this.file);
     this.onSave?.();
+  }
+
+  /**
+   * Move finished tasks beyond the retention bound to the archive
+   * file. Runs inside save() with hysteresis so it is not paid on
+   * every mutation. The archive append happens before the state
+   * write: a crash in between leaves a task in both places, which
+   * search/detail de-duplicate by id — never in neither.
+   */
+  private archiveOldFinishedTasks(): void {
+    const terminal = new Set<string>(TERMINAL_STATUSES);
+    const pendingTaskIds = new Set(
+      this.state.approvals.filter((a) => a.status === 'pending').map((a) => a.taskId),
+    );
+    const newestRoutineTaskIds = new Set<string>();
+    const routinesSeen = new Set<string>();
+    for (const task of this.state.tasks) {
+      if (task.routineId && !routinesSeen.has(task.routineId)) {
+        routinesSeen.add(task.routineId);
+        newestRoutineTaskIds.add(task.id);
+      }
+    }
+    const archivable = this.state.tasks.filter(
+      (task) =>
+        terminal.has(task.status) && !pendingTaskIds.has(task.id) && !newestRoutineTaskIds.has(task.id),
+    );
+    if (archivable.length <= ARCHIVE_TRIGGER) return;
+    const excess = archivable.slice(RETAIN_TERMINAL_TASKS);
+    const excessIds = new Set(excess.map((task) => task.id));
+    const lines = excess
+      .map((task) =>
+        JSON.stringify({
+          task,
+          approvals: this.state.approvals.filter((a) => a.taskId === task.id),
+        }),
+      )
+      .join('\n');
+    appendFileSync(this.archiveFile, `${lines}\n`);
+    this.archiveCache = null;
+    this.state.tasks = this.state.tasks.filter((task) => !excessIds.has(task.id));
+    this.state.approvals = this.state.approvals.filter((a) => !excessIds.has(a.taskId));
+    this.audit(
+      'history.archived',
+      `Archived ${excess.length} older finished tasks to task-archive.jsonl (kept on this computer, still searchable)`,
+    );
+  }
+
+  /** Archived finished tasks, newest first; cached until the file changes. */
+  archivedTasks(): Task[] {
+    if (!existsSync(this.archiveFile)) return [];
+    const stat = statSync(this.archiveFile);
+    const key = `${stat.mtimeMs}:${stat.size}`;
+    if (this.archiveCache?.key === key) return this.archiveCache.tasks;
+    const byId = new Map<string, Task>();
+    for (const line of readFileSync(this.archiveFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as { task?: Task };
+        if (parsed.task?.id) byId.set(parsed.task.id, parsed.task);
+      } catch {
+        /* a torn last line from a crash is skipped, not fatal */
+      }
+    }
+    const tasks = [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    this.archiveCache = { key, tasks };
+    return tasks;
   }
 
   audit(action: string, detail: string): void {

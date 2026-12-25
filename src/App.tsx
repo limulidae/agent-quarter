@@ -42,6 +42,8 @@ import {
   fetchSetupStatus,
   type ScheduleInfo,
   fetchState,
+  fetchTask,
+  fetchTasksPage,
   patchJson,
   postJson,
   refreshServiceModels,
@@ -199,14 +201,30 @@ export default function App() {
   // Applying pushed state never resets the 3D camera (Office3D keeps its
   // scene) or form drafts (editors hold local state, see below).
   useEffect(() => {
-    // Initial state arrives as the first WebSocket frame; refresh() is the
-    // fallback if the socket cannot connect (see polling effect below).
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refresh();
-    return subscribeState((next) => {
-      setState(next);
-      setError('');
-    }, setLive);
+    // Initial state arrives as the first WebSocket frame. Fetching
+    // /api/state as well would download and parse the same state
+    // twice on every page load, so refresh() is only the fallback:
+    // when the socket drops (a 401 there shows the token gate) or
+    // when no frame arrives promptly.
+    let gotFrame = false;
+    const fallback = setTimeout(() => {
+      if (!gotFrame) void refresh();
+    }, 1500);
+    const unsubscribe = subscribeState(
+      (next) => {
+        gotFrame = true;
+        setState(next);
+        setError('');
+      },
+      (connected) => {
+        setLive(connected);
+        if (!connected) void refresh();
+      },
+    );
+    return () => {
+      clearTimeout(fallback);
+      unsubscribe();
+    };
   }, [refresh]);
 
   useEffect(() => {
@@ -509,7 +527,9 @@ export default function App() {
                       <span className="floor-card-title">
                         {f}F{waiting > 0 && <span className="badge">{waiting}</span>}
                       </span>
-                      <span className="floor-card-meta">{floorDepts.map((d) => d.name).join(' · ')}</span>
+                      <span className="floor-card-meta" title={floorDepts.map((d) => d.name).join(' · ')}>
+                        {floorDepts.map((d) => d.name).join(' · ')}
+                      </span>
                       <span className="floor-card-meta">
                         {t.floorWorking(working)}
                         {waiting > 0 ? ` · ${t.floorWaiting(waiting)}` : ''}
@@ -1598,6 +1618,19 @@ const TASK_COLUMNS: {
   },
 ];
 
+/** Merge on-demand history pages with the pushed slice; pushed wins. */
+function mergeTasks(base: Task[], fresher: Task[]): Task[] {
+  const byId = new Map(base.map((task) => [task.id, task]));
+  for (const task of fresher) {
+    const existing = byId.get(task.id);
+    // A full-text copy fetched for the detail view must not be
+    // overwritten by the pushed preview of the same finished task.
+    if (existing && !existing.historyTruncated && task.historyTruncated) continue;
+    byId.set(task.id, task);
+  }
+  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 1000);
+}
+
 function TasksPanel({
   state,
   modelName,
@@ -1612,13 +1645,101 @@ function TasksPanel({
   const [employeeId, setEmployeeId] = useState('all');
   const [composing, setComposing] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
-  const detail = state.tasks.find((x) => x.id === detailId) ?? null;
-  const filtered = state.tasks.filter((task) => {
-    if (employeeId !== 'all' && task.employeeId !== employeeId) return false;
-    if (!query.trim()) return true;
-    const employee = state.employees.find((e) => e.id === task.employeeId);
-    return `${task.title} ${employee?.name ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
-  });
+  // The pushed state carries active work plus the newest finished
+  // slice; older tasks arrive on demand (search / Show more) and are
+  // merged in here. Counts come from the server totals, never from
+  // the length of the slice on screen.
+  const [extraTasks, setExtraTasks] = useState<Task[]>([]);
+  const [searchIds, setSearchIds] = useState<Set<string>>(new Set());
+  const [searchCounts, setSearchCounts] = useState<Record<string, number> | null>(null);
+  const [searchTotal, setSearchTotal] = useState<number | null>(null);
+  const [visibleLimit, setVisibleLimit] = useState<Record<string, number>>({});
+  const [loadingMore, setLoadingMore] = useState<string | null>(null);
+  const filtering = query.trim() !== '' || employeeId !== 'all';
+  useEffect(() => {
+    // Stale search counts are ignored while not filtering (see
+    // columnTotal and the board note), so nothing to reset here.
+    if (!filtering) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchTasksPage({
+        q: query.trim() || undefined,
+        employeeId: employeeId === 'all' ? undefined : employeeId,
+        limit: 100,
+      })
+        .then((page) => {
+          if (cancelled) return;
+          setExtraTasks((prev) => mergeTasks(prev, page.tasks));
+          setSearchIds(new Set(page.tasks.map((task) => task.id)));
+          setSearchCounts(page.counts);
+          setSearchTotal(page.total);
+        })
+        .catch(() => {
+          /* keep showing what is already loaded; counts stay local */
+        });
+    }, 250);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [filtering, query, employeeId]);
+  const allTasks = useMemo(() => mergeTasks(extraTasks, state.tasks), [extraTasks, state.tasks]);
+  const detail = allTasks.find((x) => x.id === detailId) ?? null;
+  // A finished task in the push is a text preview; fetch the full
+  // text before the detail drawer presents it as the real thing.
+  useEffect(() => {
+    if (!detail?.historyTruncated) return;
+    let cancelled = false;
+    fetchTask(detail.id)
+      .then((full) => {
+        if (!cancelled) setExtraTasks((prev) => mergeTasks(prev, [full]));
+      })
+      .catch(() => {
+        /* preview stays, labeled by its own truncation in the drawer */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [detail?.id, detail?.historyTruncated]);
+  const employeeById = useMemo(() => new Map(state.employees.map((e) => [e.id, e])), [state.employees]);
+  const departmentById = useMemo(() => new Map(state.departments.map((d) => [d.id, d])), [state.departments]);
+  // Local filtering is title + employee only; full-text matching over
+  // the whole history happens on the server (debounced fetch above),
+  // whose results merge into allTasks.
+  const filtered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    return allTasks.filter((task) => {
+      if (employeeId !== 'all' && task.employeeId !== employeeId) return false;
+      if (!needle) return true;
+      if (searchIds.has(task.id)) return true;
+      return `${task.title} ${employeeById.get(task.employeeId)?.name ?? ''}`.toLowerCase().includes(needle);
+    });
+  }, [allTasks, employeeId, query, employeeById, searchIds]);
+  const columnTotal = (col: (typeof TASK_COLUMNS)[number]): number => {
+    const counts = filtering ? searchCounts : state.history?.taskCounts;
+    if (counts) return col.statuses.reduce((sum, s) => sum + (counts[s] ?? 0), 0);
+    return filtered.filter((x) => col.statuses.includes(x.status)).length;
+  };
+  const showMore = async (col: (typeof TASK_COLUMNS)[number], shownCount: number) => {
+    const loadedInColumn = filtered.filter((x) => col.statuses.includes(x.status)).length;
+    setVisibleLimit((prev) => ({ ...prev, [col.key]: shownCount + 30 }));
+    if (loadedInColumn > shownCount || loadingMore) return;
+    setLoadingMore(col.key);
+    try {
+      const page = await fetchTasksPage({
+        q: query.trim() || undefined,
+        employeeId: employeeId === 'all' ? undefined : employeeId,
+        statuses: col.statuses,
+        offset: loadedInColumn,
+        limit: 30,
+      });
+      setExtraTasks((prev) => mergeTasks(prev, page.tasks));
+    } catch {
+      /* the button stays; a retry is one click */
+    } finally {
+      setLoadingMore(null);
+    }
+  };
   return (
     <main className="panel board-panel">
       <div className="panel-head">
@@ -1642,7 +1763,7 @@ function TasksPanel({
           {t.newTask}
         </button>
       </div>
-      {state.tasks.length === 0 ? (
+      {(state.history?.tasksTotal ?? state.tasks.length) === 0 ? (
         <EmptyState
           icon="clipboard"
           title={t.emptyTasksTitle}
@@ -1654,60 +1775,81 @@ function TasksPanel({
           }
         />
       ) : (
-        <div className="kanban">
-          {TASK_COLUMNS.map((col) => {
-            const tasks = filtered.filter((x) => col.statuses.includes(x.status)).slice(0, 30);
-            return (
-              <section key={col.key} className={`kanban-col col-${col.key}`}>
-                <header>
-                  <Icon name={col.icon} /> {col.label(t)}
-                  <span className="col-count">{tasks.length}</span>
-                </header>
-                <div className="kanban-cards">
-                  {tasks.length === 0 && <p className="col-empty">{t.noTasksInColumn}</p>}
-                  {tasks.map((task) => {
-                    const employee = state.employees.find((e) => e.id === task.employeeId);
-                    const dept = state.departments.find((d) => d.id === task.departmentId);
-                    return (
+        <>
+          {filtering && searchTotal !== null && searchTotal > filtered.length && (
+            <p className="board-note">{t.taskSearchNote(filtered.length, searchTotal)}</p>
+          )}
+          {!filtering && (state.history?.tasksTotal ?? 0) > state.tasks.length && (
+            <p className="board-note">{t.olderTasksNote}</p>
+          )}
+          <div className="kanban">
+            {TASK_COLUMNS.map((col) => {
+              const inColumn = filtered.filter((x) => col.statuses.includes(x.status));
+              const tasks = inColumn.slice(0, visibleLimit[col.key] ?? 30);
+              const total = columnTotal(col);
+              return (
+                <section key={col.key} className={`kanban-col col-${col.key}`}>
+                  <header>
+                    <Icon name={col.icon} /> {col.label(t)}
+                    <span className="col-count">{total}</span>
+                  </header>
+                  <div className="kanban-cards">
+                    {tasks.length === 0 && <p className="col-empty">{t.noTasksInColumn}</p>}
+                    {tasks.map((task) => {
+                      const employee = employeeById.get(task.employeeId);
+                      const dept = departmentById.get(task.departmentId);
+                      return (
+                        <button
+                          key={task.id}
+                          className="task-card"
+                          style={{ borderLeftColor: dept?.color ?? 'var(--line)' }}
+                          onClick={() => setDetailId(task.id)}
+                        >
+                          <span className="task-card-title">{task.title}</span>
+                          <span className="task-card-meta">
+                            <Avatar employee={employee} size={20} /> {employee?.name ?? t.deletedEmployee}
+                            {task.outward
+                              ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}`
+                              : ''}
+                            {task.confidential ? (
+                              <>
+                                {' '}
+                                · <Icon name="lock" size={12} />
+                              </>
+                            ) : (
+                              ''
+                            )}
+                            {task.resultIsMock || task.draftIsMock ? (
+                              <>
+                                {' '}
+                                · <Icon name="mask" size={12} />
+                              </>
+                            ) : (
+                              ''
+                            )}
+                          </span>
+                          <span className="task-card-meta dim">
+                            {modelName(task.modelUsedId ?? task.modelOverrideId)} ·{' '}
+                            {new Date(task.updatedAt).toLocaleString()}
+                          </span>
+                        </button>
+                      );
+                    })}
+                    {total > tasks.length && (
                       <button
-                        key={task.id}
-                        className="task-card"
-                        style={{ borderLeftColor: dept?.color ?? 'var(--line)' }}
-                        onClick={() => setDetailId(task.id)}
+                        className="show-more"
+                        disabled={loadingMore === col.key}
+                        onClick={() => void showMore(col, tasks.length)}
                       >
-                        <span className="task-card-title">{task.title}</span>
-                        <span className="task-card-meta">
-                          <Avatar employee={employee} size={20} /> {employee?.name ?? t.deletedEmployee}
-                          {task.outward ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}` : ''}
-                          {task.confidential ? (
-                            <>
-                              {' '}
-                              · <Icon name="lock" size={12} />
-                            </>
-                          ) : (
-                            ''
-                          )}
-                          {task.resultIsMock || task.draftIsMock ? (
-                            <>
-                              {' '}
-                              · <Icon name="mask" size={12} />
-                            </>
-                          ) : (
-                            ''
-                          )}
-                        </span>
-                        <span className="task-card-meta dim">
-                          {modelName(task.modelUsedId ?? task.modelOverrideId)} ·{' '}
-                          {new Date(task.updatedAt).toLocaleString()}
-                        </span>
+                        {t.showMoreTasks(tasks.length, total)}
                       </button>
-                    );
-                  })}
-                </div>
-              </section>
-            );
-          })}
-        </div>
+                    )}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </>
       )}
       {composing && (
         <Drawer title={t.dispatch} onClose={() => setComposing(false)}>
@@ -2210,6 +2352,16 @@ function ApprovalsPanel({
   const needsCheck = state.tasks.filter((x) => x.status === 'needs_verification' && x.outward && x.draft);
   const detail = state.tasks.find((x) => x.id === detailId) ?? null;
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Long drafts render as a preview so one huge draft cannot freeze
+  // the queue; approving one requires opening the full text first,
+  // so approval still covers exactly what was read.
+  const [viewedDraftIds, setViewedDraftIds] = useState<Set<string>>(new Set());
+  const [visibleApprovals, setVisibleApprovals] = useState(30);
+  const [visibleNeedsCheck, setVisibleNeedsCheck] = useState(30);
+  const openDetail = (taskId: string) => {
+    setViewedDraftIds((prev) => new Set(prev).add(taskId));
+    setDetailId(taskId);
+  };
   const [actionError, setActionError] = useState('');
   // Busy lock + visible error: a double-click must not fire twice, and a
   // refused decision (e.g. the draft changed) must say so, not vanish.
@@ -2276,7 +2428,10 @@ function ApprovalsPanel({
           {modelName(task.draftModelUsedId)}
         </p>
         {task.error && <p className="error">{task.error}</p>}
-        <p className="draft-preview">{task.draft ?? `${t.taskRunning}…`}</p>
+        <p className="draft-preview">
+          {task.draft ? task.draft.slice(0, 4000) : `${t.taskRunning}…`}
+          {task.draft && task.draft.length > 4000 ? `\n… ${t.longDraftNote}` : ''}
+        </p>
         <div className="tile-actions">
           {mockFix ? (
             // #62: no real draft can be written right now, so the
@@ -2287,7 +2442,16 @@ function ApprovalsPanel({
           ) : (
             <button
               className="primary"
-              disabled={!task.draft || busyId === approval.id}
+              disabled={
+                !task.draft ||
+                busyId === approval.id ||
+                (task.draft.length > 4000 && !viewedDraftIds.has(task.id))
+              }
+              title={
+                task.draft && task.draft.length > 4000 && !viewedDraftIds.has(task.id)
+                  ? t.longDraftNote
+                  : undefined
+              }
               onClick={() =>
                 void act(approval.id, () =>
                   postJson(`/api/tasks/${task.id}/approve`, { approvalId: approval.id }),
@@ -2307,7 +2471,7 @@ function ApprovalsPanel({
           >
             {t.reject}
           </button>
-          <button className="link" onClick={() => setDetailId(task.id)}>
+          <button className="link" onClick={() => openDetail(task.id)}>
             {t.viewDraft}
           </button>
         </div>
@@ -2331,7 +2495,16 @@ function ApprovalsPanel({
         <EmptyState icon="party" title={t.approvalsEmptyTitle} body={t.approvalsEmptyBody} />
       ) : (
         <>
-          {pending.length > 0 && <div className="card-grid">{pending.map(approvalCard)}</div>}
+          {pending.length > 0 && (
+            <>
+              <div className="card-grid">{pending.slice(0, visibleApprovals).map(approvalCard)}</div>
+              {pending.length > visibleApprovals && (
+                <button className="show-more" onClick={() => setVisibleApprovals((n) => n + 30)}>
+                  {t.showMoreApprovals(visibleApprovals, pending.length)}
+                </button>
+              )}
+            </>
+          )}
           {needsCheck.length > 0 && (
             <>
               <h3 className="section-title">
@@ -2339,14 +2512,17 @@ function ApprovalsPanel({
               </h3>
               <p className="hint">{t.approveAgainHint}</p>
               <div className="card-grid">
-                {needsCheck.map((task) => (
+                {needsCheck.slice(0, visibleNeedsCheck).map((task) => (
                   <article key={task.id} className="tile approval-tile">
                     <div className="row">
                       <h3>{task.title}</h3>
                       <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
                     </div>
                     {task.error && <p className="error">{task.error}</p>}
-                    <p className="draft-preview">{task.draft}</p>
+                    <p className="draft-preview">
+                      {task.draft?.slice(0, 4000)}
+                      {task.draft && task.draft.length > 4000 ? `\n… ${t.longDraftNote}` : ''}
+                    </p>
                     <div className="tile-actions">
                       <button
                         className="primary"
@@ -2373,13 +2549,18 @@ function ApprovalsPanel({
                       >
                         {t.closeWithoutDoing}
                       </button>
-                      <button className="link" onClick={() => setDetailId(task.id)}>
+                      <button className="link" onClick={() => openDetail(task.id)}>
                         {t.viewDraft}
                       </button>
                     </div>
                   </article>
                 ))}
               </div>
+              {needsCheck.length > visibleNeedsCheck && (
+                <button className="show-more" onClick={() => setVisibleNeedsCheck((n) => n + 30)}>
+                  {t.showMoreApprovals(visibleNeedsCheck, needsCheck.length)}
+                </button>
+              )}
             </>
           )}
         </>

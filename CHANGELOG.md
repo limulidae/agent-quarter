@@ -6,6 +6,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **History no longer slows the office down as it grows.** The live
+  state push now carries active work plus the newest 150 finished
+  tasks (long text trimmed to a labeled preview; full text loads on
+  demand in the detail view) with honest totals, instead of every
+  task ever run. Finished tasks beyond the newest 500 move to
+  `data/task-archive.jsonl` — nothing is deleted, and task search
+  (now full-text over title, prompt, draft, and result) plus each
+  column's **Show more** still reach them. Column counts are real
+  totals, not the number of cards on screen. The 3D office also
+  skips rebuilding its world when a state push changes nothing it
+  can show, and label textures are cached across rebuilds.
+
 ### Added
 
 - **Cancel and dispatch-again for tasks.** A queued or waiting task can

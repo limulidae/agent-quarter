@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { Department, Employee, OfficeState } from '../shared/types';
 import { themeFromState, type OfficeTheme } from '../shared/theme';
+import { officeWorldSignature } from '../shared/officeSignature';
 
 interface Props {
   state: OfficeState;
@@ -682,6 +683,15 @@ function glowSprite(color: string, scale: number, opacity: number): THREE.Sprite
 /* Labels + speech bubbles                                             */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Label textures are cached by their full appearance: a world rebuild
+ * reuses the same nameplates instead of repainting a canvas per label.
+ * Cached textures are marked shared so disposeGroup leaves them alone;
+ * the cache is capped and evicts oldest-first.
+ */
+const labelTextureCache = new Map<string, { texture: THREE.CanvasTexture; w: number; h: number }>();
+const LABEL_CACHE_MAX = 400;
+
 function labelSprite(
   text: string,
   scale = 1,
@@ -689,6 +699,23 @@ function labelSprite(
   fg = '#2f3a2e',
   dotColor?: string,
 ): THREE.Sprite {
+  const cacheKey = `${text}|${bg}|${fg}|${dotColor ?? ''}`;
+  const cached = labelTextureCache.get(cacheKey);
+  if (cached) {
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: cached.texture,
+        transparent: true,
+        depthWrite: false,
+        depthTest: false,
+      }),
+    );
+    const height = 0.37 * scale;
+    const width = Math.min(height * (cached.w / cached.h), 3.6 * scale);
+    sprite.scale.set(width, width * (cached.h / cached.w), 1);
+    sprite.renderOrder = 30;
+    return sprite;
+  }
   const fontPx = 46;
   const measure = document.createElement('canvas').getContext('2d')!;
   measure.font = `700 ${fontPx}px "Noto Sans TC", "PingFang TC", sans-serif`;
@@ -732,6 +759,15 @@ function labelSprite(
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.anisotropy = 4;
+  texture.userData.shared = true;
+  if (labelTextureCache.size >= LABEL_CACHE_MAX) {
+    const oldest = labelTextureCache.keys().next().value;
+    if (oldest !== undefined) {
+      labelTextureCache.get(oldest)?.texture.dispose();
+      labelTextureCache.delete(oldest);
+    }
+  }
+  labelTextureCache.set(cacheKey, { texture, w: canvasW, h: canvasH });
   const sprite = new THREE.Sprite(
     // depthTest off: signs/labels must never be clipped by glass frames or
     // partitions in front of them (renderOrder keeps them on top).
@@ -1670,6 +1706,8 @@ interface SceneRefs {
   orbit: Orbit;
   placeCamera: () => void;
   framedFloor: number | 'all' | null;
+  /** Signature of the world currently built; unchanged = skip rebuild. */
+  builtSignature: string | null;
   aspect: number;
   elevatorCabin: THREE.Object3D | null;
   elevatorGlow: THREE.Object3D | null;
@@ -1790,6 +1828,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       orbit,
       placeCamera,
       framedFloor: null,
+      builtSignature: null,
       aspect: 1.8,
       elevatorCabin: null,
       elevatorGlow: null,
@@ -2146,7 +2185,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
           ? {
               distance: (floorCount <= 1 ? 14 : floorCount === 2 ? 17.2 : 20.2) * narrowBoost,
               polar: 1.09,
-              targetY: ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 - 0.15,
+              targetY: ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 + 0.1,
             }
           : { distance: 10.6 * Math.min(narrowBoost, 1.08), polar: 0.94, targetY: 1.05 };
       if (firstFrame || refs.reducedMotion) {
@@ -2158,6 +2197,12 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         refs.camGoal = goal;
       }
     }
+    // Skip the rebuild when nothing the office can show has changed
+    // (audit entries, finished-task text, routine edits…). Lighting
+    // and framing above already ran; the built world is still exact.
+    const signature = officeWorldSignature(state, floor, selectedId);
+    if (refs.builtSignature === signature) return;
+    refs.builtSignature = signature;
     const { world } = refs;
     for (const child of [...world.children]) {
       world.remove(child);
@@ -2165,6 +2210,11 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     }
     const people: THREE.Group[] = [];
     const clouds: THREE.Object3D[] = [];
+    const taskTitles = new Map(
+      state.tasks
+        .filter((task) => task.status === 'running' || task.status === 'awaiting_approval')
+        .map((task) => [task.employeeId, task.title]),
+    );
 
     shownFloors.forEach((floorNo, floorIndex) => {
       const floorGroup = new THREE.Group();
@@ -2273,11 +2323,6 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         const accent = THEME.accentPalette.length
           ? THEME.accentPalette[state.departments.indexOf(department) % THEME.accentPalette.length]
           : department.color;
-        const taskTitles = new Map(
-          state.tasks
-            .filter((task) => task.status === 'running' || task.status === 'awaiting_approval')
-            .map((task) => [task.employeeId, task.title]),
-        );
         const pod = buildPod(
           { ...department, color: accent },
           employees,

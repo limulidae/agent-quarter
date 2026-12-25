@@ -1599,6 +1599,25 @@ button.danger-solid:hover:not(:disabled) {
   padding: 14px 0;
   margin: 0;
 }
+.board-note {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 10px;
+}
+button.show-more {
+  width: 100%;
+  border: 1px dashed var(--line);
+  background: transparent;
+  color: var(--muted);
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 13px;
+  cursor: pointer;
+}
+button.show-more:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--muted);
+}
 .task-card {
   text-align: left;
   background: var(--card);
@@ -2110,20 +2129,33 @@ button.floor-card {
   font-size: 16.5px;
 }
 .floor-card-meta {
-  white-space: normal;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
+  /* One line: a wrapped department list stretched every card and
+     pushed the 3D stage below the fold. Full list is in title=. */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.4;
 }
 .office-tools {
   margin-bottom: 10px;
+  flex-wrap: nowrap;
+}
+.office-tools .hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+}
+.employee-search {
+  width: min(300px, 100%);
 }
 .employee-search input {
   padding: 8px 15px;
 }
 .office3d {
-  height: clamp(500px, calc(100dvh - 300px), 780px);
+  /* Fit header + banner + floor cards + tools + stage in one screen
+     at 900px-tall windows instead of cropping the ground floor. */
+  height: clamp(460px, calc(100dvh - 330px), 780px);
 }
 /* Org chart: subtitles wrap instead of truncating */
 .org-breadcrumb {
@@ -2298,11 +2330,14 @@ button.floor-card {
   .floor-card-meta {
     font-size: 11.5px;
   }
+  .office-tools {
+    flex-wrap: wrap;
+  }
   .office-tools .hint {
     display: none;
   }
   .employee-search {
-    flex: 1;
+    flex: 1 1 100%;
     width: auto;
   }
   .office3d {
