@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { findAppRoot, isDemoMode, loadConfig } from './config.js';
+import { findAppRoot, isDemoMode, loadConfig, SETUP_MODEL_ID } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
@@ -33,6 +33,7 @@ import { validateTheme } from '../shared/theme.js';
 import {
   connectService,
   disconnectService,
+  migrateAssumedInternalMarks,
   migrateLegacySetup,
   restoreConnectedServiceBrains,
   serviceStatuses,
@@ -52,6 +53,14 @@ try {
   migrateLegacySetup(store, config);
 } catch (err) {
   console.error(`Legacy setup migration failed: ${String(err instanceof Error ? err.message : err)}`);
+}
+// Services joined before internal became an explicit choice must not keep
+// an assumed internal mark (#55). Failure is logged; the in-memory marks
+// are already cleared, so confidential routing stays safe this run.
+try {
+  migrateAssumedInternalMarks(store, config);
+} catch (err) {
+  console.error(`Assumed-internal migration failed: ${String(err instanceof Error ? err.message : err)}`);
 }
 const app = Fastify({ logger: false });
 
@@ -441,10 +450,24 @@ app.delete('/api/employees/:id', async (req, reply) => {
   for (const e of store.state.employees) {
     if (e.managerId === id) e.managerId = employee.managerId;
   }
+  // Routines of the deleted employee are disabled, not left enabled to
+  // fire at nobody (#53) — same as department deletion. They stay in the
+  // export, and import drops them by name (see config/import).
+  const disabledRoutines: string[] = [];
+  for (const routine of store.state.routines) {
+    if (routine.employeeId === id && routine.enabled) {
+      routine.enabled = false;
+      disabledRoutines.push(routine.name);
+      store.audit(
+        'routine.disabled',
+        `"${routine.name}" disabled: its employee ${employee.name} was deleted`,
+      );
+    }
+  }
   store.state.employees = store.state.employees.filter((e) => e.id !== id);
   store.audit('employee.deleted', `Deleted employee ${employee.name}`);
   store.save();
-  return { ok: true };
+  return { ok: true, disabledRoutines };
 });
 
 /** Export org configuration (departments/employees/models/routines) without secrets. */
@@ -469,13 +492,60 @@ app.post('/api/config/import', async (req, reply) => {
   if (loopError) return reply.code(400).send({ error: `Invalid import: ${loopError}` });
   const deptIds = new Set(body.departments.map((d) => d.id));
   const modelIds = new Set(body.models.map((m) => m.id));
+  const existingModels = new Map(store.state.models.map((m) => [m.id, m]));
+  // Old exports name the legacy `setup-model` brain (#56). Unless a live
+  // legacy setup still backs it locally, that entry has no endpoint/key
+  // behind it and every task would fail — remap its references to a
+  // connected service brain (or the imported/current default, else mock)
+  // and drop the dead entry, naming the remap in the response.
+  const setupModelBacked =
+    config.setup != null && config.setup.provider !== 'demo' && existingModels.has(SETUP_MODEL_ID);
+  const referencesSetupModel =
+    body.defaultModelId === SETUP_MODEL_ID ||
+    body.employees.some(
+      (e) =>
+        e.defaultModelId === SETUP_MODEL_ID ||
+        (e.allowedModelIds ?? []).includes(SETUP_MODEL_ID) ||
+        (e.fallbackModelIds ?? []).includes(SETUP_MODEL_ID),
+    );
+  const joinedBrainIds = SERVICES.filter(
+    (svc) => svc.kind !== 'demo' && config.services?.[svc.id]?.connectedAt,
+  ).map((svc) => svc.modelId);
+  const setupModelTarget =
+    referencesSetupModel && !setupModelBacked
+      ? [
+          config.defaultBrainModelId,
+          ...joinedBrainIds,
+          body.defaultModelId,
+          store.state.defaultModelId,
+          'mock',
+          ...body.models.map((m) => m.id),
+        ].find(
+          (id): id is string =>
+            Boolean(id) && id !== SETUP_MODEL_ID && (modelIds.has(id!) || joinedBrainIds.includes(id!)),
+        )
+      : undefined;
+  if (referencesSetupModel && !setupModelBacked && !setupModelTarget) {
+    return reply.code(400).send({
+      error:
+        'Invalid import: employees use the old "setup-model" brain, but the import contains no other brain to move them to. Add a brain (or connect an AI service) and import again.',
+    });
+  }
+  const remapModelId = (id: string): string =>
+    id === SETUP_MODEL_ID && setupModelTarget ? setupModelTarget : id;
+  const effectiveModelIds = new Set([...modelIds].filter((id) => setupModelBacked || id !== SETUP_MODEL_ID));
+  if (setupModelBacked) effectiveModelIds.add(SETUP_MODEL_ID);
+  if (setupModelTarget) effectiveModelIds.add(setupModelTarget);
+  // Connected-service brains are restored after import (#50), so references
+  // to them stay valid even when the import omitted the entry.
+  for (const id of joinedBrainIds) effectiveModelIds.add(id);
   for (const e of body.employees) {
     if (!deptIds.has(e.departmentId)) {
       return reply
         .code(400)
         .send({ error: `Employee ${e.name} references missing department: ${e.departmentId}` });
     }
-    if (!modelIds.has(e.defaultModelId)) {
+    if (!effectiveModelIds.has(remapModelId(e.defaultModelId))) {
       return reply
         .code(400)
         .send({ error: `Employee ${e.name} references missing default model: ${e.defaultModelId}` });
@@ -510,7 +580,7 @@ app.post('/api/config/import', async (req, reply) => {
   if (
     body.defaultModelId !== undefined &&
     body.defaultModelId !== null &&
-    !modelIds.has(body.defaultModelId)
+    !effectiveModelIds.has(remapModelId(body.defaultModelId))
   ) {
     return reply
       .code(400)
@@ -527,43 +597,65 @@ app.post('/api/config/import', async (req, reply) => {
       return reply.code(400).send({ error: `Invalid import: employee ${e.name} has malformed model lists` });
     }
   }
+  // Routines whose employee is not in the import are dropped and named in
+  // the response (#53), not a refusal: deleting an employee/department
+  // keeps their (disabled) routines, so our own export must re-import.
+  const droppedRoutines: string[] = [];
+  const keptRoutines: OfficeState['routines'] = [];
   if (Array.isArray(body.routines)) {
     for (const r of body.routines) {
       if (!importedEmployeeIds.has(r.employeeId)) {
-        return reply.code(400).send({
-          error: `Invalid import: routine "${r.name}" references missing employee: ${r.employeeId}`,
-        });
+        droppedRoutines.push(r.name);
+        continue;
       }
       if (!isValidCron(r.cron) || !cronHasNextRun(r.cron)) {
         return reply
           .code(400)
           .send({ error: `Invalid import: routine "${r.name}" has a schedule that never runs: ${r.cron}` });
       }
+      keptRoutines.push(r);
     }
   }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
   // Build the whole next org in locals first (#34): nothing is assigned
   // until every normalization has succeeded.
-  const existingModels = new Map(store.state.models.map((m) => [m.id, m]));
   const nextEmployees = body.employees.map((e) => {
-    const allowedModelIds = (e.allowedModelIds ?? []).filter((id) => modelIds.has(id));
-    if (!allowedModelIds.includes(e.defaultModelId)) allowedModelIds.push(e.defaultModelId);
+    const defaultModelId = remapModelId(e.defaultModelId);
+    const allowedModelIds = [
+      ...new Set((e.allowedModelIds ?? []).map(remapModelId).filter((id) => effectiveModelIds.has(id))),
+    ];
+    if (!allowedModelIds.includes(defaultModelId)) allowedModelIds.push(defaultModelId);
     return {
       ...e,
+      defaultModelId,
       status: 'idle' as const,
       currentTaskId: null,
       allowedModelIds,
-      fallbackModelIds: (e.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),
+      fallbackModelIds: [
+        ...new Set((e.fallbackModelIds ?? []).map(remapModelId).filter((id) => effectiveModelIds.has(id))),
+      ],
     };
   });
-  const nextModels = body.models.map((m) => ({
-    ...m,
-    endpoint: existingModels.get(m.id)?.endpoint ?? '',
-    apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
-  }));
-  const nextRoutines = Array.isArray(body.routines)
-    ? body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }))
-    : store.state.routines.filter((r) => importedEmployeeIds.has(r.employeeId));
+  const nextModels: ModelConfig[] = body.models
+    .filter((m) => setupModelBacked || m.id !== SETUP_MODEL_ID)
+    .map((m) => ({
+      ...m,
+      endpoint: existingModels.get(m.id)?.endpoint ?? '',
+      apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
+    }));
+  // A live legacy setup keeps its brain even if the import omitted it.
+  if (setupModelBacked && !nextModels.some((m) => m.id === SETUP_MODEL_ID)) {
+    nextModels.push(existingModels.get(SETUP_MODEL_ID)!);
+  }
+  let nextRoutines: OfficeState['routines'];
+  if (Array.isArray(body.routines)) {
+    nextRoutines = keptRoutines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }));
+  } else {
+    nextRoutines = store.state.routines.filter((r) => importedEmployeeIds.has(r.employeeId));
+    for (const r of store.state.routines) {
+      if (!importedEmployeeIds.has(r.employeeId)) droppedRoutines.push(r.name);
+    }
+  }
   // Connected services keep their brains even if the import dropped them,
   // and the exported default brain is honoured (#50). Without an exported
   // default, keep the current one only if it still exists. The default is
@@ -574,9 +666,11 @@ app.post('/api/config/import', async (req, reply) => {
   let nextDefault = store.state.defaultModelId;
   let nextConfigDefault = config.defaultBrainModelId;
   if (body.defaultModelId !== undefined) {
-    nextDefault = body.defaultModelId ?? undefined;
-    nextConfigDefault = body.defaultModelId ?? undefined;
+    nextDefault = body.defaultModelId ? remapModelId(body.defaultModelId) : undefined;
+    nextConfigDefault = nextDefault;
   } else {
+    if (nextDefault === SETUP_MODEL_ID && setupModelTarget) nextDefault = setupModelTarget;
+    if (nextConfigDefault === SETUP_MODEL_ID && setupModelTarget) nextConfigDefault = setupModelTarget;
     if (nextDefault && !allModelIds.has(nextDefault)) nextDefault = undefined;
     if (nextConfigDefault && !allModelIds.has(nextConfigDefault)) nextConfigDefault = undefined;
   }
@@ -601,10 +695,18 @@ app.post('/api/config/import', async (req, reply) => {
   store.state.routines = nextRoutines;
   store.audit(
     'config.imported',
-    `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees`,
+    `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees` +
+      (droppedRoutines.length
+        ? `; routines dropped (employee not in import): ${droppedRoutines.join(', ')}`
+        : '') +
+      (setupModelTarget ? `; old "${SETUP_MODEL_ID}" brain remapped to "${setupModelTarget}"` : ''),
   );
   store.save();
-  return { ok: true };
+  return {
+    ok: true,
+    droppedRoutines,
+    remappedModels: setupModelTarget ? [{ from: SETUP_MODEL_ID, to: setupModelTarget }] : [],
+  };
 });
 
 app.patch('/api/models/:id', async (req, reply) => {

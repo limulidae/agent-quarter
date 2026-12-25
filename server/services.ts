@@ -439,6 +439,38 @@ export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
   return true;
 }
 
+/**
+ * One-time startup migration (#55): services joined before internal became
+ * an explicit choice kept an assumed `internal: true` brain mark for
+ * "My own AI service" / OpenCode, so confidential work could leave the
+ * building and an empty-model OpenCode was refused as unconfigured. When a
+ * joined custom/OpenCode connection carries no explicit internal value,
+ * the user never chose it: record internal=false on the connection (which
+ * makes the migration run once) and clear the brain mark. An explicit
+ * true/false from the user is never overridden.
+ * Returns true when anything was migrated.
+ */
+export function migrateAssumedInternalMarks(store: Store, config: AppConfig): boolean {
+  const cleared: string[] = [];
+  for (const id of ['custom', 'opencode'] as const) {
+    const connection = config.services?.[id];
+    if (!isJoined(connection) || connection!.internal !== undefined) continue;
+    connection!.internal = false;
+    const def = serviceDef(id)!;
+    const brain = store.state.models.find((m) => m.id === def.modelId);
+    if (brain) brain.internal = false;
+    cleared.push(def.name);
+  }
+  if (cleared.length === 0) return false;
+  writeServicesToConfigFile(config);
+  store.audit(
+    'config.migrated',
+    `Cleared assumed internal mark (never explicitly chosen) for: ${cleared.join(', ')}`,
+  );
+  store.save();
+  return true;
+}
+
 /** Recreate brains for connected services missing from the catalog (#50, e.g. after import). */
 export function restoreConnectedServiceBrains(state: OfficeState, config: AppConfig): void {
   for (const def of SERVICES) {
@@ -474,6 +506,10 @@ export async function connectService(
     return serviceStatuses(config, store.state);
   }
   const existing = config.services?.[def.id];
+  // Was any real service already joined before this one? (#54)
+  const hadRealService =
+    Object.values(config.services ?? {}).some((c) => isJoined(c)) ||
+    (config.setup != null && config.setup.provider !== 'demo');
   const connection: ServiceConnection = { ...existing, connectedAt: new Date().toISOString() };
   if (input.internal !== undefined) {
     // Only a user's own endpoint/OpenCode may be marked internal (#42);
@@ -530,10 +566,17 @@ export async function connectService(
     connection,
     input.internal !== undefined ? connection.internal : undefined,
   );
+  // Adding the first real service ends demo mode (#54): the banner promised
+  // "add your AI key to make it real", so pretend answers must not continue
+  // behind the user's back. Editing/reconnecting when a real service was
+  // already joined leaves a deliberately-on demo switch alone.
+  if (!hadRealService && isDemoMode(config)) {
+    config.demoMode = false;
+    writeServicesToConfigFile(config);
+    store.audit('service.disconnected', 'Demo mode turned off: first real AI service added');
+  }
   // First real brain while the default is still pretend demo: make it the
   // default and move demo employees onto it — joining must just work.
-  // (The demo switch itself is left alone; the wizard turns it off when the
-  // user picks real services there, and the banner/card show it meanwhile.)
   const currentDefault = config.defaultBrainModelId ?? store.state.defaultModelId ?? 'mock';
   if (currentDefault === 'mock') {
     config.defaultBrainModelId = def.modelId;

@@ -22,6 +22,7 @@ import {
 } from '../server/services.js';
 import { cronHasNextRun, cronMatches, isValidCron, nextRunAt } from '../shared/schedule.js';
 import type { OfficeState, Task } from '../shared/types.js';
+import { startTestServer } from './server-harness.js';
 
 const FAKE_KEY = 'sk-test-33-50-fake-key';
 
@@ -353,45 +354,26 @@ test('#49 findOnPath tries a name that already has a PATHEXT extension as given'
 });
 
 test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, guards hold', async () => {
-  const { spawn } = await import('node:child_process');
-  const dir = mkdtempSync(join(tmpdir(), 'aq-routes-'));
-  const dataDir = join(dir, 'data');
-  const configPath = join(dir, 'config.local.json');
-  writeFileSync(
-    configPath,
-    JSON.stringify({
-      services: {
-        'openai-api': {
-          apiKey: FAKE_KEY,
-          baseUrl: 'https://api.openai.com/v1',
-          model: 'gpt-4o',
-          connectedAt: new Date().toISOString(),
-        },
+  // #52: OS-assigned port (never 4600) + random AQ_TOKEN on every request,
+  // so this test can never mutate a real running company.
+  const server = await startTestServer({
+    services: {
+      'openai-api': {
+        apiKey: FAKE_KEY,
+        baseUrl: 'https://api.openai.com/v1',
+        model: 'gpt-4o',
+        connectedAt: new Date().toISOString(),
       },
-      defaultBrainModelId: 'svc-openai-api',
-    }),
-  );
-  const port = 4600 + Math.floor(Math.random() * 800);
-  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    cwd: process.cwd(),
-    env: { ...process.env, PORT: String(port), AQ_DATA_DIR: dataDir, AQ_CONFIG_PATH: configPath },
-    stdio: ['ignore', 'pipe', 'pipe'],
+    },
+    defaultBrainModelId: 'svc-openai-api',
   });
-  const base = `http://127.0.0.1:${port}`;
+  assert.notEqual(server.port, 4600);
+  const fetch = server.api;
   try {
-    for (let i = 0; i < 100; i++) {
-      try {
-        const res = await fetch(`${base}/api/health`);
-        if (res.ok) break;
-      } catch {
-        /* not up yet */
-      }
-      await new Promise((r) => setTimeout(r, 200));
-    }
-    const getState = async () => (await (await fetch(`${base}/api/state`)).json()) as OfficeState;
+    const getState = async () => (await (await fetch('/api/state')).json()) as OfficeState;
     const before = await getState();
     assert.ok(before.models.some((m) => m.id === 'svc-openai-api') || true);
-    const exported = (await (await fetch(`${base}/api/config/export`)).json()) as Record<string, unknown> & {
+    const exported = (await (await fetch('/api/config/export')).json()) as Record<string, unknown> & {
       employees: Record<string, unknown>[];
       models: { id: string }[];
     };
@@ -403,7 +385,7 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
       employees: exported.employees.slice(0, 1),
       theme: { frameColor: 'red' },
     };
-    const badRes = await fetch(`${base}/api/config/import`, {
+    const badRes = await fetch('/api/config/import', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(badImport),
@@ -425,7 +407,7 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
         fallbackModelIds: [],
       })),
     };
-    const okRes = await fetch(`${base}/api/config/import`, {
+    const okRes = await fetch('/api/config/import', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(importBody),
@@ -439,14 +421,14 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
     );
 
     // #50: deleting the default brain / a connected service brain refused.
-    const delDefault = await fetch(`${base}/api/models/mock`, { method: 'DELETE' });
+    const delDefault = await fetch('/api/models/mock', { method: 'DELETE' });
     assert.equal(delDefault.status, 400);
-    const delSvc = await fetch(`${base}/api/models/svc-openai-api`, { method: 'DELETE' });
+    const delSvc = await fetch('/api/models/svc-openai-api', { method: 'DELETE' });
     assert.equal(delSvc.status, 400);
 
     // #50: new employee with a nonexistent brain refused.
     const deptId = afterImport.departments[0].id;
-    const badEmp = await fetch(`${base}/api/employees`, {
+    const badEmp = await fetch('/api/employees', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Ghost', departmentId: deptId, defaultModelId: 'no-such-brain' }),
@@ -455,7 +437,7 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
 
     // #38: choosing a new catalog model as default also allows it.
     const newModel = (await (
-      await fetch(`${base}/api/models`, {
+      await fetch('/api/models', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: 'Catalog New', adapter: 'claude-code', model: 'opus' }),
@@ -463,7 +445,7 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
     ).json()) as { id: string };
     const emp = afterImport.employees[0];
     const patched = (await (
-      await fetch(`${base}/api/employees/${emp.id}`, {
+      await fetch(`/api/employees/${emp.id}`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ defaultModelId: newModel.id }),
@@ -472,26 +454,26 @@ test('#34/#36/#37/#38/#50 routes: refused import unchanged, default honoured, gu
     assert.ok(patched.allowedModelIds.includes(newModel.id));
 
     // #37: impossible routine refused; #36 schedule-info carries server TZ.
-    const badRoutine = await fetch(`${base}/api/routines`, {
+    const badRoutine = await fetch('/api/routines', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Never', employeeId: emp.id, cron: '0 9 30 2 *', enabled: true }),
     });
     assert.equal(badRoutine.status, 400);
-    const goodRoutine = await fetch(`${base}/api/routines`, {
+    const goodRoutine = await fetch('/api/routines', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'Weekdays', employeeId: emp.id, cron: '0 9 * * 1-5', enabled: true }),
     });
     assert.equal(goodRoutine.status, 200);
-    const info = (await (await fetch(`${base}/api/routines/schedule-info`)).json()) as {
+    const info = (await (await fetch('/api/routines/schedule-info')).json()) as {
       timeZone: string;
       nextRuns: Record<string, string | null>;
     };
     assert.ok(typeof info.timeZone === 'string' && info.timeZone.length > 0);
     assert.ok(Object.values(info.nextRuns).some((v) => typeof v === 'string'));
   } finally {
-    child.kill('SIGKILL');
+    server.close();
   }
 });
 

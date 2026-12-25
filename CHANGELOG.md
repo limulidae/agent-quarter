@@ -8,6 +8,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Issues #52–#57 round.** Route tests now spawn the server on an
+  OS-assigned port (never the app default 4600) with a random `AQ_TOKEN`
+  on every request and abort if the child exits early, so a test can never
+  mutate a real running company (#52). Deleting an employee disables their
+  routines like department deletion does, and importing an export whose
+  routines reference a deleted employee drops those routines by name
+  (reported in the response and UI) instead of refusing — your own export
+  always re-imports (#53). Adding your first real AI service turns demo
+  mode off server-side, and if demo is on while a real service is already
+  connected the banner says so and offers **Turn demo off** directly;
+  deliberately turning demo on later still survives editing a service
+  (#54). "My own AI service" / OpenCode joined before internal became an
+  explicit choice no longer keep an assumed internal mark: a one-time
+  startup migration records `internal: false` when no explicit value was
+  ever chosen (explicit choices are never overridden), so confidential
+  work cannot silently leave and empty-model OpenCode works for ordinary
+  tasks (#55). Old exports naming the legacy `setup-model` brain import
+  cleanly: references remap to the connected service brain (or the
+  imported/current default, else demo), the dead entry is dropped, and
+  the remap is named in the response and UI (#56). The wizard's
+  company-name sign now renders the name on the sign pill (it was white
+  text on the pale ground), truncating long names with an ellipsis and
+  shrinking to fit CJK names (#57).
+
 - **Issues #33–#51 hardening round.** Scenery colour drags preview locally,
   save after a pause, and coalesce into one audit entry instead of erasing
   history. Refused imports now validate everything (theme, default brain,

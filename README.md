@@ -56,7 +56,9 @@ sent to the AI provider you chose. You can remove it any time in setup.
 Demo mode needs no key at all — every employee answers with clearly labeled fake replies and nothing is ever sent out, so you
 can explore safely before spending anything. Demo is a separate on/off
 switch: turning it on or off never touches your real services, keys, default
-brain, or any employee's brain.
+brain, or any employee's brain. Adding your first real AI service turns demo
+off automatically; turning demo on deliberately afterwards survives editing a
+service, and the banner then offers **Turn demo off** directly.
 
 > **Windows / Mac warning on first launch?** The start files are plain,
 > unsigned scripts, so Windows SmartScreen may say "Windows protected your
@@ -112,7 +114,7 @@ The setup wizard is backed by local API endpoints (same Origin/Host guard and op
 
 | Endpoint                         | What it does                                                                                                                                                                                                                                                                                                                             |
 | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/setup/status`          | `{ configured, demo, provider?, model?, keyMasked?, companyName? }` — the key is only ever shown as its last 4 characters                                                                                                                                                                                                                |
+| `GET /api/setup/status`          | `{ configured, demo, hasRealService, provider?, model?, keyMasked?, companyName? }` — the key is only ever shown as its last 4 characters                                                                                                                                                                                                |
 | `POST /api/setup/save`           | Save provider (`openai` / `anthropic` / `gemini` / `openrouter` / `custom` / `cli` / `demo`), key, base URL, and model. The key is written only to `config.local.json` (mode `0600` where supported), never to `data/state.json` or the export. Creates/updates the `setup-model` catalog entry and moves mock-default employees onto it |
 | `POST /api/setup/test`           | Tiny chat-completion probe (works with an unsaved key); returns `{ ok }` or a plain-language error                                                                                                                                                                                                                                       |
 | `POST /api/setup/apply-template` | Replace the org with a starter template (`solo` / `small-business` / `newsroom` / `software` / `blank`) and set the company name; model catalog is kept, active tasks block the replace                                                                                                                                                  |
@@ -131,7 +133,7 @@ Everything is configured in the web UI's **Organization** tab — no JSON editin
 - **Departments**: add / edit / delete, with name, floor, description, and a "confidential department (internal models only)" flag. Deleting a department deletes its employees too, after a confirmation naming everyone affected; it is blocked while a member task is running.
 - **Employees**: add / edit / delete, with name, title, department, **manager (reporting line)**, default model, allowed models, fallback models, and workspace directory. Deleting a manager reassigns their reports to the manager's own manager.
 - The org chart, 3D office, and department cards reflect every change immediately. State is stored locally in `data/state.json` (gitignored).
-- **Import / export**: export the organization (departments / employees / model catalog / routines, without endpoints or keys) as JSON for backup or moving to another machine, and import it back. Locally configured endpoints are preserved on import. Imports that would orphan active (queued/running/awaiting-approval) tasks are refused; deleting an employee or department with active tasks is likewise blocked.
+- **Import / export**: export the organization (departments / employees / model catalog / routines, without endpoints or keys) as JSON for backup or moving to another machine, and import it back. Locally configured endpoints are preserved on import. Routines whose employee is not in the import are dropped and named in the result (deleting an employee/department disables their routines, so your own export always re-imports), and old exports naming the legacy `setup-model` brain remap those employees to your connected service brain (or the default/demo brain), also named in the result. Imports that would orphan active (queued/running/awaiting-approval) tasks are refused; deleting an employee or department with active tasks is likewise blocked.
 
 ## Models and adapters
 

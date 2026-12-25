@@ -9,20 +9,30 @@ const headers = (hasBody = false): Record<string, string> => ({
 });
 
 export async function fetchState(): Promise<OfficeState> {
-  const res = await fetch('/api/state', { headers: headers() });
+  const res = await fetch('/api/state', { headers: headers(), cache: 'no-store' });
   if (!res.ok) throw new Error(`state ${res.status}`);
   return (await res.json()) as OfficeState;
 }
 
 export async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'POST', headers: headers(true), body: JSON.stringify(body) });
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: headers(true),
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
   return data;
 }
 
 export async function patchJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, { method: 'PATCH', headers: headers(true), body: JSON.stringify(body) });
+  const res = await fetch(path, {
+    method: 'PATCH',
+    headers: headers(true),
+    body: JSON.stringify(body),
+    cache: 'no-store',
+  });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
   return data;
@@ -33,14 +43,14 @@ export async function patchJson<T>(path: string, body: unknown): Promise<T> {
  * (Export and DELETE previously used bare fetch and failed in token mode.)
  */
 export async function deleteJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: 'DELETE', headers: headers() });
+  const res = await fetch(path, { method: 'DELETE', headers: headers(), cache: 'no-store' });
   const data = (await res.json()) as T & { error?: string };
   if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
   return data;
 }
 
 export async function fetchExport(): Promise<unknown> {
-  const res = await fetch('/api/config/export', { headers: headers() });
+  const res = await fetch('/api/config/export', { headers: headers(), cache: 'no-store' });
   const data = (await res.json()) as { error?: string };
   if (!res.ok) throw new Error(data.error ?? `export ${res.status}`);
   return data;
@@ -99,6 +109,7 @@ export function subscribeState(
 export interface SetupStatus {
   configured: boolean;
   demo: boolean;
+  hasRealService?: boolean;
   provider?: string;
   model?: string;
   baseUrl?: string;
@@ -109,7 +120,7 @@ export interface SetupStatus {
 }
 
 export async function fetchSetupStatus(): Promise<SetupStatus> {
-  const res = await fetch('/api/setup/status', { headers: headers() });
+  const res = await fetch('/api/setup/status', { headers: headers(), cache: 'no-store' });
   if (!res.ok) throw new Error(`setup ${res.status}`);
   return (await res.json()) as SetupStatus;
 }
@@ -135,7 +146,7 @@ export interface ScheduleInfo {
 }
 
 export async function fetchScheduleInfo(): Promise<ScheduleInfo> {
-  const res = await fetch('/api/routines/schedule-info', { headers: headers() });
+  const res = await fetch('/api/routines/schedule-info', { headers: headers(), cache: 'no-store' });
   if (!res.ok) throw new Error(`schedule-info ${res.status}`);
   return (await res.json()) as ScheduleInfo;
 }
@@ -148,7 +159,7 @@ export interface ServicesReport {
 }
 
 export async function fetchServices(): Promise<ServicesReport> {
-  const res = await fetch('/api/services', { headers: headers() });
+  const res = await fetch('/api/services', { headers: headers(), cache: 'no-store' });
   if (!res.ok) throw new Error(`services ${res.status}`);
   return (await res.json()) as ServicesReport;
 }

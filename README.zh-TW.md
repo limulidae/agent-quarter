@@ -40,7 +40,7 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 
 **你的 key 只留在你的電腦上。** 它只存在本機檔案（`config.local.json`），
 不會上傳或分享，只會送到你選的那家 AI 服務商。隨時可以在設定裡移除。
-示範模式完全不用 key——所有員工都只會給清楚標示的假回覆，也不會真的寄出任何東西，可以先安心探索再花錢。示範是獨立的開／關開關：開或關都不會動到你的真服務、金鑰、預設大腦或任何員工的大腦。
+示範模式完全不用 key——所有員工都只會給清楚標示的假回覆，也不會真的寄出任何東西，可以先安心探索再花錢。示範是獨立的開／關開關：開或關都不會動到你的真服務、金鑰、預設大腦或任何員工的大腦。加入第一個真的 AI 服務時，示範模式會自動關閉；之後刻意再打開示範模式，編輯服務也不會把它偷偷關掉，橫幅會直接提供「關掉示範模式」。
 
 > **Windows / Mac 第一次跳警告？** 啟動檔是未簽名的純文字腳本，所以
 > Windows SmartScreen 可能顯示「Windows 已保護您的電腦」（按
@@ -93,7 +93,7 @@ npm run dev:web    # 終端機 2：前端 http://127.0.0.1:5173
 
 | Endpoint                         | 功能                                                                                                                                                                                                                                                                     |
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/setup/status`          | `{ configured, demo, provider?, model?, keyMasked?, companyName? }`——key 永遠只顯示最後 4 碼                                                                                                                                                                             |
+| `GET /api/setup/status`          | `{ configured, demo, hasRealService, provider?, model?, keyMasked?, companyName? }`——key 永遠只顯示最後 4 碼                                                                                                                                                             |
 | `POST /api/setup/save`           | 儲存 provider（`openai`／`anthropic`／`gemini`／`openrouter`／`custom`／`cli`／`demo`）、key、base URL 與 model。key 只寫入 `config.local.json`（支援時 mode `0600`），永不進 `data/state.json` 或匯出檔。建立/更新 `setup-model` 目錄條目，並把 mock 預設員工移到它上面 |
 | `POST /api/setup/test`           | 微型 chat completion 探測（可用未儲存的 key）；回 `{ ok }` 或白話錯誤訊息                                                                                                                                                                                                |
 | `POST /api/setup/apply-template` | 用起步模板（`solo`／`small-business`／`newsroom`／`software`／`blank`）取代組織並設定公司名；model 目錄保留，進行中任務會擋下取代                                                                                                                                        |
@@ -112,7 +112,7 @@ OpenAI 用 `https://api.openai.com/v1`，OpenRouter 用 `https://openrouter.ai/a
 - **部門**：新增／編輯／刪除部門，設定名稱、樓層、說明，以及「機密部門（只准內部 model）」。刪除部門會連同裡面的員工一起刪，刪之前會跳確認並列出所有人；有員工任務執行中時會擋下。
 - **員工**：新增／編輯／刪除員工，設定姓名、職稱、部門、**主管（匯報線）**、預設 model、允許使用的 model、備援 model、工作目錄。刪除主管時，下屬自動改向其主管匯報。
 - 組織圖、3D 辦公室、部門卡片即時反映所有變更，設定存在本機 `data/state.json`（已 gitignore）。
-- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。會讓進行中任務（排隊/執行/待批准）失去員工或部門的匯入會被拒絕；刪除有執行中任務的員工或部門也會被擋。
+- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。員工不在匯入內容中的巡邏會被略過並在結果中列名（刪除員工／部門時會停用其巡邏，所以自己的匯出檔一定能再匯入）；舊匯出檔裡的 `setup-model` 大腦會改派到已連線的服務大腦（或預設／示範大腦），同樣會在結果中說明。會讓進行中任務（排隊/執行/待批准）失去員工或部門的匯入會被拒絕；刪除有執行中任務的員工或部門也會被擋。
 
 ## Model 與 Adapter
 

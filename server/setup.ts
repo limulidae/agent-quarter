@@ -80,6 +80,8 @@ export interface SetupStatus {
   /** True once setup is complete (key, CLI, or demo chosen); false shows the wizard. */
   configured: boolean;
   demo: boolean;
+  /** True when a real (non-demo) service/setup exists (#54 banner wording). */
+  hasRealService: boolean;
   provider?: SetupProvider;
   model?: string;
   baseUrl?: string;
@@ -109,6 +111,9 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
       isDemoMode(config) ||
       Object.values(config.services ?? {}).some((c) => Boolean(c?.connectedAt)),
     demo: isDemoMode(config),
+    hasRealService:
+      (setup !== null && setup.provider !== 'demo') ||
+      Object.values(config.services ?? {}).some((c) => Boolean(c?.connectedAt)),
     companyName: state.companyName,
     companyCreated: hasExistingData(state),
     existingInstall: hasExistingData(state),
