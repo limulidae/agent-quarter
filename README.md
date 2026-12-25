@@ -30,12 +30,17 @@ Then:
    that is normal. Your browser opens automatically at
    `http://127.0.0.1:4600`. To stop, close that window (or press Ctrl+C in it).
 
-3. **Follow the setup wizard.** Paste an API key from OpenAI, Anthropic
-   (Claude), Google Gemini, or OpenRouter — or point it at your own
-   company's AI server, use a CLI you already have installed (Claude Code,
-   Cursor, …), or pick **demo mode** to look around first with fake replies.
-   The wizard can test your key before saving, and tells you in plain words
-   if something is wrong.
+3. **Connect your AI subscriptions — as many as you have.** The wizard
+   shows every service as a checklist: Claude Code, Cursor, Antigravity,
+   Gemini CLI, OpenCode, API keys (OpenAI, Anthropic, Gemini, OpenRouter),
+   your own company's AI server, or **demo mode** to look around first.
+   Tick everything you already pay for; subscriptions connect with one
+   press (no key to paste), API services ask for a pasted key. Then pick
+   the **default brain** new employees start with. Later, the **AI
+   service** tab shows the same cards with honest status (connected /
+   installed but sign-in not verified / not found), a Test button, and
+   which employees use each service — connect or disconnect any time,
+   and give different employees different brains in Organization.
 4. **Build your company.** Pick a starter team (solo, small business,
    newsroom, software team, or blank), name your company, and you land in
    your 3D office. Rename people, add departments and floors, and dispatch

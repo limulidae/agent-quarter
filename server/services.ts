@@ -1,0 +1,469 @@
+import { spawn } from 'node:child_process';
+import {
+  accessSync,
+  chmodSync,
+  constants,
+  existsSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { delimiter, join } from 'node:path';
+import {
+  SERVICES,
+  serviceDef,
+  serviceKeySentinel,
+  type ServiceDef,
+  type ServiceId,
+  type ServiceStatus,
+} from '../shared/services.js';
+import type { ModelConfig, OfficeState } from '../shared/types.js';
+import type { AppConfig, ServiceConnection } from './config.js';
+import {
+  applySetupToState,
+  deleteSetupKey,
+  maskKey,
+  saveSetup,
+  testSetupConnection,
+  writeSetupToConfigFile,
+  type SetupInput,
+} from './setup.js';
+import type { Store } from './store.js';
+
+/**
+ * Many AI services at once. The user may connect every subscription they
+ * have (Claude Max, Cursor Pro, Antigravity, Gemini, API keys, their own
+ * endpoint) and give different employees different brains. Connections
+ * (and any API keys) live ONLY in config.local.json under `services`;
+ * state.json holds just the brain entries employees point at, with a
+ * sentinel instead of a key. Status is honest: a CLI found on PATH is
+ * "installed, sign-in not verified", never "connected" by itself.
+ */
+
+export interface ServiceInfo {
+  id: ServiceId;
+  status: ServiceStatus;
+  /** Brain entry employees use for this service. */
+  modelId: string;
+  /** CLI version line when probed, e.g. "2.0.14 (Claude Code)". */
+  version?: string;
+  /** Executable found on PATH (cli services). */
+  installed?: boolean;
+  /** Masked key, last 4 only (api services). */
+  keyMasked?: string;
+  model?: string;
+  baseUrl?: string;
+  /** True when this service provides the default brain for new employees. */
+  isDefaultBrain: boolean;
+}
+
+export interface ServicesReport {
+  services: ServiceInfo[];
+  defaultBrainModelId: string;
+  connectedCount: number;
+}
+
+/** Find an executable on PATH without running it. Windows checks PATHEXT. */
+export function findOnPath(
+  command: string,
+  pathEnv: string = process.env.PATH ?? '',
+  platform: string = process.platform,
+): string | null {
+  if (!command) return null;
+  if (command.includes('/') || command.includes('\\')) {
+    try {
+      accessSync(command, constants.X_OK);
+      return command;
+    } catch {
+      return existsSync(command) ? command : null;
+    }
+  }
+  const exts =
+    platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean) : [''];
+  for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
+    for (const ext of exts) {
+      const candidate = join(dir, command + ext.toLowerCase());
+      const candidateUpper = join(dir, command + ext.toUpperCase());
+      for (const path of ext ? [candidate, candidateUpper] : [candidate]) {
+        try {
+          accessSync(path, constants.X_OK);
+          return path;
+        } catch {
+          if (platform === 'win32' && existsSync(path)) return path;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Ask a CLI for its version. This never sends a prompt, so it spends no
+ * subscription quota and proves nothing about sign-in — the UI labels it
+ * exactly that way. Bounded by a timeout and a hard kill.
+ */
+export function probeVersion(
+  commandPath: string,
+  timeoutMs = 3000,
+): Promise<{ ok: boolean; version?: string }> {
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    const done = (result: { ok: boolean; version?: string }) => {
+      if (!settled) {
+        settled = true;
+        resolve(result);
+      }
+    };
+    let child;
+    try {
+      child = spawn(commandPath, ['--version'], {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(commandPath),
+      });
+    } catch {
+      return done({ ok: false });
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done({ ok: false });
+    }, timeoutMs);
+    child.stdout?.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.length > 4096) child.kill('SIGKILL');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.length > 4096) child.kill('SIGKILL');
+    });
+    child.on('error', () => {
+      clearTimeout(timer);
+      done({ ok: false });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      const firstLine = out.trim().split('\n')[0]?.trim().slice(0, 80);
+      done(code === 0 ? { ok: true, version: firstLine || undefined } : { ok: false });
+    });
+  });
+}
+
+const versionCache = new Map<string, { at: number; version?: string }>();
+
+async function cliVersion(commandPath: string): Promise<string | undefined> {
+  const cached = versionCache.get(commandPath);
+  if (cached && Date.now() - cached.at < 60_000) return cached.version;
+  const probed = await probeVersion(commandPath);
+  versionCache.set(commandPath, { at: Date.now(), version: probed.version });
+  return probed.version;
+}
+
+/** Legacy single-setup choice mapped onto the service it corresponds to. */
+function legacyServiceId(config: AppConfig): ServiceId | null {
+  const setup = config.setup;
+  if (!setup) return null;
+  if (setup.provider === 'demo') return 'demo';
+  if (setup.provider === 'cli') {
+    return setup.cliKind === 'gemini' ? 'gemini-cli' : ((setup.cliKind ?? null) as ServiceId | null);
+  }
+  const map: Record<string, ServiceId> = {
+    openai: 'openai-api',
+    anthropic: 'anthropic-api',
+    gemini: 'gemini-api',
+    openrouter: 'openrouter',
+    custom: 'custom',
+  };
+  return map[setup.provider] ?? null;
+}
+
+export function defaultBrainModelId(config: AppConfig, state: OfficeState): string {
+  return config.defaultBrainModelId ?? state.defaultModelId ?? 'mock';
+}
+
+function cliCommandFor(config: AppConfig, def: ServiceDef): string {
+  return config.adapters[def.adapter]?.command || def.command || '';
+}
+
+export async function serviceStatuses(
+  config: AppConfig,
+  state: OfficeState,
+  opts: { probe?: boolean } = {},
+): Promise<ServicesReport> {
+  const legacy = legacyServiceId(config);
+  const defaultBrain = defaultBrainModelId(config, state);
+  const services: ServiceInfo[] = [];
+  for (const def of SERVICES) {
+    const connection = config.services?.[def.id];
+    const info: ServiceInfo = {
+      id: def.id,
+      status: 'not-connected',
+      modelId: def.modelId,
+      isDefaultBrain: defaultBrain === def.modelId,
+    };
+    if (def.kind === 'demo') {
+      info.status = config.setup?.provider === 'demo' ? 'demo' : 'not-connected';
+    } else if (def.kind === 'cli') {
+      const found = findOnPath(cliCommandFor(config, def));
+      info.installed = Boolean(found);
+      if (found && opts.probe !== false) info.version = await cliVersion(found);
+      info.model = connection?.model;
+      if (connection || legacy === def.id) info.status = 'connected';
+      else info.status = found ? 'installed' : 'not-installed';
+    } else {
+      const legacyHere = legacy === def.id ? config.setup : null;
+      const key = connection?.apiKey ?? legacyHere?.apiKey;
+      info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
+      info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
+      if (key) info.keyMasked = maskKey(key);
+      if (connection || legacyHere) info.status = 'connected';
+    }
+    services.push(info);
+  }
+  return {
+    services,
+    defaultBrainModelId: defaultBrain,
+    connectedCount: services.filter((s) => s.status === 'connected').length,
+  };
+}
+
+/** Persist services + default brain in config.local.json, preserving the rest. */
+export function writeServicesToConfigFile(config: AppConfig): void {
+  const configPath = config.configPath ?? 'config.local.json';
+  let local: Record<string, unknown> = {};
+  if (existsSync(configPath)) {
+    try {
+      local = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+    } catch {
+      throw new Error(
+        'Your config.local.json file could not be read. Please fix or remove it, then try again.',
+      );
+    }
+  }
+  if (config.services && Object.keys(config.services).length > 0) local.services = config.services;
+  else delete local.services;
+  if (config.defaultBrainModelId) local.defaultBrainModelId = config.defaultBrainModelId;
+  else delete local.defaultBrainModelId;
+  const tmp = `${configPath}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(local, null, 2)}\n`, { mode: 0o600 });
+  renameSync(tmp, configPath);
+  try {
+    chmodSync(configPath, 0o600);
+  } catch {
+    /* Windows: POSIX modes unsupported; file is still gitignored and local. */
+  }
+}
+
+function serviceModelEntry(def: ServiceDef, connection: ServiceConnection): ModelConfig {
+  if (def.kind === 'cli') {
+    return {
+      id: def.modelId,
+      name: connection.model ? `${def.name} · ${connection.model}` : def.name,
+      adapter: def.adapter,
+      model: connection.model ?? '',
+      internal: def.id === 'opencode',
+    };
+  }
+  return {
+    id: def.modelId,
+    name: `${def.name} · ${connection.model ?? def.defaultModel ?? ''}`.trim(),
+    adapter: 'openai-compatible',
+    model: connection.model ?? def.defaultModel ?? '',
+    internal: def.id === 'custom',
+    endpoint: connection.baseUrl ?? def.baseUrl ?? '',
+    apiKeyEnv: serviceKeySentinel(def.id),
+  };
+}
+
+/** Make sure the brain entry exists and every employee may use it. */
+function ensureBrainEntry(state: OfficeState, def: ServiceDef, connection: ServiceConnection): void {
+  const entry = serviceModelEntry(def, connection);
+  const existing = state.models.findIndex((m) => m.id === def.modelId);
+  if (existing >= 0) state.models[existing] = entry;
+  else state.models.push(entry);
+  for (const employee of state.employees) {
+    if (!employee.allowedModelIds.includes(def.modelId)) employee.allowedModelIds.push(def.modelId);
+  }
+}
+
+function normalizeBaseUrl(raw: string): string {
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error('That service address does not look like a web address. Check it and try again.');
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    throw new Error('The service address must start with http:// or https://.');
+  }
+  if (url.username || url.password) {
+    throw new Error('Please remove the username/password from the address and paste the key separately.');
+  }
+  return raw.trim().replace(/\/+$/, '');
+}
+
+export interface ConnectInput {
+  id?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+}
+
+export async function connectService(
+  store: Store,
+  config: AppConfig,
+  input: ConnectInput,
+): Promise<ServicesReport> {
+  const def = serviceDef(input.id ?? '');
+  if (!def) throw new Error('Please choose which AI service to connect.');
+  if (def.kind === 'demo') {
+    saveSetup(store, config, { provider: 'demo' });
+    return serviceStatuses(config, store.state);
+  }
+  const existing = config.services?.[def.id];
+  const connection: ServiceConnection = { ...existing, connectedAt: new Date().toISOString() };
+  if (def.kind === 'cli') {
+    if (!findOnPath(cliCommandFor(config, def))) {
+      throw new Error(
+        `${def.name} was not found on this computer yet. Install it, sign in once, then come back and press Connect.`,
+      );
+    }
+    connection.model = input.model?.trim() || existing?.model || undefined;
+  } else {
+    const baseUrl = input.baseUrl?.trim() ? normalizeBaseUrl(input.baseUrl) : def.baseUrl;
+    if (!baseUrl) throw new Error('Please paste the service address (it starts with http).');
+    const model = input.model?.trim() || existing?.model || def.defaultModel;
+    if (!model) throw new Error('Please enter the model name your service expects.');
+    const apiKey = input.apiKey?.trim() || existing?.apiKey;
+    if (!apiKey && def.id !== 'custom') {
+      throw new Error(`Please paste your ${def.name} key first.`);
+    }
+    connection.baseUrl = baseUrl;
+    connection.model = model;
+    connection.apiKey = apiKey;
+  }
+  config.services = { ...config.services, [def.id]: connection };
+  writeServicesToConfigFile(config);
+  // A real service connected while in demo mode ends demo mode: employees
+  // must never keep giving pretend answers after the user connected a brain.
+  if (config.setup?.provider === 'demo') {
+    writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
+    config.setup = null;
+    applySetupToState(store.state, null);
+    writeServicesToConfigFile(config);
+  }
+  ensureBrainEntry(store.state, def, connection);
+  store.audit('service.connected', `Connected AI service: ${def.name}`);
+  store.save();
+  return serviceStatuses(config, store.state);
+}
+
+export async function disconnectService(
+  store: Store,
+  config: AppConfig,
+  id: string,
+): Promise<ServicesReport> {
+  const def = serviceDef(id);
+  if (!def) throw new Error('Please choose which AI service to disconnect.');
+  if (def.kind === 'demo') {
+    deleteSetupKey(store, config);
+    return serviceStatuses(config, store.state);
+  }
+  const services = { ...config.services };
+  delete services[def.id];
+  config.services = services;
+  if (config.defaultBrainModelId === def.modelId) config.defaultBrainModelId = undefined;
+  writeServicesToConfigFile(config);
+  // Nobody may keep pointing at a brain whose key/connection is gone.
+  for (const employee of store.state.employees) {
+    if (employee.defaultModelId === def.modelId) employee.defaultModelId = 'mock';
+    employee.allowedModelIds = employee.allowedModelIds.filter((m) => m !== def.modelId);
+    employee.fallbackModelIds = employee.fallbackModelIds.filter((m) => m !== def.modelId);
+  }
+  if (store.state.defaultModelId === def.modelId) store.state.defaultModelId = undefined;
+  store.state.models = store.state.models.filter((m) => m.id !== def.modelId);
+  store.audit('service.disconnected', `Disconnected AI service: ${def.name}`);
+  store.save();
+  return serviceStatuses(config, store.state);
+}
+
+export interface ServiceTestResult {
+  ok: boolean;
+  message: string;
+}
+
+/**
+ * The Test button. CLI: version probe only — no prompt, no quota spent,
+ * and the message says sign-in is still unverified. API: one tiny real
+ * request, only because the user pressed Test.
+ */
+export async function testService(config: AppConfig, input: ConnectInput): Promise<ServiceTestResult> {
+  const def = serviceDef(input.id ?? '');
+  if (!def) return { ok: false, message: 'Please choose which AI service to test.' };
+  if (def.kind === 'demo') {
+    return { ok: true, message: 'Demo always works — answers are pretend, nothing real happens.' };
+  }
+  if (def.kind === 'cli') {
+    const found = findOnPath(cliCommandFor(config, def));
+    if (!found) {
+      return {
+        ok: false,
+        message: `${def.name} was not found on this computer. Install it and sign in once, then test again.`,
+      };
+    }
+    const probed = await probeVersion(found);
+    if (!probed.ok) {
+      return {
+        ok: false,
+        message: `${def.name} is installed but did not answer. Open it once in a terminal to finish signing in, then test again.`,
+      };
+    }
+    return {
+      ok: true,
+      message: `${def.name} is installed${probed.version ? ` (${probed.version})` : ''}. This test spent no quota; sign-in is only proven by a real task.`,
+    };
+  }
+  const providerMap: Record<string, string> = {
+    'openai-api': 'openai',
+    'anthropic-api': 'anthropic',
+    'gemini-api': 'gemini',
+    openrouter: 'openrouter',
+    custom: 'custom',
+  };
+  const existing = config.services?.[def.id];
+  const setupInput: SetupInput = {
+    provider: providerMap[def.id],
+    apiKey: input.apiKey?.trim() || existing?.apiKey,
+    baseUrl: input.baseUrl?.trim() || existing?.baseUrl || def.baseUrl,
+    model: input.model?.trim() || existing?.model || def.defaultModel,
+  };
+  const result = await testSetupConnection(setupInput, null);
+  return result.ok
+    ? { ok: true, message: `It works! ${def.name} answered the test.` }
+    : { ok: false, message: result.error ?? 'The test did not work. Check the key and try again.' };
+}
+
+/**
+ * "Who is the default brain for new employees?" Also moves employees still
+ * on the pretend demo brain onto it, so connecting a service and picking a
+ * default is enough to make the whole office real.
+ */
+export async function setDefaultBrain(
+  store: Store,
+  config: AppConfig,
+  modelId: string,
+): Promise<ServicesReport> {
+  const model = store.state.models.find((m) => m.id === modelId);
+  if (!model) throw new Error('Please choose a connected AI service as the default brain.');
+  config.defaultBrainModelId = modelId;
+  writeServicesToConfigFile(config);
+  store.state.defaultModelId = modelId;
+  if (modelId !== 'mock') {
+    for (const employee of store.state.employees) {
+      if (employee.defaultModelId === 'mock') employee.defaultModelId = modelId;
+      if (!employee.allowedModelIds.includes(modelId)) employee.allowedModelIds.push(modelId);
+    }
+  }
+  store.audit('service.default_brain', `Default brain for new employees: ${model.name}`);
+  store.save();
+  return serviceStatuses(config, store.state);
+}

@@ -744,14 +744,17 @@ test('#29 chat-only warning no longer suggests Antigravity; CLI fallback clears 
   assert.equal(okTask.draftIsMock, false);
 });
 
-test('#29 wizard notes outward tasks need extra settings for blocked CLIs', () => {
-  const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
-  for (const name of ['Antigravity', 'Gemini CLI', 'OpenCode']) {
-    assert.ok(app.includes(`${name} — {t.wizCliOutwardTag}`), `${name} option carries the note tag`);
+test('#29 wizard/cards note outward tasks need extra settings for blocked CLIs', () => {
+  const catalog = readFileSync(join(process.cwd(), 'shared/services.ts'), 'utf8');
+  for (const id of ['antigravity', 'gemini-cli', 'opencode']) {
+    const block = catalog.slice(catalog.indexOf(`id: '${id}'`), catalog.indexOf(`id: '${id}'`) + 900);
+    assert.ok(block.includes('outwardNeedsSetup: true'), `${id} is flagged outwardNeedsSetup`);
   }
-  assert.ok(app.includes('{t.wizCliOutwardNote}'));
+  const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
+  const services = readFileSync(join(process.cwd(), 'src/Services.tsx'), 'utf8');
+  assert.ok(app.includes('{t.svcOutwardNote}'), 'wizard shows the outward note');
+  assert.ok(services.includes('{t.svcOutwardNote}'), 'subscription cards show the outward note');
   const i18n = readFileSync(join(process.cwd(), 'src/i18n.ts'), 'utf8');
-  assert.ok(i18n.includes('wizCliOutwardTag'));
-  assert.ok(i18n.includes('outward tasks need extra settings'));
-  assert.ok(i18n.includes('對外任務需額外設定'));
+  assert.ok(i18n.includes('outward tasks (send/comment) need extra settings'));
+  assert.ok(i18n.includes('對外任務（寄信／留言）需額外設定'));
 });

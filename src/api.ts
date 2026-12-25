@@ -113,3 +113,27 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
   if (!res.ok) throw new Error(`setup ${res.status}`);
   return (await res.json()) as SetupStatus;
 }
+
+export interface ServiceInfo {
+  id: string;
+  status: 'connected' | 'installed' | 'not-installed' | 'not-connected' | 'demo';
+  modelId: string;
+  version?: string;
+  installed?: boolean;
+  keyMasked?: string;
+  model?: string;
+  baseUrl?: string;
+  isDefaultBrain: boolean;
+}
+
+export interface ServicesReport {
+  services: ServiceInfo[];
+  defaultBrainModelId: string;
+  connectedCount: number;
+}
+
+export async function fetchServices(): Promise<ServicesReport> {
+  const res = await fetch('/api/services', { headers: headers() });
+  if (!res.ok) throw new Error(`services ${res.status}`);
+  return (await res.json()) as ServicesReport;
+}

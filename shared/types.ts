@@ -135,6 +135,8 @@ export interface OfficeState {
   theme?: OfficeTheme;
   /** Company display name, set by the setup wizard (older state files may lack it). */
   companyName?: string;
+  /** Brain new employees start with; absent = demo (mock). */
+  defaultModelId?: string;
   /** One-time migrations applied to persisted state. */
   meta?: { mockFallbackStripped?: boolean; companyCreated?: boolean };
   departments: Department[];

@@ -2321,3 +2321,156 @@ button.floor-card {
     max-width: 104px;
   }
 }
+
+/* AI subscriptions: many services side by side */
+.subs-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  list-style: none;
+  padding: 0;
+  margin: 14px 0;
+}
+.subs-steps li {
+  flex: 1 1 220px;
+  background: #f3f7ee;
+  border: 1px solid #d7e4c8;
+  border-radius: 14px;
+  padding: 12px 14px;
+  font-size: 15px;
+}
+.subs-steps strong {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #4f772d;
+  color: #fff;
+  margin-right: 8px;
+}
+.svc-grid {
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+}
+.svc-card.svc-on {
+  border-color: #90a955;
+  box-shadow: 0 0 0 2px #e4efce;
+}
+.svc-icon {
+  font-size: 20px;
+}
+.svc-how {
+  font-weight: 600;
+  color: #31572c;
+}
+.svc-users {
+  align-self: flex-start;
+  padding: 0;
+  font-size: 13px;
+}
+.svc-default-tag {
+  font-weight: 700;
+  color: #8a6d00;
+}
+.svc-form {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0;
+}
+.svc-form label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+.svc-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.svc-default {
+  margin-top: 18px;
+}
+.svc-default select {
+  min-width: min(420px, 100%);
+  font-size: 16px;
+  padding: 8px;
+}
+.wiz-services {
+  display: grid;
+  gap: 10px;
+  max-height: 52dvh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.wiz-service {
+  border: 1.5px solid #ddd6c4;
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: #fffdf6;
+}
+.wiz-service.active {
+  border-color: #4f772d;
+  background: #f3f7ee;
+}
+.wiz-service-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 16px;
+  cursor: pointer;
+}
+.wiz-service-head input {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin: 0;
+}
+.wiz-service-head strong {
+  white-space: nowrap;
+}
+.wiz-service-head .pill {
+  margin-left: auto;
+}
+.brain-group .hint {
+  margin: 8px 0 2px;
+  font-weight: 700;
+}
+.fallback-chain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chain-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #eef3e4;
+  border: 1px solid #c9d8ae;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font-size: 14px;
+}
+.chain-main {
+  background: #31572c;
+  color: #fff;
+  border-color: #31572c;
+  font-weight: 700;
+}
+.chain-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.chain-arrow {
+  color: #6b705c;
+  font-size: 13px;
+}
+.wiz-body label.wiz-service-head {
+  display: flex;
+  margin: 0;
+}
+.wiz-body label.wiz-service-head input {
+  display: inline-block;
+  width: 20px;
+  margin: 0;
+}

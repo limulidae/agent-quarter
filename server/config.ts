@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
+import type { ServiceId } from '../shared/services.js';
 
 export interface AdapterCommand {
   command: string;
@@ -34,6 +35,15 @@ export interface SetupConfig {
   model?: string;
   cliKind?: AdapterCliKind;
   demo?: boolean;
+}
+
+/** One connected AI service, stored under `services` in config.local.json. */
+export interface ServiceConnection {
+  /** API key (api services only). Local config only, never state/export. */
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  connectedAt?: string;
 }
 
 export interface AppConfig {
@@ -70,6 +80,13 @@ export interface AppConfig {
   configPath?: string;
   /** Setup-wizard choice loaded from config.local.json; mutated on save. */
   setup?: SetupConfig | null;
+  /**
+   * Every AI service the user connected (they may connect many at once),
+   * loaded from config.local.json `services`; mutated on connect/disconnect.
+   */
+  services?: Partial<Record<ServiceId, ServiceConnection>>;
+  /** Model id new employees start with ("default brain"). */
+  defaultBrainModelId?: string;
 }
 
 /**
@@ -170,7 +187,27 @@ export function loadConfig(): AppConfig {
     }
   }
 
+  const services: Partial<Record<ServiceId, ServiceConnection>> = {};
+  if (local.services && typeof local.services === 'object') {
+    for (const [id, value] of Object.entries(local.services as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const raw = value as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+      services[id as ServiceId] = {
+        apiKey: str(raw.apiKey),
+        baseUrl: str(raw.baseUrl),
+        model: str(raw.model),
+        connectedAt: str(raw.connectedAt),
+      };
+    }
+  }
+
   return {
+    services,
+    defaultBrainModelId:
+      typeof local.defaultBrainModelId === 'string' && local.defaultBrainModelId
+        ? local.defaultBrainModelId
+        : undefined,
     port: Number(process.env.PORT ?? local.port ?? 4600),
     token: process.env.AQ_TOKEN ?? '',
     dataDir,

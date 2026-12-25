@@ -1,0 +1,238 @@
+import type { AdapterKind } from './types.js';
+
+/**
+ * The AI services a user can connect, in plain language. A user may connect
+ * as many as they like at once (e.g. Claude Max + Cursor Pro + Antigravity
+ * + Gemini) and give different employees different brains. This catalog is
+ * shared by the server (detection, connection storage) and the client
+ * (subscription cards, wizard checklist, brain picker).
+ */
+export type ServiceId =
+  | 'claude-code'
+  | 'cursor'
+  | 'antigravity'
+  | 'gemini-cli'
+  | 'opencode'
+  | 'openai-api'
+  | 'anthropic-api'
+  | 'gemini-api'
+  | 'openrouter'
+  | 'custom'
+  | 'demo';
+
+export type ServiceKind = 'cli' | 'api' | 'demo';
+
+/**
+ * Honest connection state. `installed` means the app was found on this
+ * computer but the user has not connected it here, and sign-in has NOT been
+ * verified (installed != signed in). `connected` means the user connected
+ * it in Agent Quarter (key saved / CLI chosen); for CLIs sign-in is still
+ * only proven by a real task, which the UI says out loud.
+ */
+export type ServiceStatus = 'connected' | 'installed' | 'not-installed' | 'not-connected' | 'demo';
+
+export interface ServiceDef {
+  id: ServiceId;
+  kind: ServiceKind;
+  /** Display name; brand names stay the same in every language. */
+  name: string;
+  nameZh?: string;
+  icon: string;
+  /** Model-catalog entry created when this service is connected. */
+  modelId: string;
+  adapter: AdapterKind;
+  /** CLI executable name probed on PATH (cli kind only). */
+  command?: string;
+  /** One-line plain description, both languages. */
+  descEn: string;
+  descZh: string;
+  /** One-line "how to connect", both languages. */
+  howEn: string;
+  howZh: string;
+  /** Where to get an API key (api kind only). */
+  keyUrl?: string;
+  /** OpenAI-compatible base URL (api kind only; custom asks the user). */
+  baseUrl?: string;
+  defaultModel?: string;
+  modelSuggestions?: string[];
+  /** Outward tasks need extra settings for this service (draft blocked). */
+  outwardNeedsSetup?: boolean;
+}
+
+export const SERVICES: ServiceDef[] = [
+  {
+    id: 'claude-code',
+    kind: 'cli',
+    name: 'Claude Code',
+    icon: '✳',
+    modelId: 'svc-claude-code',
+    adapter: 'claude-code',
+    command: 'claude',
+    descEn: 'Your Claude subscription (Pro / Max), through the Claude Code app on this computer.',
+    descZh: '你的 Claude 訂閱（Pro / Max），透過這台電腦上的 Claude Code。',
+    howEn: 'Install Claude Code and sign in once — then just press Connect. No key to paste.',
+    howZh: '裝好 Claude Code 並登入一次，然後按「連接」就好，不用貼金鑰。',
+  },
+  {
+    id: 'cursor',
+    kind: 'cli',
+    name: 'Cursor',
+    icon: '➤',
+    modelId: 'svc-cursor',
+    adapter: 'cursor',
+    command: 'cursor-agent',
+    descEn: 'Your Cursor subscription, through the Cursor agent app on this computer.',
+    descZh: '你的 Cursor 訂閱，透過這台電腦上的 Cursor agent。',
+    howEn: 'Install the Cursor agent and sign in once — then just press Connect.',
+    howZh: '裝好 Cursor agent 並登入一次，然後按「連接」就好。',
+  },
+  {
+    id: 'antigravity',
+    kind: 'cli',
+    name: 'Antigravity',
+    icon: '🛰',
+    modelId: 'svc-antigravity',
+    adapter: 'antigravity',
+    command: 'agy',
+    descEn: 'Your Google Antigravity subscription, through the agy app on this computer.',
+    descZh: '你的 Google Antigravity 訂閱，透過這台電腦上的 agy。',
+    howEn: 'Install Antigravity (agy) and sign in once — then just press Connect.',
+    howZh: '裝好 Antigravity（agy）並登入一次，然後按「連接」就好。',
+    outwardNeedsSetup: true,
+  },
+  {
+    id: 'gemini-cli',
+    kind: 'cli',
+    name: 'Gemini CLI',
+    icon: '✦',
+    modelId: 'svc-gemini-cli',
+    adapter: 'gemini',
+    command: 'gemini',
+    descEn: 'Your Google AI subscription, through the Gemini app on this computer.',
+    descZh: '你的 Google AI 訂閱，透過這台電腦上的 Gemini。',
+    howEn: 'Install Gemini CLI and sign in once — then just press Connect.',
+    howZh: '裝好 Gemini CLI 並登入一次，然後按「連接」就好。',
+    outwardNeedsSetup: true,
+  },
+  {
+    id: 'opencode',
+    kind: 'cli',
+    name: 'OpenCode',
+    icon: '⌘',
+    modelId: 'svc-opencode',
+    adapter: 'opencode',
+    command: 'opencode',
+    descEn: 'OpenCode on this computer — can point at your company’s own AI.',
+    descZh: '這台電腦上的 OpenCode，可以接公司自己的 AI。',
+    howEn: 'Install OpenCode and set it up once — then just press Connect.',
+    howZh: '裝好 OpenCode 並設定一次，然後按「連接」就好。',
+    outwardNeedsSetup: true,
+  },
+  {
+    id: 'openai-api',
+    kind: 'api',
+    name: 'OpenAI API',
+    icon: '◎',
+    modelId: 'svc-openai-api',
+    adapter: 'openai-compatible',
+    descEn: 'ChatGPT’s company, pay-per-use with an API key (separate from a ChatGPT subscription).',
+    descZh: 'ChatGPT 的公司，用 API 金鑰按用量付費（跟 ChatGPT 訂閱是分開的）。',
+    howEn: 'Paste your OpenAI API key. It stays on this computer.',
+    howZh: '貼上你的 OpenAI API 金鑰，只存在這台電腦。',
+    keyUrl: 'https://platform.openai.com/api-keys',
+    baseUrl: 'https://api.openai.com/v1',
+    defaultModel: 'gpt-4o-mini',
+    modelSuggestions: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
+  },
+  {
+    id: 'anthropic-api',
+    kind: 'api',
+    name: 'Anthropic API',
+    icon: '✳',
+    modelId: 'svc-anthropic-api',
+    adapter: 'openai-compatible',
+    descEn: 'Claude by API key, pay-per-use (separate from a Claude subscription).',
+    descZh: '用 API 金鑰使用 Claude，按用量付費（跟 Claude 訂閱是分開的）。',
+    howEn: 'Paste your Anthropic API key. It stays on this computer.',
+    howZh: '貼上你的 Anthropic API 金鑰，只存在這台電腦。',
+    keyUrl: 'https://console.anthropic.com/settings/keys',
+    baseUrl: 'https://api.anthropic.com/v1',
+    defaultModel: 'claude-sonnet-4-5',
+    modelSuggestions: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5'],
+  },
+  {
+    id: 'gemini-api',
+    kind: 'api',
+    name: 'Google Gemini API',
+    icon: '✦',
+    modelId: 'svc-gemini-api',
+    adapter: 'openai-compatible',
+    descEn: 'Gemini by API key from Google AI Studio.',
+    descZh: '用 Google AI Studio 的 API 金鑰使用 Gemini。',
+    howEn: 'Paste your Gemini API key. It stays on this computer.',
+    howZh: '貼上你的 Gemini API 金鑰，只存在這台電腦。',
+    keyUrl: 'https://aistudio.google.com/apikey',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    defaultModel: 'gemini-2.5-flash',
+    modelSuggestions: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+  },
+  {
+    id: 'openrouter',
+    kind: 'api',
+    name: 'OpenRouter',
+    icon: '⇄',
+    modelId: 'svc-openrouter',
+    adapter: 'openai-compatible',
+    descEn: 'Many AIs through one key — handy for trying different brains.',
+    descZh: '一把金鑰用很多種 AI，適合試不同大腦。',
+    howEn: 'Paste your OpenRouter key. It stays on this computer.',
+    howZh: '貼上你的 OpenRouter 金鑰，只存在這台電腦。',
+    keyUrl: 'https://openrouter.ai/keys',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    defaultModel: 'openai/gpt-4o-mini',
+    modelSuggestions: ['openai/gpt-4o-mini', 'anthropic/claude-sonnet-4.5', 'google/gemini-2.5-flash'],
+  },
+  {
+    id: 'custom',
+    kind: 'api',
+    name: 'My own AI service',
+    nameZh: '我自己的 AI 服務',
+    icon: '⌂',
+    modelId: 'svc-custom',
+    adapter: 'openai-compatible',
+    descEn: 'Your company’s own AI, or a local one like Ollama — anything with a web address.',
+    descZh: '公司自己的 AI，或 Ollama 這種本機 AI——只要有網址就能接。',
+    howEn: 'Paste the service address and model name. Key only if it asks for one.',
+    howZh: '貼上服務網址和 model 名稱，有金鑰才需要填。',
+    defaultModel: '',
+    modelSuggestions: [],
+  },
+  {
+    id: 'demo',
+    kind: 'demo',
+    name: 'Demo',
+    nameZh: '示範模式',
+    icon: '🎭',
+    modelId: 'mock',
+    adapter: 'mock',
+    descEn: 'Pretend answers for looking around. No account, no cost, nothing real happens.',
+    descZh: '假裝的回答，先逛逛用。不用帳號、不用錢、不會真的做事。',
+    howEn: 'Press Connect to explore. Switch to a real AI any time.',
+    howZh: '按「連接」就能逛。隨時可以換成真的 AI。',
+  },
+];
+
+export function serviceDef(id: string): ServiceDef | undefined {
+  return SERVICES.find((s) => s.id === id);
+}
+
+/** Sentinel stored in a service model's apiKeyEnv; resolved from local config. */
+export function serviceKeySentinel(id: ServiceId): string {
+  return `AQ_SVC_${id.replace(/-/g, '_').toUpperCase()}`;
+}
+
+export function serviceIdFromSentinel(sentinel: string | undefined): ServiceId | null {
+  if (!sentinel?.startsWith('AQ_SVC_')) return null;
+  const found = SERVICES.find((s) => serviceKeySentinel(s.id) === sentinel);
+  return found?.id ?? null;
+}

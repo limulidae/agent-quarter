@@ -102,7 +102,8 @@ export function maskKey(key: string): string {
 export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus {
   const setup = config.setup ?? null;
   const status: SetupStatus = {
-    configured: setup !== null,
+    // Connected services (many at once) count as configured too.
+    configured: setup !== null || Object.keys(config.services ?? {}).length > 0,
     demo: setup?.provider === 'demo',
     companyName: state.companyName,
     companyCreated: hasExistingData(state),
@@ -848,7 +849,12 @@ export function applyTemplate(
   const setup = config.setup ?? null;
   // Make sure the catalog entry exists even if state was reset after setup.
   if (setup && setup.provider !== 'demo') applySetupToState(store.state, setup);
-  const defaultModelId = setup && setup.provider !== 'demo' ? SETUP_MODEL_ID : 'mock';
+  const defaultModelId =
+    config.defaultBrainModelId && store.state.models.some((m) => m.id === config.defaultBrainModelId)
+      ? config.defaultBrainModelId
+      : setup && setup.provider !== 'demo'
+        ? SETUP_MODEL_ID
+        : 'mock';
   const org = buildTemplateOrg(
     template,
     defaultModelId,
@@ -892,6 +898,7 @@ export function buildConfigExport(state: OfficeState) {
   return {
     version: 1,
     companyName: state.companyName,
+    defaultModelId: state.defaultModelId,
     theme: state.theme,
     departments: state.departments,
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),

@@ -25,10 +25,14 @@ A pretty virtual office for your AI company — departments, a full org chart, a
    視窗開著，這是正常的；瀏覽器會自動打開 `http://127.0.0.1:4600`。
    要停止就關掉那個視窗（或在裡面按 Ctrl+C）。
 
-3. **跟著設定精靈走。** 貼上 OpenAI、Anthropic（Claude）、Google Gemini
-   或 OpenRouter 的 API key——也可以接公司內部的 AI server、用你已安裝的
-   CLI（Claude Code、Cursor…），或先選 **示範模式** 用假回覆逛逛。
-   精靈可以先測試 key 再儲存，出問題會用白話告訴你。
+3. **把你的 AI 訂閱全部接上來——有幾個接幾個。** 精靈把所有服務列成
+   勾選清單：Claude Code、Cursor、Antigravity、Gemini CLI、OpenCode、
+   API 金鑰（OpenAI、Anthropic、Gemini、OpenRouter）、公司自己的 AI
+   server，或先選 **示範模式** 逛逛。把你已經付費的全部勾起來；訂閱制
+   按一下就連接（不用貼金鑰），API 服務才需要貼金鑰。接著選新員工的
+   **預設大腦**。之後「AI 服務」分頁有同一組卡片，誠實顯示狀態
+   （已連接／已安裝但登入未驗證／找不到）、測試按鈕、哪些員工在用，
+   隨時可連接或中斷，也能在組織設定幫不同員工選不同的大腦。
 4. **建立你的公司。** 選一個起步團隊（個人、小公司、新聞部、軟體團隊
    或空白），取好公司名字，就進到你的 3D 辦公室了。改名字、加部門、
    開樓層，然後派第一件工作。

@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Connect every AI subscription you have, side by side.** The AI service
+  tab is now "Your AI subscriptions": one card per service (Claude Code,
+  Cursor, Antigravity, Gemini CLI, OpenCode, OpenAI/Anthropic/Gemini/
+  OpenRouter API keys, your own endpoint, demo) with plain-language
+  descriptions, honest status (connected / installed but sign-in not
+  verified / not found on this computer — CLI presence and version are
+  probed on PATH without spending quota), one-press Connect for
+  subscriptions, paste-a-key for API services, a Test button that says
+  exactly what it proved, which employees use each service, and a clear
+  "default brain for new employees" picker. The setup wizard is a
+  multi-select checklist ("add as many as you like") with the default
+  brain as its own step. The employee editor groups brains by connected
+  services first and shows the fallback chain visually. Connections and
+  keys live only in `config.local.json` (`services`); state holds brain
+  entries with a sentinel, never a key.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added

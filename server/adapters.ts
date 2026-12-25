@@ -4,6 +4,7 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { spawn } from 'cross-spawn';
 import type { AdapterKind, Employee, ModelConfig, Task } from '../shared/types.js';
 import { SETUP_API_KEY_ENV, type AdapterCommand, type AppConfig } from './config.js';
+import { serviceIdFromSentinel } from '../shared/services.js';
 
 export interface RunResult {
   ok: boolean;
@@ -167,8 +168,12 @@ async function runOpenAiCompatible(
   // The setup-wizard model resolves endpoint/model/key from config.local.json
   // (key only ever lives there); catalog values win when present.
   const isSetupModel = model.apiKeyEnv === SETUP_API_KEY_ENV;
-  const endpoint = model.endpoint || (isSetupModel ? config.setup?.baseUrl : undefined);
-  const modelName = model.model || (isSetupModel ? config.setup?.model : undefined);
+  // Connected-service brains carry an AQ_SVC_* sentinel; the key itself
+  // lives only in config.local.json under `services`.
+  const serviceId = serviceIdFromSentinel(model.apiKeyEnv);
+  const service = serviceId ? config.services?.[serviceId] : undefined;
+  const endpoint = model.endpoint || service?.baseUrl || (isSetupModel ? config.setup?.baseUrl : undefined);
+  const modelName = model.model || service?.model || (isSetupModel ? config.setup?.model : undefined);
   if (!endpoint) {
     return {
       ok: false,
@@ -188,6 +193,15 @@ async function runOpenAiCompatible(
         ok: false,
         output: '',
         error: `Model "${model.name}" has no API key saved. Open setup and paste your key again.`,
+      };
+    }
+  } else if (serviceId) {
+    key = service?.apiKey;
+    if (!key && serviceId !== 'custom') {
+      return {
+        ok: false,
+        output: '',
+        error: `Model "${model.name}" has no API key saved. Open the AI service tab and connect it again.`,
       };
     }
   } else if (model.apiKeyEnv) {

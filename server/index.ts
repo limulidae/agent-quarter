@@ -30,6 +30,14 @@ import type {
 } from '../shared/types.js';
 import { isValidCron } from '../shared/schedule.js';
 import { validateTheme } from '../shared/theme.js';
+import {
+  connectService,
+  disconnectService,
+  serviceStatuses,
+  setDefaultBrain,
+  testService,
+  type ConnectInput,
+} from './services.js';
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
@@ -92,6 +100,36 @@ app.post('/api/setup/apply-template', async (req, reply) => {
       config,
       (req.body ?? {}) as { companyName?: string; template?: string; confirmReplace?: boolean },
     );
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+// AI services: connect as many subscriptions/keys as you have. Keys live
+// only in config.local.json; responses mask them to the last 4 characters.
+app.get('/api/services', async () => serviceStatuses(config, store.state));
+
+app.post('/api/services/connect', async (req, reply) => {
+  try {
+    return await connectService(store, config, (req.body ?? {}) as ConnectInput);
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/services/disconnect', async (req, reply) => {
+  try {
+    return await disconnectService(store, config, String((req.body as { id?: string })?.id ?? ''));
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/services/test', async (req) => testService(config, (req.body ?? {}) as ConnectInput));
+
+app.post('/api/services/default-brain', async (req, reply) => {
+  try {
+    return await setDefaultBrain(store, config, String((req.body as { modelId?: string })?.modelId ?? ''));
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }

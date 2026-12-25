@@ -44,6 +44,8 @@ import {
 } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 import Office3D from './Office3D';
+import { SubscriptionsPanel, groupBrains, statusText, useServices } from './Services';
+import { SERVICES, type ServiceId } from '../shared/services';
 import {
   DEFAULT_THEME,
   THEME_PRESETS,
@@ -396,6 +398,7 @@ export default function App() {
         {tab === 'models' && (
           <AiServicePanel
             state={state}
+            locale={locale}
             setup={setup}
             onChanged={refresh}
             onOpenWizard={() => setWizardOpen(true)}
@@ -2604,7 +2607,17 @@ function EmployeeForm({
   const [title, setTitle] = useState(employee?.title ?? '');
   const [departmentId, setDepartmentId] = useState(employee?.departmentId ?? state.departments[0]?.id ?? '');
   const [managerId, setManagerId] = useState(employee?.managerId ?? '');
-  const [defaultModelId, setDefaultModelId] = useState(employee?.defaultModelId ?? 'mock');
+  const [defaultModelId, setDefaultModelId] = useState(
+    employee?.defaultModelId ?? state.defaultModelId ?? 'mock',
+  );
+  const { report: servicesReport } = useServices();
+  const brainGroups = groupBrains(state.models, servicesReport);
+  const brainOption = (m: ModelConfig) => (
+    <option key={m.id} value={m.id}>
+      {m.name}
+      {m.internal ? ` (${t.internal})` : ''}
+    </option>
+  );
   const [workspace, setWorkspace] = useState(employee?.workspace ?? '');
   const [allowed, setAllowed] = useState<string[]>(
     employee?.allowedModelIds ?? state.models.map((m) => m.id),
@@ -2716,12 +2729,15 @@ function EmployeeForm({
           <label>
             {t.defaultModel}
             <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
-              {state.models.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.name}
-                  {m.internal ? ` (${t.internal})` : ''}
-                </option>
-              ))}
+              {brainGroups.connected.length > 0 && (
+                <optgroup label={t.brainConnectedGroup}>{brainGroups.connected.map(brainOption)}</optgroup>
+              )}
+              {brainGroups.other.length > 0 && (
+                <optgroup label={t.brainOtherGroup}>{brainGroups.other.map(brainOption)}</optgroup>
+              )}
+              {brainGroups.demo.length > 0 && (
+                <optgroup label={t.brainDemoGroup}>{brainGroups.demo.map(brainOption)}</optgroup>
+              )}
             </select>
           </label>
           <label>
@@ -2733,38 +2749,69 @@ function EmployeeForm({
             />
           </label>
         </div>
-        <div className="grid2">
-          <fieldset>
-            <legend>{t.allowedModels}</legend>
-            <div className="check-grid">
-              {state.models.map((m) => (
-                <label key={m.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={allowed.includes(m.id)}
-                    onChange={() => toggle(allowed, setAllowed, m.id)}
-                  />{' '}
-                  {m.name}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <fieldset>
-            <legend>{t.fallbackModels}</legend>
-            <div className="check-grid">
-              {state.models.map((m) => (
-                <label key={m.id} className="check">
-                  <input
-                    type="checkbox"
-                    checked={fallback.includes(m.id)}
-                    onChange={() => toggle(fallback, setFallback, m.id)}
-                  />{' '}
-                  {m.name}
-                </label>
-              ))}
-            </div>
-          </fieldset>
-        </div>
+        <fieldset>
+          <legend>{t.allowedBrains}</legend>
+          {(
+            [
+              [t.brainConnectedGroup, brainGroups.connected],
+              [t.brainOtherGroup, brainGroups.other],
+              [t.brainDemoGroup, brainGroups.demo],
+            ] as [string, ModelConfig[]][]
+          )
+            .filter(([, models]) => models.length > 0)
+            .map(([label, models]) => (
+              <div key={label} className="brain-group">
+                <p className="hint">{label}</p>
+                <div className="check-grid">
+                  {models.map((m) => (
+                    <label key={m.id} className="check">
+                      <input
+                        type="checkbox"
+                        checked={allowed.includes(m.id)}
+                        onChange={() => toggle(allowed, setAllowed, m.id)}
+                      />{' '}
+                      {m.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            ))}
+        </fieldset>
+        <fieldset>
+          <legend>{t.fallbackChain}</legend>
+          <div className="fallback-chain">
+            <span className="chain-chip chain-main">
+              {state.models.find((m) => m.id === defaultModelId)?.name ?? defaultModelId}
+            </span>
+            {fallback.map((id, i) => (
+              <span key={id} className="chain-step">
+                <span className="chain-arrow">→ {i + 2}</span>
+                <span className="chain-chip">
+                  {state.models.find((m) => m.id === id)?.name ?? id}
+                  <button
+                    type="button"
+                    className="link"
+                    aria-label={t.close}
+                    onClick={() => setFallback(fallback.filter((x) => x !== id))}
+                  >
+                    ✕
+                  </button>
+                </span>
+              </span>
+            ))}
+            <select
+              value=""
+              onChange={(e) => {
+                if (e.target.value) setFallback([...fallback, e.target.value]);
+              }}
+            >
+              <option value="">{t.fallbackAdd}</option>
+              {[...brainGroups.connected, ...brainGroups.other]
+                .filter((m) => m.id !== defaultModelId && !fallback.includes(m.id))
+                .map(brainOption)}
+            </select>
+          </div>
+        </fieldset>
       </div>
       <div className="drawer-foot">
         {employee && (
@@ -2784,48 +2831,7 @@ function EmployeeForm({
   );
 }
 
-type ProviderId = 'openai' | 'anthropic' | 'gemini' | 'openrouter' | 'custom' | 'cli' | 'demo';
 type TemplateId = 'solo' | 'small-business' | 'newsroom' | 'software' | 'blank';
-
-const PROVIDERS: {
-  id: ProviderId;
-  labelKey: keyof Messages;
-  icon: string;
-  models: string[];
-  keyUrl?: string;
-}[] = [
-  {
-    id: 'openai',
-    labelKey: 'provOpenai',
-    icon: '◎',
-    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini'],
-    keyUrl: 'https://platform.openai.com/api-keys',
-  },
-  {
-    id: 'anthropic',
-    labelKey: 'provAnthropic',
-    icon: '✳',
-    models: ['claude-sonnet-4-5', 'claude-haiku-4-5', 'claude-opus-4-5'],
-    keyUrl: 'https://console.anthropic.com/settings/keys',
-  },
-  {
-    id: 'gemini',
-    labelKey: 'provGemini',
-    icon: '✦',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
-    keyUrl: 'https://aistudio.google.com/apikey',
-  },
-  {
-    id: 'openrouter',
-    labelKey: 'provOpenrouter',
-    icon: '⇄',
-    models: ['openai/gpt-4o-mini', 'anthropic/claude-sonnet-4.5', 'google/gemini-2.5-flash'],
-    keyUrl: 'https://openrouter.ai/keys',
-  },
-  { id: 'custom', labelKey: 'provCustom', icon: '⌂', models: [''] },
-  { id: 'cli', labelKey: 'provCli', icon: '▣', models: [] },
-  { id: 'demo', labelKey: 'provDemo', icon: '🎭', models: [] },
-];
 
 function OfficeIllustration() {
   return (
@@ -2884,10 +2890,12 @@ function SetupWizard({
   onClose: () => void;
   onDone: () => Promise<void>;
 }) {
-  // Changing service/key on an existing setup must never flow into the
+  // Changing services on an existing setup must never flow into the
   // create-company template step.
   const changeMode = Boolean(setup?.configured && !setup.demo);
   const t = useT();
+  const locale: Locale = t === MESSAGES['zh-TW'] ? 'zh-TW' : 'en';
+  const { report } = useServices();
   const saved = (() => {
     try {
       return JSON.parse(localStorage.getItem('aq-wizard') ?? '{}') as Record<string, string>;
@@ -2895,97 +2903,156 @@ function SetupWizard({
       return {};
     }
   })();
-  const [step, setStep] = useState(changeMode ? 2 : Number(saved.step ?? 1) || 1);
-  const [provider, setProvider] = useState<ProviderId>(
-    changeMode && setup?.provider
-      ? (setup.provider as ProviderId)
-      : (saved.provider as ProviderId) || 'openai',
+  const totalSteps = changeMode || hasCompany ? 3 : 5;
+  const [step, setStep] = useState(changeMode ? 2 : Math.min(Number(saved.step ?? 1) || 1, totalSteps));
+  const [selected, setSelected] = useState<ServiceId[]>(() => {
+    try {
+      const parsed = JSON.parse(saved.selected ?? '[]') as ServiceId[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [fields, setFields] = useState<Record<string, { apiKey: string; baseUrl: string; model: string }>>(
+    {},
   );
-  const [apiKey, setApiKey] = useState('');
-  const [model, setModel] = useState((changeMode && setup?.model) || saved.model || 'gpt-4o-mini');
-  const [baseUrl, setBaseUrl] = useState((changeMode && setup?.baseUrl) || saved.baseUrl || '');
-  const [cliKind, setCliKind] = useState(saved.cliKind ?? 'claude-code');
+  const [defaultBrain, setDefaultBrain] = useState(saved.defaultBrain ?? '');
   const [companyName, setCompanyName] = useState(saved.companyName ?? '');
   const [template, setTemplate] = useState<TemplateId>((saved.template as TemplateId) || 'small-business');
   const [confirmReplace, setConfirmReplace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [testOk, setTestOk] = useState(false);
+  const [messageOk, setMessageOk] = useState(false);
+
+  // Pre-tick services that are already connected / installed.
+  useEffect(() => {
+    if (!report || selected.length > 0) return;
+    const pre = report.services
+      .filter((s) => s.status === 'connected' || s.status === 'installed')
+      .map((s) => s.id as ServiceId);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (pre.length > 0) setSelected(pre);
+    if (!defaultBrain && report.defaultBrainModelId !== 'mock') setDefaultBrain(report.defaultBrainModelId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [report]);
 
   const persist = (patch: Record<string, string>) => {
-    const next = {
-      step: String(step),
-      provider,
-      model,
-      baseUrl,
-      cliKind,
-      companyName,
-      template,
-      ...patch,
-    };
-    localStorage.setItem('aq-wizard', JSON.stringify(next));
+    localStorage.setItem(
+      'aq-wizard',
+      JSON.stringify({
+        step: String(step),
+        selected: JSON.stringify(selected),
+        defaultBrain,
+        companyName,
+        template,
+        ...patch,
+      }),
+    );
   };
   const go = (next: number) => {
     setStep(next);
     setMessage('');
     persist({ step: String(next) });
   };
-  const pickProvider = (id: ProviderId) => {
-    setProvider(id);
-    setTestOk(false);
-    const def = PROVIDERS.find((p) => p.id === id);
-    if (def?.models[0]) setModel(def.models[0]);
-    persist({ provider: id, model: def?.models[0] ?? model });
+  const toggle = (id: ServiceId) => {
+    const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
+    setSelected(next);
+    persist({ selected: JSON.stringify(next) });
   };
-  const needsKey = ['openai', 'anthropic', 'gemini', 'openrouter', 'custom'].includes(provider);
-  const savedKeyForProvider = Boolean(setup?.keyMasked && setup.provider === provider);
-  const keyRequired = needsKey && provider !== 'custom' && !savedKeyForProvider;
-  const payload = () => ({
-    provider,
-    ...(needsKey ? { apiKey: apiKey.trim(), model: model.trim() } : {}),
-    ...(provider === 'custom' ? { baseUrl: baseUrl.trim() } : {}),
-    ...(provider === 'cli' ? { cliKind } : {}),
-  });
-  const test = async () => {
-    if (keyRequired && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+  const field = (id: ServiceId) =>
+    fields[id] ?? {
+      apiKey: '',
+      baseUrl: SERVICES.find((s) => s.id === id)?.baseUrl ?? '',
+      model: SERVICES.find((s) => s.id === id)?.defaultModel ?? '',
+    };
+  const setField = (id: ServiceId, patch: Partial<{ apiKey: string; baseUrl: string; model: string }>) =>
+    setFields((prev) => ({ ...prev, [id]: { ...field(id), ...patch } }));
+  const infoFor = (id: ServiceId) => report?.services.find((s) => s.id === id);
+  const realSelected = selected.filter((id) => id !== 'demo');
+
+  const testOne = async (id: ServiceId) => {
     setBusy(true);
     setMessage('');
     try {
-      const res = await postJson<{ ok: boolean; error?: string }>('/api/setup/test', payload());
-      if (res.ok) {
-        setTestOk(true);
-        setMessage(t.wizTestOk);
-      } else {
-        setTestOk(false);
-        setMessage(res.error ?? t.wizErrorGeneric);
-      }
+      const f = field(id);
+      const res = await postJson<{ ok: boolean; message: string }>('/api/services/test', {
+        id,
+        apiKey: f.apiKey.trim(),
+        baseUrl: f.baseUrl.trim(),
+        model: f.model.trim(),
+      });
+      setMessageOk(res.ok);
+      setMessage(res.message);
     } catch (err) {
+      setMessageOk(false);
       setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
     } finally {
       setBusy(false);
     }
   };
-  const save = async () => {
-    if (keyRequired && !apiKey.trim()) return setMessage(t.wizKeyRequired);
+
+  const saveServices = async () => {
+    if (selected.length === 0) {
+      setMessageOk(false);
+      return setMessage(t.wizNonePicked);
+    }
     setBusy(true);
     setMessage('');
     try {
-      await postJson('/api/setup/save', payload());
-      setApiKey('');
-      if (changeMode || hasCompany) {
-        // Key/service change only: company untouched, no template step.
-        setMessage(t.wizChangeSaved);
-        await onDone();
-        onClose();
-        return;
+      // Connect every ticked service. Demo only counts when it is the
+      // only choice — real services always win over pretend answers.
+      for (const id of realSelected) {
+        const def = SERVICES.find((s) => s.id === id)!;
+        const f = field(id);
+        await postJson('/api/services/connect', {
+          id,
+          ...(def.kind === 'api'
+            ? { apiKey: f.apiKey.trim(), baseUrl: f.baseUrl.trim(), model: f.model.trim() }
+            : {}),
+        });
+      }
+      if (realSelected.length === 0) await postJson('/api/services/connect', { id: 'demo' });
+      await onDone();
+      const firstBrain =
+        realSelected.length > 0
+          ? (SERVICES.find((s) => s.id === realSelected[0])?.modelId ?? 'mock')
+          : 'mock';
+      if (
+        !defaultBrain ||
+        !realSelected.some((id) => SERVICES.find((s) => s.id === id)?.modelId === defaultBrain)
+      ) {
+        setDefaultBrain(firstBrain);
+        persist({ defaultBrain: firstBrain });
       }
       go(3);
     } catch (err) {
+      setMessageOk(false);
       setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
     } finally {
       setBusy(false);
     }
   };
+
+  const saveDefault = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      if (defaultBrain) await postJson('/api/services/default-brain', { modelId: defaultBrain });
+      await onDone();
+      if (changeMode || hasCompany) {
+        localStorage.removeItem('aq-wizard');
+        onClose();
+        return;
+      }
+      go(4);
+    } catch (err) {
+      setMessageOk(false);
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const createCompany = async () => {
     setBusy(true);
     setMessage('');
@@ -2995,8 +3062,9 @@ function SetupWizard({
         template,
         confirmReplace: hasCompany ? confirmReplace : undefined,
       });
-      go(4);
+      go(5);
     } catch (err) {
+      setMessageOk(false);
       setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
     } finally {
       setBusy(false);
@@ -3009,11 +3077,8 @@ function SetupWizard({
   };
   const skip = async () => {
     if (!setup?.configured && !existingInstall) {
-      // True first run only: skipping enables real demo mode server-side
-      // (mock-only dispatch), so seed employees never run real agents.
-      // On an existing install (including pre-wizard legacy data) closing
-      // or skipping changes nothing — demo requires an explicit choice,
-      // and the server refuses demo-via-skip there too (#22).
+      // True first run only: skipping enables real demo mode server-side.
+      // On an existing install closing/skipping changes nothing (#22).
       try {
         await postJson('/api/setup/save', { provider: 'demo', fromSkip: true });
         await onDone();
@@ -3024,7 +3089,6 @@ function SetupWizard({
     localStorage.setItem('aq-setup-skipped', '1');
     onClose();
   };
-  const current = PROVIDERS.find((p) => p.id === provider);
   const templates: { id: TemplateId; icon: string; name: string; desc: string }[] = [
     { id: 'solo', icon: '🌱', name: t.tplSolo, desc: t.tplSoloDesc },
     { id: 'small-business', icon: '🏪', name: t.tplSmall, desc: t.tplSmallDesc },
@@ -3038,13 +3102,13 @@ function SetupWizard({
       <div className="wiz-card">
         <div className="wiz-head">
           <span className="wiz-logo">🏢 Agent Quarter</span>
-          <span className="hint">{t.wizStep(Math.min(step, 4), 4)}</span>
+          <span className="hint">{t.wizStep(Math.min(step, totalSteps), totalSteps)}</span>
           <button className="link" onClick={() => void skip()} aria-label={t.close}>
             ✕
           </button>
         </div>
         <div className="wiz-progress">
-          {[1, 2, 3, 4].map((n) => (
+          {Array.from({ length: totalSteps }, (_, i) => i + 1).map((n) => (
             <span key={n} className={n <= step ? 'on' : ''} />
           ))}
         </div>
@@ -3070,99 +3134,81 @@ function SetupWizard({
 
         {step === 2 && (
           <div className="wiz-body">
-            <h2>{t.wizChooseTitle}</h2>
-            <p className="hint">{t.wizChooseBody}</p>
-            <div className="wiz-providers">
-              {PROVIDERS.map((p) => (
-                <button
-                  key={p.id}
-                  className={`wiz-provider${provider === p.id ? ' active' : ''}`}
-                  onClick={() => pickProvider(p.id)}
-                >
-                  <span className="wiz-provider-icon">{p.icon}</span>
-                  {String(t[p.labelKey])}
-                </button>
-              ))}
+            <h2>{t.wizAddTitle}</h2>
+            <p className="hint">{t.wizAddBody}</p>
+            <div className="wiz-services">
+              {SERVICES.map((def) => {
+                const info = infoFor(def.id);
+                const on = selected.includes(def.id);
+                const f = field(def.id);
+                return (
+                  <div key={def.id} className={`wiz-service${on ? ' active' : ''}`}>
+                    <label className="check wiz-service-head">
+                      <input type="checkbox" checked={on} onChange={() => toggle(def.id)} />
+                      <span className="wiz-provider-icon">{def.icon}</span>
+                      <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
+                      <span className="pill">{statusText(t, info)}</span>
+                    </label>
+                    <p className="hint">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
+                    {on && def.kind === 'api' && (
+                      <div className="svc-form">
+                        <label>
+                          {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={f.apiKey}
+                            onChange={(e) => setField(def.id, { apiKey: e.target.value })}
+                            placeholder={
+                              info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder
+                            }
+                          />
+                        </label>
+                        {def.keyUrl && (
+                          <p className="hint">
+                            <a href={def.keyUrl} target="_blank" rel="noreferrer">
+                              {t.wizKeyWhere}
+                            </a>{' '}
+                            {t.wizKeyPrivacy}
+                          </p>
+                        )}
+                        {def.id === 'custom' && (
+                          <label>
+                            {t.svcAddressLabel}
+                            <input
+                              value={f.baseUrl}
+                              onChange={(e) => setField(def.id, { baseUrl: e.target.value })}
+                              placeholder="http://localhost:11434/v1"
+                            />
+                          </label>
+                        )}
+                        <label>
+                          {t.svcModelLabel}
+                          <input
+                            value={f.model}
+                            onChange={(e) => setField(def.id, { model: e.target.value })}
+                            list={`wiz-models-${def.id}`}
+                          />
+                          <datalist id={`wiz-models-${def.id}`}>
+                            {(def.modelSuggestions ?? []).filter(Boolean).map((m) => (
+                              <option key={m} value={m} />
+                            ))}
+                          </datalist>
+                        </label>
+                        <button type="button" disabled={busy} onClick={() => void testOne(def.id)}>
+                          {busy ? t.svcTesting : t.svcTest}
+                        </button>
+                      </div>
+                    )}
+                    {on && def.outwardNeedsSetup && <p className="hint">⚠️ {t.svcOutwardNote}</p>}
+                  </div>
+                );
+              })}
             </div>
-            {needsKey && (
-              <>
-                <label>
-                  {provider === 'custom' ? t.wizKeyOptional : t.wizKeyLabel}
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={apiKey}
-                    onChange={(e) => {
-                      setApiKey(e.target.value);
-                      setTestOk(false);
-                    }}
-                    placeholder={
-                      savedKeyForProvider && setup?.keyMasked
-                        ? t.wizKeySaved(setup.keyMasked)
-                        : t.wizKeyPlaceholder
-                    }
-                  />
-                </label>
-                <p className="hint">
-                  {current?.keyUrl && (
-                    <a href={current.keyUrl} target="_blank" rel="noreferrer">
-                      {t.wizKeyWhere}
-                    </a>
-                  )}{' '}
-                  {t.wizKeyPrivacy}
-                </p>
-                {provider === 'custom' && (
-                  <label>
-                    {t.wizBaseUrlLabel}
-                    <input
-                      value={baseUrl}
-                      onChange={(e) => setBaseUrl(e.target.value)}
-                      placeholder="http://localhost:11434/v1"
-                    />
-                  </label>
-                )}
-                <label>
-                  {t.wizModelLabel}
-                  <input
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    list="aq-model-suggestions"
-                  />
-                  <datalist id="aq-model-suggestions">
-                    {(current?.models ?? []).filter(Boolean).map((m) => (
-                      <option key={m} value={m} />
-                    ))}
-                  </datalist>
-                  <small className="hint">{t.wizModelHint}</small>
-                </label>
-              </>
-            )}
-            {provider === 'cli' && (
-              <>
-                <p className="hint">{t.wizCliBody}</p>
-                <label>
-                  {t.wizCliPick}
-                  <select value={cliKind} onChange={(e) => setCliKind(e.target.value)}>
-                    <option value="claude-code">Claude Code</option>
-                    <option value="cursor">Cursor</option>
-                    <option value="antigravity">Antigravity — {t.wizCliOutwardTag}</option>
-                    <option value="gemini">Gemini CLI — {t.wizCliOutwardTag}</option>
-                    <option value="opencode">OpenCode — {t.wizCliOutwardTag}</option>
-                  </select>
-                </label>
-                <p className="hint">{t.wizCliOutwardNote}</p>
-              </>
-            )}
-            {provider === 'demo' && <p className="hint">{t.wizDemoBody}</p>}
-            {message && <p className={testOk ? 'success' : 'error'}>{message}</p>}
+            {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
             <div className="wiz-actions">
-              <button onClick={() => go(1)}>{t.wizBack}</button>
-              {needsKey && (
-                <button disabled={busy} onClick={() => void test()}>
-                  {busy ? t.wizTesting : t.wizTest}
-                </button>
-              )}
-              <button className="primary" disabled={busy} onClick={() => void save()}>
+              {!changeMode && <button onClick={() => go(1)}>{t.wizBack}</button>}
+              <button className="primary" disabled={busy} onClick={() => void saveServices()}>
                 {t.wizSaveContinue}
               </button>
             </div>
@@ -3170,6 +3216,38 @@ function SetupWizard({
         )}
 
         {step === 3 && (
+          <div className="wiz-body">
+            <h2>{t.wizDefaultTitle}</h2>
+            <p className="hint">{t.wizDefaultBody}</p>
+            <div className="wiz-providers">
+              {(realSelected.length > 0 ? realSelected : (['demo'] as ServiceId[])).map((id) => {
+                const def = SERVICES.find((s) => s.id === id)!;
+                return (
+                  <button
+                    key={id}
+                    className={`wiz-provider${defaultBrain === def.modelId ? ' active' : ''}`}
+                    onClick={() => {
+                      setDefaultBrain(def.modelId);
+                      persist({ defaultBrain: def.modelId });
+                    }}
+                  >
+                    <span className="wiz-provider-icon">{def.icon}</span>
+                    {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
+                  </button>
+                );
+              })}
+            </div>
+            {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
+            <div className="wiz-actions">
+              <button onClick={() => go(2)}>{t.wizBack}</button>
+              <button className="primary" disabled={busy} onClick={() => void saveDefault()}>
+                {t.wizSaveContinue}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {step === 4 && (
           <div className="wiz-body">
             <h2>{t.wizCompanyTitle}</h2>
             <label>
@@ -3216,7 +3294,7 @@ function SetupWizard({
             )}
             {message && <p className="error">{message}</p>}
             <div className="wiz-actions">
-              <button onClick={() => go(2)}>{t.wizBack}</button>
+              <button onClick={() => go(3)}>{t.wizBack}</button>
               <button
                 className="primary"
                 disabled={busy || (hasCompany && !confirmReplace)}
@@ -3228,7 +3306,7 @@ function SetupWizard({
           </div>
         )}
 
-        {step >= 4 && (
+        {step >= 5 && (
           <div className="wiz-body center">
             <OfficeIllustration />
             <h2>{t.wizDoneTitle}</h2>
@@ -3245,53 +3323,34 @@ function SetupWizard({
 
 function AiServicePanel({
   state,
+  locale,
   setup,
   onChanged,
   onOpenWizard,
   onSetupChanged,
 }: {
   state: OfficeState;
+  locale: Locale;
   setup: SetupStatus | null;
   onChanged: () => Promise<void>;
   onOpenWizard: () => void;
   onSetupChanged: () => Promise<void>;
 }) {
   const t = useT();
-  const [message, setMessage] = useState('');
-  const removeKey = async () => {
-    try {
-      await deleteJson('/api/setup/key');
-      await onSetupChanged();
-      await onChanged();
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
-    }
-  };
   return (
     <main className="panel wide-panel">
-      <h2>{t.aiService}</h2>
-      <p className="hint">{t.aiServiceHint}</p>
-      <article className="card ai-card">
-        {setup?.configured && !setup.demo ? (
-          <>
-            <h3>✅ {t.aiCurrent(setup.provider ?? '', setup.model ?? '')}</h3>
-            {setup.keyMasked && <p>{t.aiKeySaved(setup.keyMasked)}</p>}
-          </>
-        ) : setup?.demo ? (
-          <h3>🎭 {t.aiDemoNow}</h3>
-        ) : (
-          <h3>{t.aiNotSetUp}</h3>
-        )}
-        {message && <p className="error">{message}</p>}
-        <div className="actions">
-          <button className="primary" onClick={onOpenWizard}>
-            {setup?.configured ? t.aiChangeButton : t.aiSetUpButton}
-          </button>
-          {setup?.keyMasked && <button onClick={() => void removeKey()}>{t.aiRemoveKey}</button>}
-        </div>
-      </article>
+      <SubscriptionsPanel
+        state={state}
+        t={t}
+        locale={locale}
+        onChanged={onChanged}
+        onSetupChanged={onSetupChanged}
+      />
+      <div className="actions">
+        <button onClick={onOpenWizard}>{setup?.configured ? t.aiChangeButton : t.aiSetUpButton}</button>
+      </div>
       <details className="advanced">
-        <summary>{t.advancedSettings}</summary>
+        <summary>{t.allBrainsAdvanced}</summary>
         <ModelsPanel state={state} onChanged={onChanged} />
       </details>
     </main>
