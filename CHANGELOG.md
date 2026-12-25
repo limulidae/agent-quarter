@@ -21,6 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Slim sticky top bar.** Brand, tabs, pending approvals, live status
+  and language now share one compact row that stays visible while
+  scrolling, so the 3D office gets far more of the screen. Department /
+  floor / employee / working counts live in the brand subtitle.
+- **Org chart cards wrap instead of truncating.** Titles and
+  department/model lines wrap to two lines, focused and direct-report
+  cards are wider, every card carries a full-text tooltip, and the
+  initial view fits the whole focused subtree with no clipped edge
+  cards. Breadcrumb, search and zoom share one toolbar row.
+- **Mobile office is compact.** Floor cards become swipeable chips,
+  tabs scroll horizontally, the pending count shrinks to a badge, and
+  panels/card grids use the full width on every tab instead of a
+  narrow centered column.
+
 - **Every tab redesigned as a designed surface, not a scroll list.**
   Tasks is a status board (queued / working / waiting for you / needs
   check / done / closed) with compact cards, search + employee filter,

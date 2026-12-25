@@ -4,7 +4,7 @@ const en = {
   loading: 'Loading Agent Quarter…',
   connectError: 'Cannot reach the local server',
   subtitle: (depts: number, floors: number, employees: number) =>
-    `AI company office · ${depts} departments · ${floors} floors · ${employees} employees`,
+    `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
   tabOrg: 'Org chart',
   tabTasks: 'Tasks',
@@ -368,8 +368,7 @@ export type Messages = typeof en;
 const zh: Messages = {
   loading: 'Agent Quarter 載入中…',
   connectError: '連不到本機 server',
-  subtitle: (depts, floors, employees) =>
-    `AI 公司辦公室 · ${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
+  subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
   tabOrg: '組織圖',
   tabTasks: '任務板',

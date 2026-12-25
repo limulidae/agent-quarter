@@ -170,24 +170,17 @@ export default function App() {
   return (
     <LocaleContext.Provider value={t}>
       <div className="app">
-        <header>
+        <header className="topbar">
           <div className="brand">
-            <h1>Agent Quarter</h1>
-            <p>{t.subtitle(state.departments.length, floors.length, state.employees.length)}</p>
-            <div className="stat-pills">
-              <span className="stat-pill">🏢 {t.statFloors(floors.length)}</span>
-              <span className="stat-pill">🧩 {t.statDepartments(state.departments.length)}</span>
-              <span className="stat-pill">👥 {t.statEmployees(state.employees.length)}</span>
-              <span className="stat-pill working">
-                <span className="dot working" />
+            <span className="brand-mark" aria-hidden="true">
+              🏢
+            </span>
+            <div className="brand-text">
+              <h1>Agent Quarter</h1>
+              <p>
+                {t.subtitle(state.departments.length, floors.length, state.employees.length)} ·{' '}
                 {t.statWorking(state.employees.filter((e) => e.status === 'working').length)}
-              </span>
-              <button
-                className={`stat-pill pending${pendingApprovals > 0 ? ' alert' : ''}`}
-                onClick={() => setTab('approvals')}
-              >
-                ⏳ {t.statPending(pendingApprovals)}
-              </button>
+              </p>
             </div>
           </div>
           <nav>
@@ -206,6 +199,15 @@ export default function App() {
                 {label}
               </button>
             ))}
+          </nav>
+          <div className="header-side">
+            <button
+              className={`stat-pill pending${pendingApprovals > 0 ? ' alert' : ''}`}
+              onClick={() => setTab('approvals')}
+            >
+              <span className="pending-full">⏳ {t.statPending(pendingApprovals)}</span>
+              <span className="pending-short">⏳ {pendingApprovals}</span>
+            </button>
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
             </span>
@@ -217,7 +219,7 @@ export default function App() {
               <option value="en">English</option>
               <option value="zh-TW">繁體中文</option>
             </select>
-          </nav>
+          </div>
         </header>
         {error && (
           <p className="error banner" role="alert">
@@ -619,16 +621,21 @@ function TaskForm({
   );
 }
 
-const ORG_NODE_W = 232;
-const ORG_NODE_H = 100;
-const ORG_H_GAP = 26;
-const ORG_V_GAP = 56;
+// Focused person and their direct reports get roomy cards; the second
+// level is slightly narrower so a wide team fits without shrinking text.
+const ORG_NODE_W = 252;
+const ORG_NODE_W_LEAF = 224;
+const ORG_NODE_H = 126;
+const ORG_H_GAP = 22;
+const ORG_V_GAP = 48;
+const orgNodeWidth = (depth: number) => (depth >= 2 ? ORG_NODE_W_LEAF : ORG_NODE_W);
 
 interface OrgNodeLayout {
   id: string;
   employee: Employee | null; // null = boss root
   x: number;
   y: number;
+  w: number;
   childIds: string[];
   subtreeReports: number;
 }
@@ -686,18 +693,19 @@ function OrgChart({
       depthTracker.max = Math.max(depthTracker.max, depth);
       const allKids = children.get(id) ?? [];
       const kids = collapsed.has(id) || depth >= 2 ? [] : allKids.filter((k) => visible.has(k.id));
-      let subtreeWidth = ORG_NODE_W;
+      const nodeW = orgNodeWidth(depth);
+      let subtreeWidth = nodeW;
       const childCenters: number[] = [];
       if (kids.length > 0) {
         let cursor = left;
         for (const kid of kids) {
           const w = place(kid.id, kid, cursor, depth + 1);
           const kidNode = layout.get(kid.id);
-          if (kidNode) childCenters.push(kidNode.x + ORG_NODE_W / 2);
+          if (kidNode) childCenters.push(kidNode.x + kidNode.w / 2);
           edgeList.push({ from: id, to: kid.id });
           cursor += w + ORG_H_GAP;
         }
-        subtreeWidth = Math.max(ORG_NODE_W, cursor - ORG_H_GAP - left);
+        subtreeWidth = Math.max(nodeW, cursor - ORG_H_GAP - left);
       }
       const center =
         childCenters.length > 0
@@ -706,8 +714,9 @@ function OrgChart({
       layout.set(id, {
         id,
         employee,
-        x: center - ORG_NODE_W / 2,
+        x: center - nodeW / 2,
         y: depth * (ORG_NODE_H + ORG_V_GAP),
+        w: nodeW,
         childIds: allKids.map((c) => c.id),
         subtreeReports: reportCount(children, id),
       });
@@ -741,9 +750,9 @@ function OrgChart({
     });
   }, [width, height]);
 
-  // Initial view: fit, but never below a readable scale — a wide org
-  // starts centered on the boss at readable size and pans, instead of
-  // shrinking every card to illegible. The Fit button still fits all.
+  // Initial view: fit the whole focused subtree so no edge card is
+  // clipped; only a truly huge team (fit below 38%) starts centered
+  // and pans instead of shrinking cards to illegible.
   useEffect(() => {
     if (!fittedRef.current && width > 0) {
       fittedRef.current = true;
@@ -754,7 +763,7 @@ function OrgChart({
         (vp.clientWidth - 32) / Math.max(width, 1),
         (vp.clientHeight - 32) / Math.max(height, 1),
       );
-      const scale = Math.max(Math.min(fitScale, 1), 0.72);
+      const scale = Math.max(Math.min(fitScale, 1), 0.38);
       setTransform({
         scale,
         x: (vp.clientWidth - width * scale) / 2,
@@ -832,9 +841,7 @@ function OrgChart({
             <button onClick={() => focusOn(BOSS_ID)}>{t.orgBackToBoss}</button>
           </>
         )}
-        <span className="hint">{t.orgFocusHint}</span>
-      </div>
-      <div className="org-toolbar">
+        <span className="hint org-focus-hint">{t.orgFocusHint}</span>
         <input
           className="search-input"
           type="search"
@@ -920,9 +927,9 @@ function OrgChart({
               const from = nodeById.get(edge.from);
               const to = nodeById.get(edge.to);
               if (!from || !to) return null;
-              const x1 = from.x + ORG_NODE_W / 2;
+              const x1 = from.x + from.w / 2;
               const y1 = from.y + ORG_NODE_H;
-              const x2 = to.x + ORG_NODE_W / 2;
+              const x2 = to.x + to.w / 2;
               const y2 = to.y;
               const midY = y1 + ORG_V_GAP / 2;
               return (
@@ -943,7 +950,7 @@ function OrgChart({
                 <div
                   key={node.id}
                   className="org-card boss-card"
-                  style={{ left: node.x, top: node.y, width: ORG_NODE_W, height: ORG_NODE_H }}
+                  style={{ left: node.x, top: node.y, width: node.w, height: ORG_NODE_H }}
                 >
                   <span className="org-avatar boss-avatar">{t.boss.slice(0, 1)}</span>
                   <div className="org-card-main">
@@ -978,12 +985,13 @@ function OrgChart({
                 style={{
                   left: node.x,
                   top: node.y,
-                  width: ORG_NODE_W,
+                  width: node.w,
                   height: ORG_NODE_H,
                   borderTopColor: dept?.color ?? 'var(--line)',
                 }}
                 role="button"
                 tabIndex={0}
+                title={`${employee.name} — ${employee.title} · ${dept?.name ?? '—'}${dept ? ` ${dept.floor}F` : ''} · ${modelName(employee.defaultModelId)}`}
                 onClick={() => {
                   if (!dragRef.current?.moved) focusOn(employee.id);
                 }}
