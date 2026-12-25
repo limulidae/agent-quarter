@@ -14,7 +14,7 @@ fail() {
   echo ""
   # Keep the window open when double-clicked (macOS Terminal) so the
   # message can be read; harmless in a normal terminal.
-  if [ -t 0 ]; then read -r -p "Press Enter to close..." _ || true; fi
+  if [ -t 0 ] && [ -z "${AQ_NO_OPEN:-}" ]; then read -r -p "Press Enter to close..." _ || true; fi
   exit 1
 }
 
@@ -76,7 +76,9 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 
-if [ "${READY}" = "1" ]; then
+if [ "${READY}" = "1" ] && [ -n "${AQ_NO_OPEN:-}" ]; then
+  echo "Agent Quarter is ready at ${URL} (AQ_NO_OPEN set: not opening a browser)."
+elif [ "${READY}" = "1" ]; then
   case "$(uname -s)" in
     Darwin) open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser." ;;
     *) if command -v xdg-open >/dev/null 2>&1; then xdg-open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser."; else echo "Open ${URL} in your browser."; fi ;;

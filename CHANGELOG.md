@@ -6,7 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Added
+
+- **Start files are now CI-tested on Windows and macOS** (#30): GitHub
+  Actions runs `start.bat` on `windows-latest` and `start.command` on
+  `macos-latest` from a fresh checkout, waits for `/api/health`, then runs
+  each a second time and fails if anything is installed or built again.
+  The start scripts honor `AQ_NO_OPEN=1` (skip opening the browser and the
+  press-Enter pause) for CI; double-click behavior is unchanged. A manual
+  downloaded-ZIP test on real Windows/macOS machines is still pending.
+- **SECURITY.md** (#31): supported version (0.1.x), private vulnerability
+  reporting through GitHub, and the localhost-only warning repeated in one
+  place. Linked from both READMEs.
+- **v0.1.0 release** (#32): the changelog entries that had piled up under
+  Unreleased now ship as 0.1.0 (2026-12-25), and the README download step
+  points at the
+  [latest GitHub release](https://github.com/limulidae/agent-quarter/releases/latest)
+  Source code (zip) instead of the Code → Download ZIP button.
 
 - **Scenery studio — design your own building.** Six one-click presets
   (Warm Wood, Minimal White, Night Neon, Sakura, Ocean, Industrial Loft)
@@ -300,9 +318,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `AQ_LOCALE=zh-TW` seeds Traditional Chinese. Existing data is untouched.
 - CI (GitHub Actions, Node 20/22), ESLint + Prettier, CONTRIBUTING guide.
 
-## [0.1.0] - 2026-12-24
-
-### Added
+### Added (initial build, 2026-12-24)
 
 - Local HTTP server (127.0.0.1:4600, Node ≥ 20, no Docker) with a Three.js
   multi-floor 3D office, department pods, and live employee status.

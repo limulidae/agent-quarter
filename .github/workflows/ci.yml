@@ -24,3 +24,129 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+
+  # The double-click start files are the install path for non-technical
+  # users, so CI runs them for real on Windows and macOS: first run from a
+  # fresh checkout must install, build, and answer /api/health; the second
+  # run must install and build nothing. AQ_NO_OPEN=1 keeps CI from opening
+  # a browser or pausing for Enter.
+  start-windows:
+    name: Start file (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PORT: '4611'
+      AQ_NO_OPEN: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: First run installs, builds, and serves /api/health
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath cmd.exe -ArgumentList '/c', 'start.bat' -RedirectStandardOutput first.log -RedirectStandardError first.err.log -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            foreach ($i in 1..120) {
+              if ($proc.HasExited) { break }
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:4611/api/health
+                if ($r.StatusCode -eq 200) { $ok = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 2
+            }
+            Get-Content first.log -ErrorAction SilentlyContinue
+            Get-Content first.err.log -ErrorAction SilentlyContinue
+            if (-not $ok) { throw 'start.bat did not serve /api/health on the first run' }
+            $log = Get-Content first.log -Raw
+            if ($log -notmatch 'Installing dependencies') { throw 'first run did not install dependencies' }
+            if ($log -notmatch 'Building Agent Quarter') { throw 'first run did not build' }
+          } finally {
+            if (-not $proc.HasExited) { taskkill /PID $proc.Id /T /F | Out-Null }
+          }
+      - name: Second run installs and builds nothing
+        shell: pwsh
+        run: |
+          Start-Sleep -Seconds 3
+          $proc = Start-Process -FilePath cmd.exe -ArgumentList '/c', 'start.bat' -RedirectStandardOutput second.log -RedirectStandardError second.err.log -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            foreach ($i in 1..60) {
+              if ($proc.HasExited) { break }
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:4611/api/health
+                if ($r.StatusCode -eq 200) { $ok = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 2
+            }
+            Get-Content second.log -ErrorAction SilentlyContinue
+            Get-Content second.err.log -ErrorAction SilentlyContinue
+            if (-not $ok) { throw 'start.bat did not serve /api/health on the second run' }
+            $log = Get-Content second.log -Raw
+            if ($log -match 'Installing dependencies|Building Agent Quarter') {
+              throw 'second run reinstalled or rebuilt; the hash stamps are not working'
+            }
+          } finally {
+            if (-not $proc.HasExited) { taskkill /PID $proc.Id /T /F | Out-Null }
+          }
+
+  start-macos:
+    name: Start file (macOS)
+    runs-on: macos-latest
+    timeout-minutes: 15
+    env:
+      PORT: '4612'
+      AQ_NO_OPEN: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: First run installs, builds, and serves /api/health
+        run: |
+          ./start.command > first.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 120); do
+            if curl -fsS http://127.0.0.1:4612/api/health >/dev/null 2>&1; then ok=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat first.log
+          if [ "$ok" != "1" ]; then
+            echo "::error::start.command did not serve /api/health on the first run"
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          grep -q "Installing dependencies" first.log || { echo "::error::first run did not install dependencies"; kill "$pid" 2>/dev/null || true; exit 1; }
+          grep -q "Building Agent Quarter" first.log || { echo "::error::first run did not build"; kill "$pid" 2>/dev/null || true; exit 1; }
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+      - name: Second run installs and builds nothing
+        run: |
+          for i in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:4612/api/health >/dev/null 2>&1 || break
+            sleep 1
+          done
+          ./start.command > second.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4612/api/health >/dev/null 2>&1; then ok=1; break; fi
+            if ! kill -0 "$pid" 2>/dev/null; then break; fi
+            sleep 2
+          done
+          cat second.log
+          if [ "$ok" != "1" ]; then
+            echo "::error::start.command did not serve /api/health on the second run"
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          if grep -Eq "Installing dependencies|Building Agent Quarter" second.log; then
+            echo "::error::second run reinstalled or rebuilt; the hash stamps are not working"
+            kill "$pid" 2>/dev/null || true
+            exit 1
+          fi
+          kill "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true

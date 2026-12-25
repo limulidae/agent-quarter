@@ -62,7 +62,10 @@ echo Starting Agent Quarter at %URL%
 echo Keep this window open while you use it. Press Ctrl+C to stop.
 echo.
 rem Open the browser once the server answers (background PowerShell helper).
+rem AQ_NO_OPEN=1 (used by CI) skips the browser and the failure pause.
+if "%AQ_NO_OPEN%"=="1" goto :serve
 start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; Start-Process $u; break } catch { Start-Sleep -Milliseconds 500 } }"
+:serve
 node dist-server\server\index.js
 if errorlevel 1 goto :server_failed
 goto :end
@@ -103,7 +106,7 @@ goto :pause_end
 
 :pause_end
 echo.
-pause
+if not "%AQ_NO_OPEN%"=="1" pause
 
 :end
 endlocal

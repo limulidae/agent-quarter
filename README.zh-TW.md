@@ -2,7 +2,7 @@
 
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
-[English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## 開始使用（不用寫程式）
 
@@ -12,8 +12,10 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 
 接著：
 
-1. **下載 Agent Quarter。** 在 GitHub 頁面按綠色的 **Code** 按鈕 →
-   **Download ZIP**，解壓縮到你找得到的地方（例如桌面）。
+1. **下載 Agent Quarter。** 到
+   [最新 release](https://github.com/limulidae/agent-quarter/releases/latest)
+   頁面，在 **Assets** 下載 **Source code (zip)**，解壓縮到你找得到的地方
+   （例如桌面）。
 2. **雙擊你電腦對應的啟動檔**（在解壓縮後的資料夾裡）：
    - Windows：`start.bat`
    - Mac：`start.command`
@@ -65,7 +67,9 @@ npm start
 
 `start.bat`／`start.command`／`start.sh` 做的就是這件事（檢查 Node ≥ 20、
 相依套件自上次安裝後有變更就重新安裝、原始碼自上次建置後有變更就重新建置），
-並在 server 回應後自動打開瀏覽器。
+並在 server 回應後自動打開瀏覽器。設定 `AQ_NO_OPEN=1` 可跳過打開瀏覽器
+（以及失敗時的按 Enter 暫停）——CI 就是這樣在 Windows 上 smoke test
+`start.bat`、在 macOS 上 smoke test `start.command`。
 
 開發模式（前端熱更新，API 與 WebSocket 代理到 4600；`npm run dev` 會用 cross-env 設定 `AQ_DEV=1`，讓 Origin 檢查放行 Vite 來源——正式 `npm start` 不會）：
 
@@ -188,7 +192,7 @@ npm run build
 
 - 儲存是 JSON 檔案，單機單人夠用；多人同時編輯、大量歷史任務需要換 SQLite（`store.ts` 介面已隔離，roadmap 用 `node:sqlite`，不加原生依賴）。
 - CLI adapter 是「一次派工、等結果」，不是常駐 session；員工狀態是 idle/working/waiting/error，沒有逐字串流畫面。
-- 沒有登入系統，靠 localhost 綁定、Origin/Host 檢查與可選 token；不要把 port 暴露到區網或公開網路。
+- 沒有登入系統，靠 localhost 綁定、Origin/Host 檢查與可選 token；不要把 port 暴露到區網或公開網路。支援版本與私下回報漏洞的方式見 [SECURITY.md](SECURITY.md)。
 - 每層 3D 最多畫 8 個部門 pod，更多部門在下方卡片與組織圖看。
 - Routines 是定時巡邏，不是 webhook 即時觸發。
 

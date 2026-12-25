@@ -1,0 +1,58 @@
+# Security Policy
+
+## Supported versions
+
+| Version | Supported |
+| ------- | --------- |
+| 0.1.x   | Yes       |
+| < 0.1   | No        |
+
+Agent Quarter is a young, single-maintainer project. Security fixes land on
+the latest 0.1.x release; please update to the
+[latest release](https://github.com/limulidae/agent-quarter/releases/latest)
+before reporting.
+
+## Reporting a vulnerability
+
+Please report vulnerabilities **privately** — do not open a public issue for
+a security problem.
+
+Use GitHub's private vulnerability reporting: go to the repository's
+**Security** tab →
+[**Report a vulnerability**](https://github.com/limulidae/agent-quarter/security/advisories/new),
+and describe the problem there. Only you and the maintainer can see the
+report until a fix is published.
+
+A helpful report includes:
+
+- The Agent Quarter version (release tag or commit) and your operating
+  system.
+- What an attacker can do, and what access they need first (for example: a
+  malicious web page open in the same browser, another user on the same
+  machine, or physical access).
+- Steps to reproduce, ideally with a minimal proof of concept.
+- Whether you have seen the problem exploited anywhere.
+
+Please do not include real API keys, tokens, or private company data in a
+report. There is no bug bounty; credit in the release notes is offered if
+you want it.
+
+## How Agent Quarter is meant to run
+
+Agent Quarter is a **localhost-only** app for one person on their own
+computer:
+
+- The server binds to `127.0.0.1` only. **Do not expose the port to your
+  LAN or the public internet** (no port forwarding, no reverse proxy, no
+  tunnel) — there is no login system, so anyone who can reach the port can
+  read your company state and approve outward actions. The optional
+  `AQ_TOKEN` and the Host/Origin guard are defense in depth for a local
+  app, not a substitute for keeping it off the network.
+- Your API key is stored only in `config.local.json` on your computer
+  (gitignored, never uploaded) and is sent only to the AI provider you
+  chose. Never commit that file, and never paste your key into an issue,
+  a screenshot, or a config export.
+- Outward actions (sending mail, commenting, merging, …) wait in an
+  approval queue, and execute-phase results that cannot be proven end as
+  `needs_verification` instead of being retried automatically. Treat agent
+  output as untrusted until you have checked the evidence.

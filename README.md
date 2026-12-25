@@ -6,7 +6,7 @@
 
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
-[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
+[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Get started (no coding needed)
 
@@ -16,9 +16,10 @@ through the installer. No Docker, no virtual machine, nothing else.
 
 Then:
 
-1. **Download Agent Quarter.** On the GitHub page, click the green **Code**
-   button → **Download ZIP**, and unzip it somewhere you will find again
-   (for example your Desktop).
+1. **Download Agent Quarter.** Go to the
+   [latest release](https://github.com/limulidae/agent-quarter/releases/latest)
+   and download **Source code (zip)** under **Assets**, then unzip it
+   somewhere you will find again (for example your Desktop).
 2. **Double-click the start file for your computer** inside the unzipped folder:
    - Windows: `start.bat`
    - Mac: `start.command`
@@ -79,7 +80,9 @@ npm start
 The `start.bat` / `start.command` / `start.sh` scripts do exactly this
 (check Node ≥ 20, install when dependencies changed since the last
 install, build when the source changed since the last build) and open the
-browser once the server answers.
+browser once the server answers. Set `AQ_NO_OPEN=1` to skip opening the
+browser (and the press-Enter pause on failure) — that is how CI smoke-tests
+`start.bat` on Windows and `start.command` on macOS.
 
 Development mode (frontend hot reload, API + WebSocket proxied to port 4600; `npm run dev` sets `AQ_DEV=1` via cross-env so the Origin guard allows the Vite origin — production `npm start` does not):
 
@@ -205,7 +208,7 @@ npm run build
 
 - Storage is a JSON file — fine for one person on one machine. Concurrent multi-user editing and large task history need SQLite (the `store.ts` interface is isolated; roadmap uses `node:sqlite`, no native dependencies).
 - CLI adapters are "dispatch once, wait for the result", not resident sessions. Employee status is idle / working / waiting / error, with no token-by-token streaming view.
-- No login system — security relies on localhost binding, the Origin/Host guard, and the optional token. Do not expose the port to your LAN or the public internet.
+- No login system — security relies on localhost binding, the Origin/Host guard, and the optional token. Do not expose the port to your LAN or the public internet. See [SECURITY.md](SECURITY.md) for supported versions and how to report a vulnerability privately.
 - Each floor renders at most 8 department pods in 3D; additional departments appear in the cards below and in the org chart.
 - Routines are scheduled patrols, not webhook-triggered.
 
