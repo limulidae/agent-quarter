@@ -43,7 +43,16 @@ export interface ServiceConnection {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  /** When the user added this service. Absent = not joined (a test-only
+   * verification record may exist without the service being joined). */
   connectedAt?: string;
+  /** When proof arrived: API test success or a real CLI task completing. */
+  verifiedAt?: string;
+  /** Hash of the exact key/address/model that passed the API test. */
+  verifiedFingerprint?: string;
+  /** When the latest API test failed, and for which exact credentials. */
+  testFailedAt?: string;
+  testFailedFingerprint?: string;
 }
 
 export interface AppConfig {
@@ -198,6 +207,10 @@ export function loadConfig(): AppConfig {
         baseUrl: str(raw.baseUrl),
         model: str(raw.model),
         connectedAt: str(raw.connectedAt),
+        verifiedAt: str(raw.verifiedAt),
+        verifiedFingerprint: str(raw.verifiedFingerprint),
+        testFailedAt: str(raw.testFailedAt),
+        testFailedFingerprint: str(raw.testFailedFingerprint),
       };
     }
   }

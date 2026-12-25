@@ -30,10 +30,14 @@ export function useServices(): {
   return { report, refresh, setReport };
 }
 
-export function statusText(t: Messages, info: ServiceInfo | undefined): string {
+export function statusText(t: Messages, info: ServiceInfo | undefined, def?: ServiceDef): string {
   switch (info?.status) {
-    case 'connected':
-      return t.svcConnected;
+    case 'verified':
+      return t.svcVerified;
+    case 'joined-unverified':
+      return def?.kind === 'api' ? t.svcJoinedApi : t.svcJoinedCli;
+    case 'test-failed':
+      return t.svcTestFailed;
     case 'installed':
       return t.svcInstalled;
     case 'not-installed':
@@ -41,8 +45,12 @@ export function statusText(t: Messages, info: ServiceInfo | undefined): string {
     case 'demo':
       return t.svcDemoOn;
     default:
-      return t.svcNotConnected;
+      return t.svcNotJoined;
   }
+}
+
+export function isJoinedStatus(status: string | undefined): boolean {
+  return status === 'verified' || status === 'joined-unverified' || status === 'test-failed';
 }
 
 export function serviceNameForModel(model: ModelConfig): string | null {
@@ -54,21 +62,21 @@ export function serviceNameForModel(model: ModelConfig): string | null {
 export function groupBrains(
   models: ModelConfig[],
   report: ServicesReport | null,
-): { connected: ModelConfig[]; other: ModelConfig[]; demo: ModelConfig[] } {
-  const connectedIds = new Set(
-    (report?.services ?? []).filter((s) => s.status === 'connected').map((s) => s.modelId),
+): { joined: ModelConfig[]; other: ModelConfig[]; demo: ModelConfig[] } {
+  const joinedIds = new Set(
+    (report?.services ?? []).filter((s) => isJoinedStatus(s.status)).map((s) => s.modelId),
   );
-  // Without a report yet, svc-* entries only exist once connected.
-  if (!report) for (const m of models) if (m.id.startsWith('svc-')) connectedIds.add(m.id);
-  const connected: ModelConfig[] = [];
+  // Without a report yet, svc-* entries only exist once joined.
+  if (!report) for (const m of models) if (m.id.startsWith('svc-')) joinedIds.add(m.id);
+  const joined: ModelConfig[] = [];
   const other: ModelConfig[] = [];
   const demo: ModelConfig[] = [];
   for (const model of models) {
     if (model.adapter === 'mock') demo.push(model);
-    else if (connectedIds.has(model.id)) connected.push(model);
+    else if (joinedIds.has(model.id)) joined.push(model);
     else other.push(model);
   }
-  return { connected, other, demo };
+  return { joined, other, demo };
 }
 
 interface CardProps {
@@ -92,7 +100,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
   const [messageOk, setMessageOk] = useState(false);
 
   const users = state.employees.filter((e) => e.defaultModelId === def.modelId);
-  const connected = info?.status === 'connected' || info?.status === 'demo';
+  const joined = isJoinedStatus(info?.status) || info?.status === 'demo';
   const payload = () => ({
     id: def.id,
     ...(def.kind === 'api' ? { apiKey: apiKey.trim(), baseUrl: baseUrl.trim(), model: model.trim() } : {}),
@@ -132,7 +140,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
   };
 
   return (
-    <article className={`tile svc-card${connected ? ' svc-on' : ''}`}>
+    <article className={`tile svc-card${joined ? ' svc-on' : ''}`}>
       <div className="row">
         <h3>
           <span className="svc-icon" aria-hidden>
@@ -140,10 +148,8 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
           </span>{' '}
           {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
         </h3>
-        <span
-          className={`pill ${connected ? 'done' : info?.status === 'installed' ? 'awaiting_approval' : ''}`}
-        >
-          {statusText(t, info)}
+        <span className={`pill ${info?.status === 'verified' ? 'done' : joined ? 'awaiting_approval' : ''}`}>
+          {statusText(t, info, def)}
         </span>
       </div>
       <p className="tile-meta">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
@@ -218,12 +224,12 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
           </>
         ) : (
           <>
-            {!connected && def.kind === 'api' && (
+            {!joined && def.kind === 'api' && (
               <button className="primary" disabled={busy} onClick={() => setOpen(true)}>
                 {t.svcConnect}
               </button>
             )}
-            {!connected && def.kind !== 'api' && (
+            {!joined && def.kind !== 'api' && (
               <button
                 className="primary"
                 disabled={busy}
@@ -232,7 +238,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
                 {t.svcConnect}
               </button>
             )}
-            {connected && def.kind === 'api' && (
+            {joined && def.kind === 'api' && (
               <button disabled={busy} onClick={() => setOpen(true)}>
                 {t.edit}
               </button>
@@ -240,7 +246,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
             <button disabled={busy} onClick={() => void test()}>
               {busy ? t.svcTesting : t.svcTest}
             </button>
-            {connected && !info?.isDefaultBrain && (
+            {joined && !info?.isDefaultBrain && (
               <button
                 disabled={busy}
                 onClick={() =>
@@ -250,7 +256,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
                 {t.svcMakeDefault}
               </button>
             )}
-            {connected && (
+            {joined && (
               <button
                 disabled={busy}
                 onClick={() => void act(() => postJson('/api/services/disconnect', { id: def.id }))}
@@ -280,8 +286,9 @@ export function SubscriptionsPanel({
 }) {
   const { report, setReport } = useServices();
   const byId = new Map((report?.services ?? []).map((s) => [s.id, s]));
-  const connectedCount = report?.connectedCount ?? 0;
-  const anyConnected = connectedCount > 0 || byId.get('demo')?.status === 'demo';
+  const verifiedCount = report?.verifiedCount ?? 0;
+  const joinedCount = report?.joinedCount ?? 0;
+  const anyJoined = joinedCount > 0 || byId.get('demo')?.status === 'demo';
   const afterChange = async () => {
     await onChanged();
     await onSetupChanged();
@@ -294,11 +301,11 @@ export function SubscriptionsPanel({
           <p className="hint">{t.subsHint}</p>
         </div>
         <span className="toolbar-spacer" />
-        <span className={`pill ${connectedCount > 0 ? 'done' : ''}`}>
-          {t.subsConnectedCount(connectedCount)}
+        <span className={`pill ${verifiedCount > 0 ? 'done' : ''}`}>
+          {t.subsCounts(verifiedCount, joinedCount)}
         </span>
       </div>
-      {!anyConnected && (
+      {!anyJoined && (
         <ol className="subs-steps">
           <li>
             <strong>1</strong> {t.subsStep1}
@@ -374,8 +381,8 @@ export function DefaultBrainPicker({
               .finally(() => setBusy(false));
           }}
         >
-          {groups.connected.length > 0 && (
-            <optgroup label={t.brainConnectedGroup}>{groups.connected.map(option)}</optgroup>
+          {groups.joined.length > 0 && (
+            <optgroup label={t.brainConnectedGroup}>{groups.joined.map(option)}</optgroup>
           )}
           {groups.other.length > 0 && (
             <optgroup label={t.brainOtherGroup}>{groups.other.map(option)}</optgroup>

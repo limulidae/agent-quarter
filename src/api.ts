@@ -116,7 +116,8 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
 
 export interface ServiceInfo {
   id: string;
-  status: 'connected' | 'installed' | 'not-installed' | 'not-connected' | 'demo';
+  status:
+    'verified' | 'joined-unverified' | 'test-failed' | 'installed' | 'not-installed' | 'not-joined' | 'demo';
   modelId: string;
   version?: string;
   installed?: boolean;
@@ -129,7 +130,8 @@ export interface ServiceInfo {
 export interface ServicesReport {
   services: ServiceInfo[];
   defaultBrainModelId: string;
-  connectedCount: number;
+  verifiedCount: number;
+  joinedCount: number;
 }
 
 export async function fetchServices(): Promise<ServicesReport> {

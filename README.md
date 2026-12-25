@@ -37,9 +37,11 @@ Then:
    Tick everything you already pay for; subscriptions connect with one
    press (no key to paste), API services ask for a pasted key. Then pick
    the **default brain** new employees start with. Later, the **AI
-   service** tab shows the same cards with honest status (connected /
-   installed but sign-in not verified / not found), a Test button, and
-   which employees use each service — connect or disconnect any time,
+   service** tab shows the same cards with honest status (verified
+   working / added but not verified yet / test failed / installed but not
+   added / program not found — nothing calls itself connected without
+   proof), a Test button, and which employees use each service — add or
+   remove any time,
    and give different employees different brains in Organization.
 4. **Build your company.** Pick a starter team (solo, small business,
    newsroom, software team, or blank), name your company, and you land in

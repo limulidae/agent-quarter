@@ -2729,8 +2729,8 @@ function EmployeeForm({
           <label>
             {t.defaultModel}
             <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
-              {brainGroups.connected.length > 0 && (
-                <optgroup label={t.brainConnectedGroup}>{brainGroups.connected.map(brainOption)}</optgroup>
+              {brainGroups.joined.length > 0 && (
+                <optgroup label={t.brainConnectedGroup}>{brainGroups.joined.map(brainOption)}</optgroup>
               )}
               {brainGroups.other.length > 0 && (
                 <optgroup label={t.brainOtherGroup}>{brainGroups.other.map(brainOption)}</optgroup>
@@ -2753,7 +2753,7 @@ function EmployeeForm({
           <legend>{t.allowedBrains}</legend>
           {(
             [
-              [t.brainConnectedGroup, brainGroups.connected],
+              [t.brainConnectedGroup, brainGroups.joined],
               [t.brainOtherGroup, brainGroups.other],
               [t.brainDemoGroup, brainGroups.demo],
             ] as [string, ModelConfig[]][]
@@ -2806,7 +2806,7 @@ function EmployeeForm({
               }}
             >
               <option value="">{t.fallbackAdd}</option>
-              {[...brainGroups.connected, ...brainGroups.other]
+              {[...brainGroups.joined, ...brainGroups.other]
                 .filter((m) => m.id !== defaultModelId && !fallback.includes(m.id))
                 .map(brainOption)}
             </select>
@@ -2924,11 +2924,11 @@ function SetupWizard({
   const [message, setMessage] = useState('');
   const [messageOk, setMessageOk] = useState(false);
 
-  // Pre-tick services that are already connected / installed.
+  // Pre-tick services already joined / installed.
   useEffect(() => {
     if (!report || selected.length > 0) return;
     const pre = report.services
-      .filter((s) => s.status === 'connected' || s.status === 'installed')
+      .filter((s) => ['verified', 'joined-unverified', 'test-failed', 'installed'].includes(s.status))
       .map((s) => s.id as ServiceId);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (pre.length > 0) setSelected(pre);
@@ -3147,7 +3147,7 @@ function SetupWizard({
                       <input type="checkbox" checked={on} onChange={() => toggle(def.id)} />
                       <span className="wiz-provider-icon">{def.icon}</span>
                       <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
-                      <span className="pill">{statusText(t, info)}</span>
+                      <span className="pill">{statusText(t, info, def)}</span>
                     </label>
                     <p className="hint">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
                     {on && def.kind === 'api' && (

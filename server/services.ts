@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import {
   accessSync,
   chmodSync,
@@ -60,7 +61,19 @@ export interface ServiceInfo {
 export interface ServicesReport {
   services: ServiceInfo[];
   defaultBrainModelId: string;
-  connectedCount: number;
+  /** Only services proven working (API test success / real CLI task). */
+  verifiedCount: number;
+  /** Services the user added, verified or not (demo excluded). */
+  joinedCount: number;
+}
+
+/** Hash of the exact credentials an API test ran against (never the key). */
+export function credentialFingerprint(apiKey: string, baseUrl: string, model: string): string {
+  return createHash('sha256').update(`${apiKey}\n${baseUrl}\n${model}`).digest('hex');
+}
+
+function isJoined(connection: ServiceConnection | undefined): boolean {
+  return Boolean(connection?.connectedAt);
 }
 
 /** Find an executable on PATH without running it. Windows checks PATHEXT. */
@@ -196,33 +209,49 @@ export async function serviceStatuses(
     const connection = config.services?.[def.id];
     const info: ServiceInfo = {
       id: def.id,
-      status: 'not-connected',
+      status: 'not-joined',
       modelId: def.modelId,
       isDefaultBrain: defaultBrain === def.modelId,
     };
     if (def.kind === 'demo') {
-      info.status = config.setup?.provider === 'demo' ? 'demo' : 'not-connected';
+      info.status = config.setup?.provider === 'demo' ? 'demo' : 'not-joined';
     } else if (def.kind === 'cli') {
       const found = findOnPath(cliCommandFor(config, def));
       info.installed = Boolean(found);
       if (found && opts.probe !== false) info.version = await cliVersion(found);
       info.model = connection?.model;
-      if (connection || legacy === def.id) info.status = 'connected';
-      else info.status = found ? 'installed' : 'not-installed';
+      // Legacy single-setup and seed brains never prove anything: at most
+      // "joined, sign-in unverified". Verified needs a real task.
+      if (isJoined(connection) || legacy === def.id) {
+        info.status = connection?.verifiedAt ? 'verified' : 'joined-unverified';
+      } else info.status = found ? 'installed' : 'not-installed';
     } else {
       const legacyHere = legacy === def.id ? config.setup : null;
       const key = connection?.apiKey ?? legacyHere?.apiKey;
       info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
       info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
       if (key) info.keyMasked = maskKey(key);
-      if (connection || legacyHere) info.status = 'connected';
+      if (isJoined(connection) || legacyHere) {
+        const fp = credentialFingerprint(key ?? '', info.baseUrl ?? '', info.model ?? '');
+        const failedHere =
+          connection?.testFailedAt && connection.testFailedFingerprint === fp
+            ? connection.testFailedAt
+            : null;
+        const verifiedHere =
+          connection?.verifiedAt && connection.verifiedFingerprint === fp ? connection.verifiedAt : null;
+        if (failedHere && (!verifiedHere || failedHere > verifiedHere)) info.status = 'test-failed';
+        else if (verifiedHere) info.status = 'verified';
+        else info.status = 'joined-unverified';
+      }
     }
     services.push(info);
   }
   return {
     services,
     defaultBrainModelId: defaultBrain,
-    connectedCount: services.filter((s) => s.status === 'connected').length,
+    verifiedCount: services.filter((s) => s.status === 'verified').length,
+    joinedCount: services.filter((s) => ['verified', 'joined-unverified', 'test-failed'].includes(s.status))
+      .length,
   };
 }
 
@@ -340,6 +369,16 @@ export async function connectService(
     connection.baseUrl = baseUrl;
     connection.model = model;
     connection.apiKey = apiKey;
+    // A previous test only counts for the exact credentials it tested.
+    const fp = credentialFingerprint(apiKey ?? '', baseUrl, model);
+    if (connection.verifiedFingerprint !== fp) {
+      connection.verifiedAt = undefined;
+      connection.verifiedFingerprint = undefined;
+    }
+    if (connection.testFailedFingerprint !== fp) {
+      connection.testFailedAt = undefined;
+      connection.testFailedFingerprint = undefined;
+    }
   }
   config.services = { ...config.services, [def.id]: connection };
   writeServicesToConfigFile(config);
@@ -352,7 +391,7 @@ export async function connectService(
     writeServicesToConfigFile(config);
   }
   ensureBrainEntry(store.state, def, connection);
-  store.audit('service.connected', `Connected AI service: ${def.name}`);
+  store.audit('service.connected', `Added AI service (not yet verified): ${def.name}`);
   store.save();
   return serviceStatuses(config, store.state);
 }
@@ -381,7 +420,7 @@ export async function disconnectService(
   }
   if (store.state.defaultModelId === def.modelId) store.state.defaultModelId = undefined;
   store.state.models = store.state.models.filter((m) => m.id !== def.modelId);
-  store.audit('service.disconnected', `Disconnected AI service: ${def.name}`);
+  store.audit('service.disconnected', `Removed AI service: ${def.name}`);
   store.save();
   return serviceStatuses(config, store.state);
 }
@@ -396,7 +435,11 @@ export interface ServiceTestResult {
  * and the message says sign-in is still unverified. API: one tiny real
  * request, only because the user pressed Test.
  */
-export async function testService(config: AppConfig, input: ConnectInput): Promise<ServiceTestResult> {
+export async function testService(
+  config: AppConfig,
+  input: ConnectInput,
+  fetchFn: typeof fetch = fetch,
+): Promise<ServiceTestResult> {
   const def = serviceDef(input.id ?? '');
   if (!def) return { ok: false, message: 'Please choose which AI service to test.' };
   if (def.kind === 'demo') {
@@ -436,10 +479,54 @@ export async function testService(config: AppConfig, input: ConnectInput): Promi
     baseUrl: input.baseUrl?.trim() || existing?.baseUrl || def.baseUrl,
     model: input.model?.trim() || existing?.model || def.defaultModel,
   };
-  const result = await testSetupConnection(setupInput, null);
+  const result = await testSetupConnection(setupInput, null, fetchFn);
+  // Record the outcome against the exact credentials tested, so status can
+  // say "verified" / "test failed" truthfully. Testing alone does not join
+  // the service and never saves the key (only its hash).
+  const fp = credentialFingerprint(setupInput.apiKey ?? '', setupInput.baseUrl ?? '', setupInput.model ?? '');
+  const record: ServiceConnection = { ...existing };
+  if (result.ok) {
+    record.verifiedAt = new Date().toISOString();
+    record.verifiedFingerprint = fp;
+    record.testFailedAt = undefined;
+    record.testFailedFingerprint = undefined;
+  } else {
+    record.testFailedAt = new Date().toISOString();
+    record.testFailedFingerprint = fp;
+  }
+  config.services = { ...config.services, [def.id]: record };
+  writeServicesToConfigFile(config);
   return result.ok
-    ? { ok: true, message: `It works! ${def.name} answered the test.` }
+    ? {
+        ok: true,
+        message: isJoined(existing)
+          ? `It works! ${def.name} answered the test — now verified.`
+          : `It works! ${def.name} answered the test. Press Add to start using it.`,
+      }
     : { ok: false, message: result.error ?? 'The test did not work. Check the key and try again.' };
+}
+
+/**
+ * A real task just completed through this service's brain — that is proof
+ * it works (for a CLI, proof of sign-in). Mark it verified. Mock/demo and
+ * seed brains that were never joined prove nothing and are ignored.
+ */
+export function markServiceVerified(config: AppConfig, modelId: string): void {
+  const def = SERVICES.find((s) => s.modelId === modelId && s.kind !== 'demo');
+  if (!def) return;
+  const connection = config.services?.[def.id];
+  if (!isJoined(connection) || connection!.verifiedAt) return;
+  connection!.verifiedAt = new Date().toISOString();
+  if (def.kind === 'api') {
+    connection!.verifiedFingerprint = credentialFingerprint(
+      connection!.apiKey ?? '',
+      connection!.baseUrl ?? def.baseUrl ?? '',
+      connection!.model ?? def.defaultModel ?? '',
+    );
+  }
+  connection!.testFailedAt = undefined;
+  connection!.testFailedFingerprint = undefined;
+  writeServicesToConfigFile(config);
 }
 
 /**

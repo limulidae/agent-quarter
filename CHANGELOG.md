@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Service status never claims "connected" without proof.** Adding a
+  service now reads "added — sign-in not verified yet" (CLI) or "added —
+  key not tested yet" (API); "verified working" appears only after a
+  successful API test request or a real task completing through the CLI,
+  and a failed API test shows "test failed". Legacy single-setup and seed
+  catalog entries no longer mark anything connected, the header counts
+  verified and added separately, and testing before joining neither joins
+  the service nor saves the key.
+
 ### Changed
 
 - **Connect every AI subscription you have, side by side.** The AI service

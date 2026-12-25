@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ModelConfig, Task, TaskPhase } from '../shared/types.js';
 import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
+import { markServiceVerified } from './services.js';
 import { isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
 import type { Store } from './store.js';
@@ -344,6 +345,9 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
       const isMock = model.adapter === 'mock';
+      // A real task completing is the proof a CLI is signed in / an API
+      // key works — only now may the service call itself verified.
+      if (!isMock) markServiceVerified(config, model.id);
       // Mock output is always labeled, and a mock fallback after a real
       // failure says so explicitly — never a silent fake completion.
       const mockNote =

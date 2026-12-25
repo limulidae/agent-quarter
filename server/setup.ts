@@ -103,7 +103,7 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
   const setup = config.setup ?? null;
   const status: SetupStatus = {
     // Connected services (many at once) count as configured too.
-    configured: setup !== null || Object.keys(config.services ?? {}).length > 0,
+    configured: setup !== null || Object.values(config.services ?? {}).some((c) => Boolean(c?.connectedAt)),
     demo: setup?.provider === 'demo',
     companyName: state.companyName,
     companyCreated: hasExistingData(state),

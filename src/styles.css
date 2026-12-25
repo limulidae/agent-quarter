@@ -2352,6 +2352,17 @@ button.floor-card {
 .svc-grid {
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
 }
+.svc-card .row {
+  flex-wrap: wrap;
+}
+.svc-card .row h3 {
+  flex: 1 1 140px;
+  margin: 0;
+}
+.svc-card .row .pill {
+  flex: 0 1 auto;
+  text-align: center;
+}
 .svc-card.svc-on {
   border-color: #90a955;
   box-shadow: 0 0 0 2px #e4efce;

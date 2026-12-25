@@ -12,6 +12,7 @@ import {
   probeVersion,
   serviceStatuses,
   setDefaultBrain,
+  markServiceVerified,
   testService,
 } from '../server/services.js';
 import { buildConfigExport, setupStatus } from '../server/setup.js';
@@ -71,13 +72,20 @@ test('status honesty: installed CLI is not "connected" until user connects it', 
   assert.equal(claude.status, 'installed');
   assert.equal(claude.installed, true);
   assert.match(claude.version ?? '', /1\.2\.3/);
-  assert.equal(report.connectedCount, 0);
+  assert.equal(report.verifiedCount, 0);
+  assert.equal(report.joinedCount, 0);
   const cursor = report.services.find((s) => s.id === 'cursor')!;
   assert.equal(cursor.status, 'not-installed');
 
   report = await connectService(store, config, { id: 'claude-code' });
-  assert.equal(report.services.find((s) => s.id === 'claude-code')!.status, 'connected');
-  assert.equal(report.connectedCount, 1);
+  // Pressing Add joins it; sign-in is NOT verified until a real task runs.
+  assert.equal(report.services.find((s) => s.id === 'claude-code')!.status, 'joined-unverified');
+  assert.equal(report.verifiedCount, 0);
+  assert.equal(report.joinedCount, 1);
+  markServiceVerified(config, 'svc-claude-code');
+  report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'claude-code')!.status, 'verified');
+  assert.equal(report.verifiedCount, 1);
   const brain = store.state.models.find((m) => m.id === 'svc-claude-code')!;
   assert.equal(brain.adapter, 'claude-code');
   assert.ok(store.state.employees.every((e) => e.allowedModelIds.includes('svc-claude-code')));
@@ -102,7 +110,8 @@ test('many services at once: two subscriptions + API key coexist; key only in lo
   await connectService(store, config, { id: 'cursor' });
   await connectService(store, config, { id: 'antigravity' });
   const report = await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
-  assert.equal(report.connectedCount, 4);
+  assert.equal(report.joinedCount, 4);
+  assert.equal(report.verifiedCount, 0);
   const openai = report.services.find((s) => s.id === 'openai-api')!;
   assert.equal(openai.keyMasked, `••••${FAKE_KEY.slice(-4)}`);
   assert.ok(!JSON.stringify(report).includes(FAKE_KEY));
@@ -127,7 +136,7 @@ test('API connect without a key is refused; custom endpoint needs address + mode
     baseUrl: 'http://localhost:11434/v1',
     model: 'llama3',
   });
-  assert.equal(report.services.find((s) => s.id === 'custom')!.status, 'connected');
+  assert.equal(report.services.find((s) => s.id === 'custom')!.status, 'joined-unverified');
 });
 
 test('default brain: new-employee brain set, demo-brain employees move onto it', async () => {
@@ -148,7 +157,7 @@ test('disconnect removes key + brain and repoints employees, never orphans', asy
   await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
   await setDefaultBrain(store, config, 'svc-openai-api');
   const report = await disconnectService(store, config, 'openai-api');
-  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'not-connected');
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'not-joined');
   assert.ok(!readFileSync(configPath, 'utf8').includes(FAKE_KEY));
   assert.equal(
     store.state.models.some((m) => m.id === 'svc-openai-api'),
@@ -171,7 +180,7 @@ test('test button: CLI test spends no quota and says sign-in is unverified', asy
   assert.match(missing.message, /not found/);
 });
 
-test('legacy single setup still shows as connected', async () => {
+test('legacy single setup shows joined-unverified, never verified', async () => {
   const { store, config } = makeWorld();
   config.setup = {
     provider: 'openai',
@@ -181,6 +190,81 @@ test('legacy single setup still shows as connected', async () => {
   };
   const report = await serviceStatuses(config, store.state);
   const openai = report.services.find((s) => s.id === 'openai-api')!;
-  assert.equal(openai.status, 'connected');
+  assert.equal(openai.status, 'joined-unverified');
+  assert.equal(report.verifiedCount, 0);
   assert.equal(openai.keyMasked, `••••${FAKE_KEY.slice(-4)}`);
+});
+
+test('fresh seed: zero joined, zero verified — seed brains are not connections', async () => {
+  const { store, config } = makeWorld();
+  config.adapters = {
+    'claude-code': { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+    cursor: { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+    antigravity: { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+    gemini: { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+    opencode: { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+  };
+  const report = await serviceStatuses(config, store.state);
+  assert.equal(report.verifiedCount, 0);
+  assert.equal(report.joinedCount, 0);
+  for (const svc of report.services) {
+    assert.ok(
+      ['not-installed', 'not-joined'].includes(svc.status),
+      `${svc.id} must not claim joined/verified on a fresh install, got ${svc.status}`,
+    );
+  }
+});
+
+test('API test: success flips joined service to verified, failure shows test-failed', async () => {
+  const { store, config } = makeWorld();
+  await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
+  let report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'joined-unverified');
+
+  const okFetch = (async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as typeof fetch;
+  const ok = await testService(config, { id: 'openai-api' }, okFetch);
+  assert.equal(ok.ok, true);
+  report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'verified');
+  assert.equal(report.verifiedCount, 1);
+
+  const failFetch = (async () =>
+    new Response(JSON.stringify({ error: { message: 'bad key' } }), {
+      status: 401,
+      headers: { 'content-type': 'application/json' },
+    })) as typeof fetch;
+  const failed = await testService(config, { id: 'openai-api' }, failFetch);
+  assert.equal(failed.ok, false);
+  report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'test-failed');
+  assert.equal(report.verifiedCount, 0);
+  assert.equal(report.joinedCount, 1);
+
+  // Changing the key invalidates the old test result.
+  await connectService(store, config, { id: 'openai-api', apiKey: 'sk-other-999988887777' });
+  report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'joined-unverified');
+});
+
+test('testing before joining does not join, and does not save the key', async () => {
+  const { store, config, configPath } = makeWorld();
+  const okFetch = (async () =>
+    new Response(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as typeof fetch;
+  const ok = await testService(config, { id: 'openai-api', apiKey: FAKE_KEY }, okFetch);
+  assert.equal(ok.ok, true);
+  let report = await serviceStatuses(config, store.state);
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'not-joined');
+  assert.equal(report.joinedCount, 0);
+  assert.equal(report.verifiedCount, 0);
+  assert.ok(!readFileSync(configPath, 'utf8').includes(FAKE_KEY));
+  // Joining with the exact tested key keeps the verification.
+  report = await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
+  assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'verified');
 });

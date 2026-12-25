@@ -23,13 +23,20 @@ export type ServiceId =
 export type ServiceKind = 'cli' | 'api' | 'demo';
 
 /**
- * Honest connection state. `installed` means the app was found on this
- * computer but the user has not connected it here, and sign-in has NOT been
- * verified (installed != signed in). `connected` means the user connected
- * it in Agent Quarter (key saved / CLI chosen); for CLIs sign-in is still
- * only proven by a real task, which the UI says out loud.
+ * Honest service state — never claim more than was proven:
+ * - `not-installed`: CLI program not found on this computer.
+ * - `installed`: CLI found, but the user has not added it here yet.
+ * - `not-joined`: API service not added yet (seed catalog entries and
+ *   legacy setup never count as joined/verified by themselves).
+ * - `joined-unverified`: user added it (CLI chosen / key saved) but
+ *   nothing has proven it works — CLI sign-in unproven, API key untested.
+ * - `verified`: proven working — API test request succeeded, or a real
+ *   task completed through the CLI. The ONLY "it works" state.
+ * - `test-failed`: the latest API test request failed.
+ * - `demo`: pretend answers are on.
  */
-export type ServiceStatus = 'connected' | 'installed' | 'not-installed' | 'not-connected' | 'demo';
+export type ServiceStatus =
+  'verified' | 'joined-unverified' | 'test-failed' | 'installed' | 'not-installed' | 'not-joined' | 'demo';
 
 export interface ServiceDef {
   id: ServiceId;
@@ -70,8 +77,8 @@ export const SERVICES: ServiceDef[] = [
     command: 'claude',
     descEn: 'Your Claude subscription (Pro / Max), through the Claude Code app on this computer.',
     descZh: '你的 Claude 訂閱（Pro / Max），透過這台電腦上的 Claude Code。',
-    howEn: 'Install Claude Code and sign in once — then just press Connect. No key to paste.',
-    howZh: '裝好 Claude Code 並登入一次，然後按「連接」就好，不用貼金鑰。',
+    howEn: 'Install Claude Code and sign in once — then press Add. No key to paste.',
+    howZh: '裝好 Claude Code 並登入一次，然後按「加入」就好，不用貼金鑰。',
   },
   {
     id: 'cursor',
@@ -83,8 +90,8 @@ export const SERVICES: ServiceDef[] = [
     command: 'cursor-agent',
     descEn: 'Your Cursor subscription, through the Cursor agent app on this computer.',
     descZh: '你的 Cursor 訂閱，透過這台電腦上的 Cursor agent。',
-    howEn: 'Install the Cursor agent and sign in once — then just press Connect.',
-    howZh: '裝好 Cursor agent 並登入一次，然後按「連接」就好。',
+    howEn: 'Install the Cursor agent and sign in once — then press Add.',
+    howZh: '裝好 Cursor agent 並登入一次，然後按「加入」就好。',
   },
   {
     id: 'antigravity',
@@ -96,8 +103,8 @@ export const SERVICES: ServiceDef[] = [
     command: 'agy',
     descEn: 'Your Google Antigravity subscription, through the agy app on this computer.',
     descZh: '你的 Google Antigravity 訂閱，透過這台電腦上的 agy。',
-    howEn: 'Install Antigravity (agy) and sign in once — then just press Connect.',
-    howZh: '裝好 Antigravity（agy）並登入一次，然後按「連接」就好。',
+    howEn: 'Install Antigravity (agy) and sign in once — then press Add.',
+    howZh: '裝好 Antigravity（agy）並登入一次，然後按「加入」就好。',
     outwardNeedsSetup: true,
   },
   {
@@ -110,8 +117,8 @@ export const SERVICES: ServiceDef[] = [
     command: 'gemini',
     descEn: 'Your Google AI subscription, through the Gemini app on this computer.',
     descZh: '你的 Google AI 訂閱，透過這台電腦上的 Gemini。',
-    howEn: 'Install Gemini CLI and sign in once — then just press Connect.',
-    howZh: '裝好 Gemini CLI 並登入一次，然後按「連接」就好。',
+    howEn: 'Install Gemini CLI and sign in once — then press Add.',
+    howZh: '裝好 Gemini CLI 並登入一次，然後按「加入」就好。',
     outwardNeedsSetup: true,
   },
   {
@@ -124,8 +131,8 @@ export const SERVICES: ServiceDef[] = [
     command: 'opencode',
     descEn: 'OpenCode on this computer — can point at your company’s own AI.',
     descZh: '這台電腦上的 OpenCode，可以接公司自己的 AI。',
-    howEn: 'Install OpenCode and set it up once — then just press Connect.',
-    howZh: '裝好 OpenCode 並設定一次，然後按「連接」就好。',
+    howEn: 'Install OpenCode and set it up once — then press Add.',
+    howZh: '裝好 OpenCode 並設定一次，然後按「加入」就好。',
     outwardNeedsSetup: true,
   },
   {
@@ -217,8 +224,8 @@ export const SERVICES: ServiceDef[] = [
     adapter: 'mock',
     descEn: 'Pretend answers for looking around. No account, no cost, nothing real happens.',
     descZh: '假裝的回答，先逛逛用。不用帳號、不用錢、不會真的做事。',
-    howEn: 'Press Connect to explore. Switch to a real AI any time.',
-    howZh: '按「連接」就能逛。隨時可以換成真的 AI。',
+    howEn: 'Press Add to explore. Switch to a real AI any time.',
+    howZh: '按「加入」就能逛。隨時可以換成真的 AI。',
   },
 ];
 
