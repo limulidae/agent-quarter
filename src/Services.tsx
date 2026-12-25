@@ -10,7 +10,7 @@ import {
   type ServiceId,
 } from '../shared/services';
 import type { ModelConfig, OfficeState } from '../shared/types';
-import { fetchServices, postJson, type ServiceInfo, type ServicesReport } from './api';
+import { fetchServices, postJson, refreshServiceModels, type ServiceInfo, type ServicesReport } from './api';
 import type { Locale, Messages } from './i18n';
 import { Icon } from './Icon';
 
@@ -129,10 +129,62 @@ export function AccountLines({
           )}
         </p>
       ))}
-      {info.availableModels && info.availableModels.length > 0 && (
-        <p className="tile-meta">{t.svcModelsAvailable(info.availableModels.length)}</p>
-      )}
     </>
+  );
+}
+
+/**
+ * The account's current model lineup: count, when it was fetched, a
+ * stale label when it may be out of date, and Refresh to re-probe now.
+ * Subscription lineups change constantly — this is never a static list.
+ */
+export function ModelsLine({
+  info,
+  t,
+  locale,
+  onReport,
+}: {
+  info: ServiceInfo | undefined;
+  t: Messages;
+  locale: Locale;
+  onReport: (report: ServicesReport) => void;
+}) {
+  const [refreshing, setRefreshing] = useState(false);
+  if (!info?.modelsSupported) return null;
+  const count = info.availableModels?.length ?? 0;
+  const updated = info.modelsUpdatedAt
+    ? new Date(info.modelsUpdatedAt).toLocaleTimeString(locale === 'zh-TW' ? 'zh-TW' : 'en-US', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : '';
+  const refresh = async () => {
+    setRefreshing(true);
+    try {
+      onReport(await refreshServiceModels(info.id, true));
+    } catch {
+      /* the report's modelsError carries the plain-language reason */
+    } finally {
+      setRefreshing(false);
+    }
+  };
+  return (
+    <div className="svc-models">
+      {count > 0 && <p className="tile-meta">{t.svcModelsAvailable(count)}</p>}
+      <p className="tile-meta svc-models-meta">
+        {updated && <span>{t.svcModelsUpdated(updated)}</span>}
+        {info.modelsStale && <span className="svc-stale"> · {t.svcModelsStale}</span>}{' '}
+        <button type="button" className="link" disabled={refreshing} onClick={() => void refresh()}>
+          {refreshing ? t.svcModelsRefreshing : t.svcModelsRefresh}
+        </button>
+      </p>
+      {info.modelsError && <p className="tile-meta svc-account-warn">{info.modelsError}</p>}
+      {(info.missingEmployeeModels ?? []).map((m) => (
+        <p key={m.employeeId} className="tile-meta svc-account-warn">
+          {t.svcModelsMissing(m.employeeName, m.modelName, m.suggestions.join(', '))}
+        </p>
+      ))}
+    </div>
   );
 }
 
@@ -250,6 +302,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
       {info?.version && <p className="tile-meta">{info.version}</p>}
       {def.kind === 'cli' && <AccountLines info={info} t={t} locale={locale} />}
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
+      {(joined || info?.installed) && <ModelsLine info={info} t={t} locale={locale} onReport={onReport} />}
       {def.outwardNeedsSetup && <p className="tile-meta">{t.svcOutwardNote}</p>}
       {def.kind === 'demo' && <p className="tile-meta">{t.svcDemoNote}</p>}
       <button type="button" className="link svc-users" onClick={() => setShowUsers(!showUsers)}>

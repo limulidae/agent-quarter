@@ -6,6 +6,13 @@
 
 A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
 
+**For personal use, on your own computer.** Agent Quarter is a
+single-user local app: you run it for yourself, your AI subscriptions
+and keys stay on your machine, and there are no accounts, no team
+workspaces, and no cloud sync. It binds to `127.0.0.1` only — do not
+expose the port to your LAN or the public internet (see
+[SECURITY.md](SECURITY.md)).
+
 [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Get started (no coding needed)
@@ -45,6 +52,14 @@ Then:
    proof), a Test button, and which employees use each service — add or
    remove any time,
    and give different employees different brains in Organization.
+   Subscription model lineups change constantly, so model lists are
+   probed live from your account (Cursor/Antigravity/OpenCode CLIs, or
+   `GET /models` for API services), cached for five minutes, and can be
+   refreshed any time with **Refresh models** on the service card or in
+   the employee model picker; the picker also re-checks automatically
+   when it opens on a stale list. If a model an employee uses disappears
+   from the lineup, you get a warning with the closest alternatives —
+   the setting is never swapped behind your back.
 4. **Build your company.** Pick a starter team (solo, small business,
    newsroom, software team, or blank), name your company, and you land in
    your 3D office. Rename people, add departments and floors, and dispatch

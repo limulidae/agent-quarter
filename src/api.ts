@@ -148,6 +148,16 @@ export interface ServiceInfo {
   internal?: boolean;
   account?: CliAccountInfo;
   availableModels?: { id: string; label: string }[];
+  modelsSupported: boolean;
+  modelsUpdatedAt?: string;
+  modelsStale?: boolean;
+  modelsError?: string;
+  missingEmployeeModels?: {
+    employeeId: string;
+    employeeName: string;
+    modelName: string;
+    suggestions: string[];
+  }[];
 }
 
 export interface ScheduleInfo {
@@ -173,4 +183,13 @@ export async function fetchServices(): Promise<ServicesReport> {
   const res = await fetch('/api/services', { headers: headers(), cache: 'no-store' });
   if (!res.ok) throw new Error(`services ${res.status}`);
   return (await res.json()) as ServicesReport;
+}
+
+/**
+ * Re-probe one account's current model lineup. force is the Refresh
+ * button; without it the server's 5-minute TTL decides. A failed refresh
+ * still returns a report — the stale list, labeled, with the reason.
+ */
+export async function refreshServiceModels(id: string, force = false): Promise<ServicesReport> {
+  return postJson<ServicesReport>('/api/services/refresh-models', { id, force });
 }

@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Live model catalog refresh.** Subscription model lineups change
+  constantly, so model lists are now probed live from the account —
+  `cursor-agent models`, `agy models`, `opencode models`, or
+  `GET /models` for API services with the configured key — cached for
+  five minutes, with a **Refresh models** button on the service card and
+  in the employee model picker (which also re-checks automatically when
+  it opens on a stale list, and refreshes in the background on connect).
+  Cards and picker show model count and last-updated time; a failed
+  refresh keeps the previous list labeled stale with the plain-language
+  reason. If an employee's chosen model disappears from the lineup, the
+  card and picker warn and suggest the closest alternatives — the
+  setting is kept, never silently swapped. Positioning is now explicit
+  in README (EN + zh-TW) and in-app copy: **personal use, single-user,
+  local only** — no accounts, team workspaces, or cloud sync; do not
+  expose the port.
+
 - **CLI account detection + per-employee model choice.** Service cards now
   ask each CLI who is signed in — `claude auth status`, `cursor-agent
 status/about`, `agy login --status` + `agy usage --json` (quota windows),

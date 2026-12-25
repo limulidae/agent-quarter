@@ -245,7 +245,7 @@ const en = {
   advancedSettings: 'Advanced settings (for technical users)',
   wizWelcomeTitle: 'Welcome to your AI company!',
   wizWelcomeBody:
-    'Build a little office of AI employees — departments, a boss, an org chart — and give them real work. Setup takes about a minute.',
+    'Build a little office of AI employees — departments, a boss, an org chart — and give them real work. This is your personal office on this computer only: single-user, local, nothing uploaded. Setup takes about a minute.',
   wizWelcomePoints: [
     'Connect every AI subscription you have',
     'Name your company and choose a starter team',
@@ -388,7 +388,7 @@ const en = {
   // AI subscriptions: many at once, plain language.
   subsTitle: 'Your AI subscriptions',
   subsHint:
-    'Connect every AI you already pay for — Claude, Cursor, Antigravity, Gemini, API keys, your own service. They all work side by side; each employee can use a different brain.',
+    'Connect every AI you already pay for — Claude, Cursor, Antigravity, Gemini, API keys, your own service. They all work side by side; each employee can use a different brain. Personal use on this computer only — keys never leave it.',
   subsStep1: 'Pick a service you have',
   subsStep2: 'Press Add (paste a key only for API services)',
   subsStep3: 'Give employees brains in Organization — or set a default below',
@@ -405,11 +405,20 @@ const en = {
     `${label}: ${pct} left${reset ? ` · resets ${reset}` : ''}`,
   svcProviders: (list: string) => `Providers signed in: ${list}`,
   svcModelsAvailable: (n: number) => `${n} models available — pick one per employee in Organization`,
+  svcModelsUpdated: (time: string) => `Model list updated ${time}`,
+  svcModelsStale: 'This list may be out of date',
+  svcModelsRefresh: 'Refresh models',
+  svcModelsRefreshing: 'Refreshing…',
+  svcModelsMissing: (name: string, model: string, suggestions: string) =>
+    `${name}'s model “${model}” is no longer offered by this account. It stays as set — nothing was swapped.${suggestions ? ` Closest now: ${suggestions}.` : ''}`,
   empModelName: 'Specific model (optional)',
   empModelNameHint: 'Search the models this service offers, e.g. Grok or Codex. Blank uses its default.',
   empModelSearch: 'Search models…',
   empModelDefault: 'Service default',
   empModelNone: 'No model list from this service — type a model name or leave blank',
+  empModelMissing: (model: string) =>
+    `“${model}” is no longer in this account's model list. It stays as set until you pick another.`,
+  empModelTryInstead: 'Try instead:',
   svcJoinedCli: '● Added — sign-in not verified yet',
   svcJoinedApi: '● Added — key not tested yet',
   svcTestFailed: '● Test failed',
@@ -472,6 +481,8 @@ const en = {
   paletteService: 'AI service',
   paletteDept: 'Department',
   shareSnapshot: 'Share snapshot',
+  loadingOffice: 'Opening the 3D office…',
+  runNowOffHint: 'Runs once now, even while the schedule is off',
   wizAddTitle: 'Add your AI services',
   wizAddBody:
     'Tick every AI you have — you can add as many as you like, now or later. Subscriptions connect with one press; API services need a pasted key.',
@@ -685,7 +696,8 @@ const zh: Messages = {
   aiDemoNow: '你正在用示範模式探索，員工的回答是假裝的。',
   advancedSettings: '進階設定（給懂技術的人）',
   wizWelcomeTitle: '歡迎來到你的 AI 公司！',
-  wizWelcomeBody: '打造一間小小的 AI 員工辦公室——部門、老闆、組織圖——然後交辦真正的工作。設定大約一分鐘。',
+  wizWelcomeBody:
+    '打造一間小小的 AI 員工辦公室——部門、老闆、組織圖——然後交辦真正的工作。這是你個人在本機用的辦公室：單人、本機、不上傳任何東西。設定大約一分鐘。',
   wizWelcomePoints: ['把你有的 AI 訂閱全部接上來', '幫公司取名字，選一個起始團隊', '從辦公室開始交辦任務'],
   wizStart: '開始設定',
   wizSkip: '先跳過 — 用示範模式逛逛',
@@ -864,7 +876,7 @@ const zh: Messages = {
   orgHiddenReports: (n) => `下面還有 ${n} 人`,
   subsTitle: '你的 AI 訂閱',
   subsHint:
-    '把你已經付費的 AI 全部接上來——Claude、Cursor、Antigravity、Gemini、API 金鑰、公司自己的服務。它們同時上班，每個員工可以用不同的大腦。',
+    '把你已經付費的 AI 全部接上來——Claude、Cursor、Antigravity、Gemini、API 金鑰、公司自己的服務。它們同時上班，每個員工可以用不同的大腦。個人在本機使用，金鑰不離開這台電腦。',
   subsStep1: '選一個你有的服務',
   subsStep2: '按「加入」（只有 API 服務需要貼金鑰）',
   subsStep3: '在組織設定幫員工選大腦——或在下面設預設大腦',
@@ -879,11 +891,19 @@ const zh: Messages = {
   svcQuotaLine: (label, pct, reset) => `${label}：剩 ${pct}${reset ? ` · ${reset} 重置` : ''}`,
   svcProviders: (list) => `已登入的供應商：${list}`,
   svcModelsAvailable: (n) => `有 ${n} 個 model 可選——在組織設定幫每個員工挑`,
+  svcModelsUpdated: (time) => `model 清單更新於 ${time}`,
+  svcModelsStale: '這份清單可能已過期',
+  svcModelsRefresh: '更新 model 清單',
+  svcModelsRefreshing: '更新中…',
+  svcModelsMissing: (name, model, suggestions) =>
+    `${name} 選的 model「${model}」已不在這個帳號的清單裡。設定保持原樣，沒有被偷換。${suggestions ? `目前最接近：${suggestions}。` : ''}`,
   empModelName: '指定 model（可選）',
   empModelNameHint: '搜尋這個服務提供的 model，例如 Grok 或 Codex。留空用它的預設。',
   empModelSearch: '搜尋 model…',
   empModelDefault: '服務預設',
   empModelNone: '這個服務沒有提供 model 清單——可手打名稱或留空',
+  empModelMissing: (model) => `「${model}」已不在這個帳號的 model 清單裡。設定保持原樣，等你自己換。`,
+  empModelTryInstead: '可以改選：',
   svcJoinedCli: '● 已加入，登入未驗證',
   svcJoinedApi: '● 已加入，金鑰未測試',
   svcTestFailed: '● 測試失敗',
@@ -945,6 +965,8 @@ const zh: Messages = {
   paletteService: 'AI 服務',
   paletteDept: '部門',
   shareSnapshot: '分享快照',
+  loadingOffice: '正在開啟 3D 辦公室…',
+  runNowOffHint: '排程關閉時也能立刻跑一次',
   wizAddTitle: '加入你的 AI 服務',
   wizAddBody:
     '把你有的 AI 全部勾起來——想加幾個都可以，現在或以後都行。訂閱制按一下就連接，API 服務需要貼金鑰。',

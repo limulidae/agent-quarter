@@ -66,6 +66,46 @@ export interface CliAccountInfo {
   providers?: string[];
 }
 
+/** One model a service currently offers under the signed-in account. */
+export interface AvailableModel {
+  id: string;
+  label: string;
+}
+
+/**
+ * Subscription model lineups change constantly, so a model list is only
+ * trusted for a few minutes. After that the picker re-probes the CLI /
+ * endpoint on open, and Refresh always re-probes immediately.
+ */
+export const MODEL_LIST_TTL_MS = 5 * 60_000;
+
+/** Services whose current model list can be asked for live. */
+export function modelsSupported(def: ServiceDef): boolean {
+  if (def.kind === 'api') return true;
+  return def.id === 'cursor' || def.id === 'antigravity' || def.id === 'opencode';
+}
+
+/**
+ * Closest alternatives when an employee's chosen model disappears from a
+ * refreshed list. Suggestions only — the setting is never swapped silently.
+ */
+export function suggestModelAlternatives(models: AvailableModel[], missing: string): string[] {
+  // Drop bare version numbers: "grok-4.5" must not suggest "codex-5".
+  const tokens = missing
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 2 && /[a-z]/.test(tok));
+  const scored = models
+    .map((m) => {
+      const hay = `${m.id} ${m.label}`.toLowerCase();
+      const score = tokens.reduce((sum, tok) => sum + (hay.includes(tok) ? tok.length : 0), 0);
+      return { id: m.id, score };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  return scored.slice(0, 3).map((x) => x.id);
+}
+
 export interface ServiceDef {
   id: ServiceId;
   kind: ServiceKind;

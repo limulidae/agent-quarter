@@ -1,6 +1,11 @@
 # Agent Quarter
 
-A pretty virtual office for your AI company — departments, a full org chart, and agents on any model, including your own.
+一間漂亮的 AI 公司虛擬辦公室——部門、完整組織圖，員工可以用任何 model，包括你自己的。
+
+**個人使用，跑在你自己的電腦上。** Agent Quarter 是單人本機
+app：你自己用，你的 AI 訂閱和金鑰只留在你的機器上，沒有帳號
+系統、沒有團隊工作區、沒有雲端同步。它只綁 `127.0.0.1`——不要把
+port 暴露到區網或公開網路（見 [SECURITY.md](SECURITY.md)）。
 
 [English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
@@ -33,7 +38,12 @@ A pretty virtual office for your AI company — departments, a full org chart, a
    **預設大腦**。之後「AI 服務」分頁有同一組卡片，誠實顯示狀態
    （已驗證可用／已加入但未驗證／測試失敗／已安裝尚未加入／找不到
    程式——沒有證明就不會寫已連接）、測試按鈕、哪些員工在用，隨時可
-   加入或移除，也能在組織設定幫不同員工選不同的大腦。
+   加入或移除，也能在組織設定幫不同員工選不同的大腦。訂閱的 model
+   名單隨時在變，所以清單是即時向你的帳號查的（Cursor／
+   Antigravity／OpenCode CLI，API 服務用 `GET /models`），快取五分鐘，
+   隨時可按服務卡片或員工 model 選擇器裡的「更新 model 清單」重新查；
+   選擇器開啟時若清單過期也會自動重查。員工選的 model 若從名單消失，
+   會跳警告並給最接近的替代選項——設定絕不會被偷偷換掉。
 4. **建立你的公司。** 選一個起步團隊（個人、小公司、新聞部、軟體團隊
    或空白），取好公司名字，就進到你的 3D 辦公室了。改名字、加部門、
    開樓層，然後派第一件工作。

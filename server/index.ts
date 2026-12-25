@@ -35,6 +35,7 @@ import {
   disconnectService,
   migrateAssumedInternalMarks,
   migrateLegacySetup,
+  refreshServiceModels,
   restoreConnectedServiceBrains,
   serviceStatuses,
   setDefaultBrain,
@@ -143,10 +144,23 @@ app.get('/api/services', async () => serviceStatuses(config, store.state));
 
 app.post('/api/services/connect', async (req, reply) => {
   try {
-    return await connectService(store, config, (req.body ?? {}) as ConnectInput);
+    return await connectService(store, config, (req.body ?? {}) as ConnectInput, { fetchFn: fetch });
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
+});
+
+// Live model catalog: subscription lineups change constantly, so the
+// picker/card can re-probe the account's current models any time.
+// force=true is the Refresh button; without it the 5-minute TTL applies.
+// A failed refresh returns the stale list labeled as such, not an error page.
+app.post('/api/services/refresh-models', async (req) => {
+  const body = (req.body ?? {}) as { id?: string; force?: boolean };
+  await refreshServiceModels(config, String(body.id ?? ''), {
+    force: body.force === true,
+    fetchFn: fetch,
+  });
+  return serviceStatuses(config, store.state);
 });
 
 app.post('/api/services/disconnect', async (req, reply) => {

@@ -286,6 +286,7 @@ label.check input {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+  align-items: start;
 }
 .grid3 {
   display: grid;
@@ -3600,4 +3601,67 @@ html[data-theme='dark'] nav {
 .svc-account-warn {
   color: var(--warn, #b26a00);
   font-weight: 600;
+}
+.svc-models-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+.svc-stale {
+  color: var(--warn, #b26a00);
+  font-weight: 600;
+}
+
+/* Off routines: signal "off" with a dashed top edge and a muted schedule
+   line, not by fading the whole card — the prompt and buttons must stay
+   readable (whole-card opacity washed text out in both themes). */
+.tile-off {
+  opacity: 1;
+  border-top-style: dashed;
+}
+.tile-off .schedule-line {
+  color: var(--muted);
+}
+/* Service picker descriptions wrap to two lines instead of ellipsising
+   mid-sentence when the status pill squeezes the text column. */
+.svc-row-desc {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.4;
+}
+/* 3D office chunk loading placeholder: same footprint as the canvas so
+   the page does not jump when three.js arrives. */
+.office-loading {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  color: var(--muted);
+  font-weight: 650;
+  background: linear-gradient(180deg, #bfe0f0 0%, #e8f2ec 38%, #fdf3dc 72%, #f6e3c2 100%);
+}
+html[data-theme='dark'] .office-loading {
+  background: linear-gradient(180deg, #101736 0%, #1d2440 45%, #2a3560 75%, #3a4470 100%);
+}
+.office-loading-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 3px solid var(--line);
+  border-top-color: var(--accent);
+  animation: office-loading-spin 0.9s linear infinite;
+}
+@keyframes office-loading-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office-loading-mark {
+    animation: none;
+  }
 }

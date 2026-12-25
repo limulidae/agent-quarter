@@ -11,9 +11,13 @@ import {
 } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import {
+  MODEL_LIST_TTL_MS,
   SERVICES,
+  modelsSupported,
   serviceDef,
   serviceKeySentinel,
+  suggestModelAlternatives,
+  type AvailableModel,
   type CliAccountInfo,
   type ServiceDef,
   type ServiceId,
@@ -53,8 +57,26 @@ export interface ServiceInfo {
   internal?: boolean;
   /** Account facts the CLI reported about itself (cli services, local only). */
   account?: CliAccountInfo;
-  /** Model names the CLI lists as available (cli services). */
-  availableModels?: { id: string; label: string }[];
+  /** Models this account currently offers, from the last live probe. */
+  availableModels?: AvailableModel[];
+  /** Whether a live model list can be asked for at all. */
+  modelsSupported: boolean;
+  /** When the model list was last successfully fetched (ISO). */
+  modelsUpdatedAt?: string;
+  /** True when the list shown is older than the TTL or a refresh failed. */
+  modelsStale?: boolean;
+  /** Plain-language reason the last refresh failed, if it did. */
+  modelsError?: string;
+  /**
+   * Employees whose chosen model is no longer in the refreshed list.
+   * Their setting is kept as-is; this only warns and suggests.
+   */
+  missingEmployeeModels?: {
+    employeeId: string;
+    employeeName: string;
+    modelName: string;
+    suggestions: string[];
+  }[];
 }
 
 export interface ServicesReport {
@@ -292,8 +314,8 @@ export function parseOpencodeAuth(out: string): CliAccountInfo | undefined {
 }
 
 /** Model list lines: cursor "id - Label", agy "id\tLabel". */
-export function parseModelList(out: string): { id: string; label: string }[] {
-  const models: { id: string; label: string }[] = [];
+export function parseModelList(out: string): AvailableModel[] {
+  const models: AvailableModel[] = [];
   for (const line of out.split('\n')) {
     const m = line.trim().match(/^([A-Za-z0-9][\w.-]*)(?:\s+-\s+|\t)(.+)$/);
     if (!m || /^(available|fetching)/i.test(m[1])) continue;
@@ -303,46 +325,67 @@ export function parseModelList(out: string): { id: string; label: string }[] {
   return models;
 }
 
-const accountCache = new Map<
-  string,
-  { at: number; account?: CliAccountInfo; models?: { id: string; label: string }[] }
->();
+/** `opencode models`: one `provider/model` id per line (official CLI docs). */
+export function parseOpencodeModelList(out: string): AvailableModel[] {
+  const models: AvailableModel[] = [];
+  for (const line of out.split('\n')) {
+    const id = line.trim();
+    if (!/^[\w.-]+\/[\w.:-]+$/.test(id)) continue;
+    if (!models.some((x) => x.id === id)) models.push({ id, label: id });
+  }
+  return models;
+}
+
+/** OpenAI-compatible `GET /models`: { data: [{ id, display_name? }] }. */
+export function parseApiModelList(payload: unknown): AvailableModel[] {
+  const root = payload as { data?: unknown; models?: unknown } | null;
+  const rows = Array.isArray(root?.data) ? root.data : Array.isArray(root?.models) ? root.models : [];
+  const models: AvailableModel[] = [];
+  for (const row of rows as Record<string, unknown>[]) {
+    const id = str(row?.id) ?? str(row?.name)?.replace(/^models\//, '');
+    if (!id || models.some((x) => x.id === id)) continue;
+    models.push({ id, label: str(row.display_name) ?? str(row.displayName) ?? id });
+  }
+  return models.sort((a, b) => a.id.localeCompare(b.id));
+}
+
+const accountCache = new Map<string, { at: number; account?: CliAccountInfo }>();
 
 /**
- * Ask a CLI who is signed in and which models it offers. Verified commands
- * (from each CLI's --help, 2026-12-25): claude auth status; cursor-agent
- * status/about/models; agy login --status, agy usage --json, agy models;
- * opencode auth list. Gemini CLI has no status command — account stays
- * unknown, never guessed. No prompt is sent, so no quota is spent.
+ * Ask a CLI who is signed in. Verified commands (from each CLI's --help,
+ * 2026-12-25): claude auth status; cursor-agent status/about; agy login
+ * --status, agy usage --json; opencode auth list. Gemini CLI has no
+ * status command — account stays unknown, never guessed. No prompt is
+ * sent, so no quota is spent. Model lists are probed separately below:
+ * lineups change constantly, so they get their own short-TTL cache and
+ * an explicit refresh path.
  */
 export async function probeCliAccount(
   serviceId: ServiceId,
   commandPath: string,
-): Promise<{ account?: CliAccountInfo; models?: { id: string; label: string }[] }> {
+): Promise<{ account?: CliAccountInfo }> {
   const key = `${serviceId}:${commandPath}`;
   const cached = accountCache.get(key);
   if (cached && Date.now() - cached.at < 60_000) return cached;
-  let result: { account?: CliAccountInfo; models?: { id: string; label: string }[] } = {};
+  let result: { account?: CliAccountInfo } = {};
   try {
     if (serviceId === 'claude-code') {
       const r = await runCliProbe(commandPath, ['auth', 'status']);
       result = { account: parseClaudeAuth(r.out) };
     } else if (serviceId === 'cursor') {
-      const [status, about, models] = await Promise.all([
+      const [status, about] = await Promise.all([
         runCliProbe(commandPath, ['status', '--format', 'json']),
         runCliProbe(commandPath, ['about', '--format', 'json']),
-        runCliProbe(commandPath, ['models'], 15000),
       ]);
-      result = { account: parseCursorAccount(status.out, about.out), models: parseModelList(models.out) };
+      result = { account: parseCursorAccount(status.out, about.out) };
     } else if (serviceId === 'antigravity') {
-      const [login, usage, models] = await Promise.all([
+      const [login, usage] = await Promise.all([
         runCliProbe(commandPath, ['login', '--status']),
         runCliProbe(commandPath, ['usage', '--json'], 15000),
-        runCliProbe(commandPath, ['models'], 15000),
       ]);
       const account = parseAgyLogin(login.out, login.code);
       if (account?.signedIn) account.quota = parseAgyUsage(usage.out);
-      result = { account, models: parseModelList(models.out) };
+      result = { account };
     } else if (serviceId === 'opencode') {
       const r = await runCliProbe(commandPath, ['auth', 'list']);
       result = { account: parseOpencodeAuth(r.out) };
@@ -350,9 +393,229 @@ export async function probeCliAccount(
   } catch {
     result = {};
   }
-  if (result.models && result.models.length === 0) result.models = undefined;
   accountCache.set(key, { at: Date.now(), ...result });
   return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* Live model catalog: short TTL cache + explicit refresh              */
+/* ------------------------------------------------------------------ */
+
+export interface ModelListResult {
+  ok: boolean;
+  supported: boolean;
+  models: AvailableModel[];
+  /** ISO time of the last successful fetch, if any. */
+  updatedAt?: string;
+  /** The list shown is past its TTL or the latest refresh failed. */
+  stale: boolean;
+  /** Plain-language failure reason, when the latest refresh failed. */
+  error?: string;
+}
+
+interface ModelCacheEntry {
+  /** Account identity the list belongs to (CLI path / key fingerprint). */
+  ownerKey: string;
+  models: AvailableModel[];
+  updatedAt: number;
+  lastAttemptAt: number;
+  error?: string;
+}
+
+const modelCache = new Map<ServiceId, ModelCacheEntry>();
+const modelRefreshInFlight = new Map<ServiceId, Promise<ModelListResult>>();
+
+/** Test/ops hook: forget cached model lists (one service, or all). */
+export function clearModelCache(id?: ServiceId): void {
+  if (id) modelCache.delete(id);
+  else modelCache.clear();
+}
+
+/** Wait for a background refresh (connect triggers one) to settle. */
+export async function awaitModelRefresh(id: ServiceId): Promise<ModelListResult | undefined> {
+  const inFlight = modelRefreshInFlight.get(id);
+  if (inFlight) return inFlight;
+  const def = serviceDef(id);
+  const entry = modelCache.get(id);
+  return def && entry ? cachedResult(def, entry, Date.now()) : undefined;
+}
+
+function modelOwnerKey(config: AppConfig, def: ServiceDef): string {
+  if (def.kind === 'cli') return `cli:${cliCommandFor(config, def)}`;
+  const connection = config.services?.[def.id];
+  const legacy = legacyServiceId(config) === def.id ? config.setup : null;
+  return `api:${credentialFingerprint(
+    connection?.apiKey ?? legacy?.apiKey ?? '',
+    connection?.baseUrl ?? legacy?.baseUrl ?? def.baseUrl ?? '',
+    '',
+  )}`;
+}
+
+function cachedResult(def: ServiceDef, entry: ModelCacheEntry | undefined, now: number): ModelListResult {
+  if (!entry) return { ok: false, supported: modelsSupported(def), models: [], stale: true };
+  return {
+    ok: !entry.error,
+    supported: true,
+    models: entry.models,
+    updatedAt: entry.updatedAt ? new Date(entry.updatedAt).toISOString() : undefined,
+    stale: Boolean(entry.error) || now - entry.updatedAt >= MODEL_LIST_TTL_MS,
+    error: entry.error,
+  };
+}
+
+async function fetchCliModels(def: ServiceDef, config: AppConfig): Promise<AvailableModel[]> {
+  const found = findOnPath(cliCommandFor(config, def));
+  if (!found) throw new Error(`${def.name} was not found on this computer.`);
+  const r = await runCliProbe(found, ['models'], 15000);
+  const models = def.id === 'opencode' ? parseOpencodeModelList(r.out) : parseModelList(r.out);
+  if (!r.ok || models.length === 0) {
+    throw new Error(`${def.name} did not return a model list. Check it is signed in, then refresh again.`);
+  }
+  return models;
+}
+
+async function fetchApiModels(
+  def: ServiceDef,
+  config: AppConfig,
+  fetchFn: typeof fetch,
+): Promise<AvailableModel[]> {
+  const connection = config.services?.[def.id];
+  const legacy = legacyServiceId(config) === def.id ? config.setup : null;
+  const baseUrl = (connection?.baseUrl ?? legacy?.baseUrl ?? def.baseUrl ?? '').replace(/\/+$/, '');
+  if (!baseUrl) throw new Error(`Add the ${def.name} service address first, then refresh.`);
+  const apiKey = connection?.apiKey ?? legacy?.apiKey;
+  const headers: Record<string, string> = { accept: 'application/json' };
+  if (apiKey) {
+    headers.authorization = `Bearer ${apiKey}`;
+    if (def.id === 'anthropic-api') {
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    }
+  }
+  let res: Response;
+  try {
+    res = await fetchFn(`${baseUrl}/models`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch {
+    throw new Error(`Could not reach ${def.name} to ask for its models. Check the address and network.`);
+  }
+  if (!res.ok) {
+    throw new Error(
+      res.status === 401 || res.status === 403
+        ? `${def.name} refused the key (HTTP ${res.status}). Check the key, then refresh again.`
+        : `${def.name} could not list its models (HTTP ${res.status}).`,
+    );
+  }
+  const models = parseApiModelList(await res.json().catch(() => null));
+  if (models.length === 0) throw new Error(`${def.name} returned no models.`);
+  return models;
+}
+
+/**
+ * The current models under this account, live. Within the TTL the cached
+ * list is served; past it (or with force) the CLI / endpoint is re-probed.
+ * A failed refresh keeps the previous list, labeled stale with the reason
+ * — never silently swapped, never presented as fresh.
+ */
+export async function refreshServiceModels(
+  config: AppConfig,
+  id: string,
+  opts: { force?: boolean; fetchFn?: typeof fetch; now?: number } = {},
+): Promise<ModelListResult> {
+  const def = serviceDef(id);
+  if (!def || !modelsSupported(def)) {
+    return { ok: false, supported: false, models: [], stale: false };
+  }
+  const now = opts.now ?? Date.now();
+  const ownerKey = modelOwnerKey(config, def);
+  let entry = modelCache.get(def.id);
+  if (entry && entry.ownerKey !== ownerKey) {
+    // Different account/address: the old list belongs to someone else.
+    modelCache.delete(def.id);
+    entry = undefined;
+  }
+  if (!opts.force && entry && now - entry.lastAttemptAt < MODEL_LIST_TTL_MS) {
+    return cachedResult(def, entry, now);
+  }
+  const inFlight = modelRefreshInFlight.get(def.id);
+  if (inFlight) return inFlight;
+  const run = (async (): Promise<ModelListResult> => {
+    try {
+      const models =
+        def.kind === 'cli'
+          ? await fetchCliModels(def, config)
+          : await fetchApiModels(def, config, opts.fetchFn ?? fetch);
+      const fresh: ModelCacheEntry = {
+        ownerKey,
+        models,
+        updatedAt: Date.now(),
+        lastAttemptAt: Date.now(),
+      };
+      modelCache.set(def.id, fresh);
+      return cachedResult(def, fresh, Date.now());
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'The model list could not be refreshed.';
+      const kept: ModelCacheEntry = entry
+        ? { ...entry, lastAttemptAt: Date.now(), error: message }
+        : { ownerKey, models: [], updatedAt: 0, lastAttemptAt: Date.now(), error: message };
+      modelCache.set(def.id, kept);
+      return { ...cachedResult(def, kept, Date.now()), ok: false, stale: true, error: message };
+    } finally {
+      modelRefreshInFlight.delete(def.id);
+    }
+  })();
+  modelRefreshInFlight.set(def.id, run);
+  return run;
+}
+
+/** Attach cached (or, for CLIs, freshly probed) model facts to a card. */
+async function attachModels(
+  config: AppConfig,
+  state: OfficeState,
+  def: ServiceDef,
+  info: ServiceInfo,
+  probe: boolean,
+): Promise<void> {
+  info.modelsSupported = modelsSupported(def);
+  if (!info.modelsSupported) return;
+  let result: ModelListResult;
+  if (def.kind === 'cli') {
+    // CLI probes are local and spend no quota: status checks keep the
+    // list fresh within the TTL, exactly like account probing.
+    result =
+      probe && info.installed
+        ? await refreshServiceModels(config, def.id)
+        : cachedResult(def, modelCache.get(def.id), Date.now());
+  } else {
+    // API lists are fetched only on Refresh / picker open / connect —
+    // a status check must not spend a network call with the user's key.
+    result = cachedResult(def, modelCache.get(def.id), Date.now());
+    if (result.models.length > 0 && modelCache.get(def.id)?.ownerKey !== modelOwnerKey(config, def)) {
+      result = { ok: false, supported: true, models: [], stale: true };
+    }
+  }
+  if (result.models.length > 0) info.availableModels = result.models;
+  info.modelsUpdatedAt = result.updatedAt;
+  info.modelsStale = result.stale && result.models.length > 0 ? true : undefined;
+  info.modelsError = result.error;
+  if (result.models.length > 0) {
+    const missing = state.employees
+      .filter(
+        (e) =>
+          e.defaultModelId === def.modelId &&
+          e.modelName?.trim() &&
+          !result.models.some((m) => m.id === e.modelName!.trim()),
+      )
+      .map((e) => ({
+        employeeId: e.id,
+        employeeName: e.name,
+        modelName: e.modelName!.trim(),
+        suggestions: suggestModelAlternatives(result.models, e.modelName!.trim()),
+      }));
+    if (missing.length > 0) info.missingEmployeeModels = missing;
+  }
 }
 
 const versionCache = new Map<string, { at: number; version?: string }>();
@@ -406,6 +669,7 @@ export async function serviceStatuses(
       status: 'not-joined',
       modelId: def.modelId,
       isDefaultBrain: defaultBrain === def.modelId,
+      modelsSupported: modelsSupported(def),
     };
     if (def.kind === 'demo') {
       info.status = isDemoMode(config) ? 'demo' : 'not-joined';
@@ -416,7 +680,6 @@ export async function serviceStatuses(
         info.version = await cliVersion(found);
         const probed = await probeCliAccount(def.id, found);
         info.account = probed.account;
-        info.availableModels = probed.models;
       }
       info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
       info.internal =
@@ -454,6 +717,7 @@ export async function serviceStatuses(
         else info.status = 'joined-unverified';
       }
     }
+    await attachModels(config, state, def, info, opts.probe !== false);
     services.push(info);
   }
   return {
@@ -697,6 +961,7 @@ export async function connectService(
   store: Store,
   config: AppConfig,
   input: ConnectInput,
+  opts: { fetchFn?: typeof fetch } = {},
 ): Promise<ServicesReport> {
   const def = serviceDef(input.id ?? '');
   if (!def) throw new Error('Please choose which AI service to connect.');
@@ -797,6 +1062,13 @@ export async function connectService(
   }
   store.audit('service.connected', `Added AI service (not yet verified): ${def.name}`);
   store.save();
+  // Background-refresh the account's current model lineup so the picker
+  // is ready the moment it opens. API services only when the caller
+  // supplied fetch (the HTTP route does; library/test callers must opt
+  // in, so a fake key in a test never reaches a real endpoint).
+  if (modelsSupported(def) && (def.kind === 'cli' || opts.fetchFn)) {
+    void refreshServiceModels(config, def.id, { force: true, fetchFn: opts.fetchFn });
+  }
   return serviceStatuses(config, store.state);
 }
 
@@ -843,6 +1115,7 @@ export async function disconnectService(
     }
   }
   if (store.state.defaultModelId === def.modelId) store.state.defaultModelId = undefined;
+  clearModelCache(def.id);
   store.state.models = store.state.models.filter((m) => m.id !== def.modelId);
   store.audit('service.disconnected', `Removed AI service: ${def.name}`);
   store.save();

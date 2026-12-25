@@ -3,6 +3,8 @@ import {
   createContext,
   Fragment,
   isValidElement,
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -41,14 +43,24 @@ import {
   fetchState,
   patchJson,
   postJson,
+  refreshServiceModels,
   subscribeState,
   type SetupStatus,
 } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
-import Office3D from './Office3D';
+// three.js is most of the bundle; load the 3D office as its own chunk so
+// first paint (and every non-office tab) does not wait on it.
+const loadOffice3D = () => import('./Office3D');
+const Office3D = lazy(loadOffice3D);
 import { Icon } from './Icon';
 import { SubscriptionsPanel, categoryLabel, groupBrains, statusText, useServices } from './Services';
-import { SERVICES, filterCatalog, type ServiceCategory, type ServiceId } from '../shared/services';
+import {
+  SERVICES,
+  filterCatalog,
+  suggestModelAlternatives,
+  type ServiceCategory,
+  type ServiceId,
+} from '../shared/services';
 import {
   DEFAULT_THEME,
   THEME_PRESETS,
@@ -97,6 +109,17 @@ export default function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [officeReady, setOfficeReady] = useState(false);
+  useEffect(() => {
+    if (tab !== 'office' || officeReady) return;
+    let live = true;
+    void loadOffice3D().then(() => {
+      if (live) setOfficeReady(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [tab, officeReady]);
   const [notice, setNotice] = useState('');
   const [dark, setDark] = useState<boolean>(() => {
     const saved = localStorage.getItem('aq-dark');
@@ -465,6 +488,8 @@ export default function App() {
                 <button
                   type="button"
                   className="ghost"
+                  disabled={!officeReady}
+                  title={officeReady ? undefined : t.loadingOffice}
                   onClick={() => window.dispatchEvent(new CustomEvent('aq-snapshot'))}
                 >
                   <Icon name="camera" /> {t.shareSnapshot}
@@ -472,7 +497,16 @@ export default function App() {
                 <span className="hint office-hint-desktop">{t.officeHint}</span>
                 <span className="hint office-hint-touch">{t.officeGestureHint}</span>
               </div>
-              <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
+              <Suspense
+                fallback={
+                  <div className="office3d office-loading" role="status" aria-label={t.loadingOffice}>
+                    <span className="office-loading-mark" aria-hidden="true" />
+                    <span>{t.loadingOffice}</span>
+                  </div>
+                }
+              >
+                <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
+              </Suspense>
               <div className="dept-strip" aria-label={t.departments(state.departments.length, floors.length)}>
                 {state.departments
                   .filter((d) => floor === 'all' || d.floor === floor)
@@ -1780,7 +1814,10 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                   {lastTask ? ` · ${t.lastResult}: ${taskLabel(t, lastTask.status)}` : ''}
                 </p>
                 <div className="tile-actions">
-                  <button onClick={() => void act(() => postJson(`/api/routines/${routine.id}/run`, {}))}>
+                  <button
+                    title={routine.enabled ? undefined : t.runNowOffHint}
+                    onClick={() => void act(() => postJson(`/api/routines/${routine.id}/run`, {}))}
+                  >
                     <Icon name="play" size={13} /> {t.runNow}
                   </button>
                   <button className="tile-edit" onClick={() => setEditing(routine)}>
@@ -3029,12 +3066,46 @@ function EmployeeForm({
     if (state.models.some((m) => m.id === wanted)) return wanted;
     return state.models.find((m) => m.id === 'mock')?.id ?? state.models[0]?.id ?? wanted;
   });
-  const { report: servicesReport } = useServices();
+  const { report: servicesReport, setReport: setServicesReport } = useServices();
   const brainGroups = groupBrains(state.models, servicesReport);
   const [modelName, setModelName] = useState(employee?.modelName ?? '');
   const [modelQuery, setModelQuery] = useState('');
-  const availableModels =
-    servicesReport?.services.find((svc) => svc.modelId === defaultModelId)?.availableModels ?? [];
+  const [modelsRefreshing, setModelsRefreshing] = useState(false);
+  const svcInfo = servicesReport?.services.find((svc) => svc.modelId === defaultModelId);
+  const availableModels = svcInfo?.availableModels ?? [];
+  // Subscription lineups change constantly: when this picker opens (or
+  // the brain changes) and the cached list is past its TTL, re-probe the
+  // account in the background. The Refresh button forces it any time.
+  const autoRefreshedFor = useRef('');
+  useEffect(() => {
+    if (!svcInfo?.modelsSupported) return;
+    // Server labels lists past the TTL stale; its TTL check also guards
+    // this call, so opening the picker never re-probes more than needed.
+    if (svcInfo.modelsUpdatedAt && !svcInfo.modelsStale && !svcInfo.modelsError) return;
+    const key = `${svcInfo.id}:${svcInfo.modelsUpdatedAt ?? 'never'}`;
+    if (autoRefreshedFor.current === key) return;
+    autoRefreshedFor.current = key;
+    setModelsRefreshing(true);
+    refreshServiceModels(svcInfo.id)
+      .then(setServicesReport)
+      .catch(() => undefined)
+      .finally(() => setModelsRefreshing(false));
+  }, [svcInfo, setServicesReport]);
+  const refreshModelsNow = async () => {
+    if (!svcInfo?.modelsSupported || modelsRefreshing) return;
+    setModelsRefreshing(true);
+    try {
+      setServicesReport(await refreshServiceModels(svcInfo.id, true));
+    } catch {
+      /* modelsError in the report carries the plain-language reason */
+    } finally {
+      setModelsRefreshing(false);
+    }
+  };
+  const chosenModelMissing =
+    modelName.trim() !== '' &&
+    availableModels.length > 0 &&
+    !availableModels.some((m) => m.id === modelName.trim());
   const shownModels = availableModels.filter(
     (m) => !modelQuery.trim() || `${m.id} ${m.label}`.toLowerCase().includes(modelQuery.trim().toLowerCase()),
   );
@@ -3197,6 +3268,46 @@ function EmployeeForm({
               ))}
             </select>
             <span className="hint">{availableModels.length > 0 ? t.empModelNameHint : t.empModelNone}</span>
+            {svcInfo?.modelsSupported && (
+              <span className="hint svc-models-meta">
+                {availableModels.length > 0 && <span>{t.svcModelsAvailable(availableModels.length)} </span>}
+                {svcInfo.modelsUpdatedAt && (
+                  <span>
+                    {t.svcModelsUpdated(
+                      new Date(svcInfo.modelsUpdatedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    )}
+                  </span>
+                )}
+                {svcInfo.modelsStale && <span className="svc-stale"> · {t.svcModelsStale}</span>}{' '}
+                <button
+                  type="button"
+                  className="link"
+                  disabled={modelsRefreshing}
+                  onClick={() => void refreshModelsNow()}
+                >
+                  {modelsRefreshing ? t.svcModelsRefreshing : t.svcModelsRefresh}
+                </button>
+              </span>
+            )}
+            {svcInfo?.modelsError && <span className="hint svc-account-warn">{svcInfo.modelsError}</span>}
+            {chosenModelMissing && (
+              <span className="hint svc-account-warn">
+                {t.empModelMissing(modelName.trim())}{' '}
+                {suggestModelAlternatives(availableModels, modelName.trim()).length > 0 && (
+                  <>
+                    {t.empModelTryInstead}{' '}
+                    {suggestModelAlternatives(availableModels, modelName.trim()).map((id) => (
+                      <button key={id} type="button" className="link" onClick={() => setModelName(id)}>
+                        {id}
+                      </button>
+                    ))}
+                  </>
+                )}
+              </span>
+            )}
           </label>
           <label>
             {t.workspace}
