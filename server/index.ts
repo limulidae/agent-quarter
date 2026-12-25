@@ -18,6 +18,7 @@ import {
   retryApproval,
 } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
+import { isActiveTask } from '../shared/types.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
 import { MAX_DEPARTMENTS, MAX_EMPLOYEES, MAX_MODELS, MAX_ROUTINES, sanitizeImport } from './import.js';
@@ -745,15 +746,12 @@ app.delete('/api/employees/:id', async (req, reply) => {
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   if (
     employee.status === 'working' ||
-    store.state.tasks.some(
-      (t) =>
-        t.employeeId === id &&
-        (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval'),
-    )
+    store.state.tasks.some((t) => t.employeeId === id && isActiveTask(t))
   ) {
-    return reply
-      .code(400)
-      .send({ error: 'Employee has queued/running/awaiting-approval tasks and cannot be deleted' });
+    return reply.code(400).send({
+      error:
+        'Employee has tasks still in progress (including one that may already have acted and needs checking) and cannot be deleted yet',
+    });
   }
   // Direct reports move up to the deleted employee's manager.
   for (const e of store.state.employees) {
@@ -792,8 +790,12 @@ app.post('/api/config/import', async (req, reply) => {
   // whitelist with type checks, duplicate-id refusal, and count caps, and
   // never let the file grant the confidential-routing `internal` mark to
   // a model this machine does not already trust as internal.
-  const trustedInternalIds = new Set(store.state.models.filter((m) => m.internal).map((m) => m.id));
-  const clean = sanitizeImport(req.body, trustedInternalIds);
+  const trustedInternal = new Map(
+    store.state.models
+      .filter((m) => m.internal)
+      .map((m) => [m.id, { adapter: m.adapter, model: m.model }] as const),
+  );
+  const clean = sanitizeImport(req.body, trustedInternal);
   if ('error' in clean) {
     return reply.code(400).send({ error: `Invalid import: ${clean.error}` });
   }
@@ -876,13 +878,12 @@ app.post('/api/config/import', async (req, reply) => {
         .send({ error: `Employee ${e.name} references missing default model: ${e.defaultModelId}` });
     }
   }
-  // Refuse imports that would orphan active tasks (queued/running/awaiting
-  // approval) by removing their employee or department.
+  // Refuse imports that would orphan active tasks (including
+  // needs_verification, whose approve-again path needs its employee)
+  // by removing their employee or department.
   const importedEmployeeIds = new Set(body.employees.map((e) => e.id));
   const orphaned = store.state.tasks.filter(
-    (t) =>
-      (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval') &&
-      (!importedEmployeeIds.has(t.employeeId) || !deptIds.has(t.departmentId)),
+    (t) => isActiveTask(t) && (!importedEmployeeIds.has(t.employeeId) || !deptIds.has(t.departmentId)),
   );
   if (orphaned.length > 0) {
     return reply.code(400).send({
@@ -966,11 +967,18 @@ app.post('/api/config/import', async (req, reply) => {
   });
   const nextModels: ModelConfig[] = body.models
     .filter((m) => setupModelBacked || m.id !== SETUP_MODEL_ID)
-    .map((m) => ({
-      ...m,
-      endpoint: existingModels.get(m.id)?.endpoint ?? '',
-      apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
-    }));
+    .map((m) => {
+      // Local endpoint/key-env restore only for the same runtime: a
+      // backup that reuses an id with a different adapter must not
+      // inherit this machine's endpoint or key reference.
+      const existing = existingModels.get(m.id);
+      const sameRuntime = existing?.adapter === m.adapter;
+      return {
+        ...m,
+        endpoint: sameRuntime ? (existing?.endpoint ?? '') : '',
+        apiKeyEnv: sameRuntime ? existing?.apiKeyEnv : undefined,
+      };
+    });
   // A live legacy setup keeps its brain even if the import omitted it.
   if (setupModelBacked && !nextModels.some((m) => m.id === SETUP_MODEL_ID)) {
     nextModels.push(existingModels.get(SETUP_MODEL_ID)!);
@@ -1255,6 +1263,8 @@ app.post('/api/routines/:id/run', async (req, reply) => {
     });
     // Only after the task exists: a failed run must not read as "last run".
     routine.lastRunAt = new Date().toISOString();
+    routine.missedCount = 0;
+    routine.lastMissedAt = null;
     store.save();
     return task;
   } catch (err) {

@@ -62,6 +62,23 @@ export type TaskStatus =
   /** Execute phase ended without proof the outward action happened; needs a human check. */
   | 'needs_verification';
 
+/**
+ * Statuses where a task still needs its employee/department and must
+ * block deletion, import replacement, company replacement, and routine
+ * overlap. needs_verification belongs here: the outward action may
+ * already have happened, so refiring the routine could double-send,
+ * and orphaning the task strands its approve-again path.
+ */
+export const ACTIVE_TASK_STATUSES: readonly TaskStatus[] = [
+  'queued',
+  'running',
+  'awaiting_approval',
+  'needs_verification',
+];
+
+export const isActiveTask = (task: { status: TaskStatus }): boolean =>
+  ACTIVE_TASK_STATUSES.includes(task.status);
+
 /** Outward tasks run in two phases: draft (no outward action), then execute after approval. */
 export type TaskPhase = 'draft' | 'execute';
 
@@ -120,6 +137,14 @@ export interface Routine {
   enabled: boolean;
   lastRunMinute: string | null;
   lastRunAt: string | null;
+  /**
+   * Firings missed while the app was closed, counted at startup and
+   * shown on the routine card until the next run. Missed firings are
+   * never auto-run on reopen: that could spend quota or start an
+   * outward action the boss did not ask for at that moment.
+   */
+  missedCount?: number;
+  lastMissedAt?: string | null;
 }
 
 export interface Approval {
@@ -147,7 +172,7 @@ export interface OfficeState {
   /** Brain new employees start with; absent = demo (mock). */
   defaultModelId?: string;
   /** One-time migrations applied to persisted state. */
-  meta?: { mockFallbackStripped?: boolean; companyCreated?: boolean };
+  meta?: { mockFallbackStripped?: boolean; companyCreated?: boolean; lastSeenAt?: string };
   departments: Department[];
   employees: Employee[];
   models: ModelConfig[];

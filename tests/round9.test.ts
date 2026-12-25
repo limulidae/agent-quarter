@@ -191,7 +191,9 @@ test('kanban counts are server totals and older tasks load via Show more', () =>
 test('approvals queue renders a bounded list; long drafts need a full read first', () => {
   assert.ok(app.includes('pending.slice(0, visibleApprovals)'));
   assert.ok(app.includes('needsCheck.slice(0, visibleNeedsCheck)'));
-  assert.ok(app.includes('task.draft.length > 4000 && !viewedDraftIds.has(task.id)'));
+  // Round 10 strengthened this: the gate keys on draft content, so a
+  // re-drafted long draft must be read again.
+  assert.ok(app.includes('task.draft.length > 4000 && !viewedDraftKeys.has(draftKey(task))'));
   assert.ok(MESSAGES.en.longDraftNote.length > 0 && MESSAGES['zh-TW'].longDraftNote.length > 0);
 });
 

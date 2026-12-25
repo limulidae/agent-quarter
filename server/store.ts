@@ -36,6 +36,13 @@ export class Store {
   state: OfficeState;
   /** Called after every persisted mutation; index.ts broadcasts it over WebSocket. */
   onSave: (() => void) | null = null;
+  /**
+   * When the previous process last saved, captured before this process
+   * stamps its own saves. The scheduler uses it to report routine
+   * firings missed while the app was closed. Null on first run and on
+   * state files written before this existed (nothing to compare).
+   */
+  previousLastSeenAt: string | null = null;
 
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
@@ -43,6 +50,7 @@ export class Store {
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
     if (existsSync(this.file)) {
       this.state = JSON.parse(readFileSync(this.file, 'utf8')) as OfficeState;
+      this.previousLastSeenAt = this.state.meta?.lastSeenAt ?? null;
       if (normalizeLoadedState(this.state)) this.save();
     } else {
       this.state = seedState(process.env.AQ_LOCALE === 'zh-TW' ? 'zh-TW' : 'en');
@@ -51,6 +59,7 @@ export class Store {
   }
 
   save(): void {
+    this.state.meta = { ...this.state.meta, lastSeenAt: new Date().toISOString() };
     this.archiveOldFinishedTasks();
     const tmp = `${this.file}.tmp`;
     // Compact JSON: this file is rewritten on every mutation, and

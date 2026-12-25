@@ -6,6 +6,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Missed routine firings are reported, not silently dropped.** When
+  Agent Quarter reopens, each enabled routine counts the firings that
+  fell while the app was closed and shows them on its card (and in the
+  log) until its next run. They are never auto-run on reopen — that
+  could spend quota or act outward unasked; **Run now** is there when
+  you still want it.
+- **The command palette (⌘K) does things, not just jumps.** New task,
+  new routine, add AI service, design my office, dark/light mode, and
+  language switching are actions in the palette; task search covers
+  the full history (including the archive) and opens the task itself;
+  a department jumps to its floor.
+
+### Fixed
+
+- **A task that may already have acted (`needs_verification`) now
+  counts as active everywhere:** its routine no longer refires over it
+  (which could double-send), and deleting its employee/department,
+  importing over it, or replacing the company is refused until it is
+  resolved. Cancelling after an execute attempt no longer promises
+  "nothing was sent".
+- **An approved draft survives setup problems.** If executing cannot
+  even start (model removed, routing tightened, workspace not
+  allowed), the task returns to the approval queue with the draft
+  preserved instead of failing and burning the approval.
+- **Backup import trust is by identity, not id alone.** The
+  confidential-routing `internal` mark (and this machine's endpoint /
+  key reference) only carry over when the imported model has the same
+  adapter and model name as the trusted local one, and imported
+  routines always arrive switched off, named in the import notes.
+- **Standard cron day rules:** when both day-of-month and day-of-week
+  are restricted, either matching fires (as in cron), and `2/5`
+  steps from 2 to the field maximum.
+- Clicking an employee in the office now aims the dispatch form at
+  them; the form reconciles stale employee/model choices and cannot
+  double-fire. A re-drafted long draft must be read again before
+  approval, instead of inheriting the previous draft's viewing.
+
 ### Changed
 
 - **History no longer slows the office down as it grows.** The live

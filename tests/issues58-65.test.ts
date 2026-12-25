@@ -366,7 +366,7 @@ test('#65 restore clamps instead of refusing, and names adjustments', () => {
       },
     ],
   };
-  const clean = sanitizeImport(backup, new Set());
+  const clean = sanitizeImport(backup, new Map());
   assert.ok(!('error' in clean), 'error' in clean ? clean.error : '');
   if ('error' in clean) return;
   assert.equal(clean.departments[0].floor, 1);

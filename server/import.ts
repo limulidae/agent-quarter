@@ -14,10 +14,16 @@ import { modelNameError } from './routing.js';
  * The `internal` mark gets special treatment: it is what lets confidential
  * work reach a model, so a backup must not be able to grant it to an
  * external CLI just by claiming it. The mark survives only when this
- * machine already trusts that exact model id as internal (the normal
- * restore-my-own-backup case), or for the mock demo brain, which never
- * leaves the machine. Otherwise it is demoted and named in the result so
- * the user can re-mark it deliberately in the UI.
+ * machine already trusts that exact model — same id AND same adapter
+ * AND same model name (the normal restore-my-own-backup case) — or for
+ * the mock demo brain, which never leaves the machine. Matching the id
+ * alone would let a backup keep a trusted id, swap in an external CLI
+ * adapter, and inherit the mark. Otherwise it is demoted and named in
+ * the result so the user can re-mark it deliberately in the UI.
+ *
+ * Imported routines always arrive switched off (named in adjustments):
+ * a backup must not start spending quota or acting outward on the next
+ * scheduler minute without the user turning it on here.
  */
 
 export const ADAPTER_KINDS: AdapterKind[] = [
@@ -115,7 +121,10 @@ function checkDuplicates(ids: string[], kind: string): string | null {
   return null;
 }
 
-export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): Result {
+export function sanitizeImport(
+  body: unknown,
+  trustedInternal: Map<string, { adapter: AdapterKind; model: string }>,
+): Result {
   if (!isRecord(body)) return { error: 'the backup must be a JSON object' };
   const { departments, employees, models, routines } = body;
   if (!Array.isArray(departments) || !Array.isArray(employees) || !Array.isArray(models)) {
@@ -205,10 +214,13 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
     if (nameError) return { error: `model "${name.value}": ${nameError}` };
     const internal = bool(raw.internal, `model "${name.value}" internal`);
     if ('error' in internal) return internal;
-    let trustedInternal = internal.value;
-    if (internal.value && raw.adapter !== 'mock' && !trustedInternalIds.has(id.value)) {
-      trustedInternal = false;
-      demotedInternalModels.push(name.value);
+    let keepInternal = internal.value;
+    if (internal.value && raw.adapter !== 'mock') {
+      const trusted = trustedInternal.get(id.value);
+      if (!trusted || trusted.adapter !== raw.adapter || trusted.model !== model.value) {
+        keepInternal = false;
+        demotedInternalModels.push(name.value);
+      }
     }
     // endpoint / apiKeyEnv are local-machine settings: the import route
     // restores them from the existing entry with the same id, never from
@@ -218,7 +230,7 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
       name: name.value,
       adapter: raw.adapter as AdapterKind,
       model: model.value,
-      internal: trustedInternal,
+      internal: keepInternal,
     });
   }
   const dupModel = checkDuplicates(
@@ -326,6 +338,11 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
       if ('error' in confidential) return confidential;
       const enabled = bool(raw.enabled, `routine "${name.value}" enabled`);
       if ('error' in enabled) return enabled;
+      if (enabled.value) {
+        adjustments.push(
+          `routine "${name.value}" imported switched off — turn it on in Routines when you are ready`,
+        );
+      }
       outRoutines.push({
         id: id.value,
         name: name.value,
@@ -335,7 +352,7 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
         prompt: prompt.value,
         outward: outward.value,
         confidential: confidential.value,
-        enabled: enabled.value,
+        enabled: false,
         lastRunMinute: null,
         lastRunAt: null,
       });

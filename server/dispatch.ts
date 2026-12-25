@@ -238,6 +238,25 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     store.save();
   };
 
+  // Preflight failures (routing, workspace) happen before any runtime
+  // starts, so nothing was attempted in this attempt. For an approved
+  // outward draft that must not burn the approval and kill the draft:
+  // park it back in the approval queue so the boss can fix the setup
+  // and approve the same draft again. When a previous attempt may
+  // already have acted, say so instead of promising nothing was sent.
+  const preflightFail = (message: string) => {
+    if (task.outward && phase === 'execute' && task.draft !== null && !task.draftIsMock) {
+      returnToApproval(
+        task.executeAttempted
+          ? `${message} Nothing was attempted this time, but an earlier attempt may already have acted — check before approving again. Your approved draft is preserved.`
+          : `${message} Nothing was sent. Your approved draft is preserved: fix the setup, then approve again.`,
+        `"${task.title}" could not start executing (${message}); draft preserved, awaiting a fresh approval`,
+      );
+      return;
+    }
+    fail(message);
+  };
+
   const demoMode = isDemoMode(config);
   let { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
   if (demoMode) {
@@ -251,7 +270,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     error = null;
   }
   if (error || candidates.length === 0) {
-    fail(error ?? 'No usable model');
+    preflightFail(error ?? 'No usable model');
     return;
   }
   // A pretend (mock/demo) draft must never be executed by a real runtime
@@ -333,10 +352,19 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     ? join(config.dataDir, 'draft-workspaces', task.id)
     : employee.workspace || join(config.dataDir, 'workspaces', employee.id);
   if (!useIsolatedDraftDir && !isInsideAllowlist(cwd, config.workspaces)) {
-    fail(`Employee workspace is not in the allowlist: ${cwd} (add it to workspaces in config.local.json)`);
+    preflightFail(
+      `Employee workspace is not in the allowlist: ${cwd} (add it to workspaces in config.local.json)`,
+    );
     return;
   }
-  mkdirSync(cwd, { recursive: true });
+  try {
+    mkdirSync(cwd, { recursive: true });
+  } catch (err) {
+    preflightFail(
+      `Could not prepare the workspace folder ${cwd}: ${String(err instanceof Error ? err.message : err)}`,
+    );
+    return;
+  }
 
   task.status = 'running';
   employee.status = 'working';
@@ -709,7 +737,13 @@ export function cancelTask(store: Store, taskId: string): Task {
   }
   const now = new Date().toISOString();
   task.status = 'closed';
-  task.error = 'Cancelled by you before it ran. Nothing was sent or done.';
+  // An earlier execute attempt may already have acted (approve-again
+  // parks the task back in awaiting_approval with executeAttempted
+  // set). Promising "nothing was sent" then would be a false
+  // assurance that invites doing it again by hand.
+  task.error = task.executeAttempted
+    ? 'Cancelled by you. An earlier execute attempt may already have performed the outward action, so check before doing it another way.'
+    : 'Cancelled by you before it ran. Nothing was sent or done.';
   task.updatedAt = now;
   for (const approval of store.state.approvals) {
     if (approval.taskId === task.id && approval.status === 'pending') {
@@ -725,7 +759,12 @@ export function cancelTask(store: Store, taskId: string): Task {
       ? 'waiting'
       : 'idle';
   }
-  store.audit('task.cancelled', `"${task.title}" cancelled before it ran; nothing was sent or done`);
+  store.audit(
+    'task.cancelled',
+    task.executeAttempted
+      ? `"${task.title}" cancelled; an earlier execute attempt may already have performed the action`
+      : `"${task.title}" cancelled before it ran; nothing was sent or done`,
+  );
   store.save();
   return task;
 }

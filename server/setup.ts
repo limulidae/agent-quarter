@@ -1,6 +1,12 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Department, Employee, ModelConfig, OfficeState } from '../shared/types.js';
+import {
+  isActiveTask,
+  type Department,
+  type Employee,
+  type ModelConfig,
+  type OfficeState,
+} from '../shared/types.js';
 import {
   SETUP_API_KEY_ENV,
   SETUP_MODEL_ID,
@@ -932,9 +938,7 @@ export function applyTemplate(
       'Please choose a starter company: solo, small business, newsroom, software team, or blank.',
     );
   }
-  const active = store.state.tasks.filter(
-    (t) => t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval',
-  );
+  const active = store.state.tasks.filter((t) => isActiveTask(t));
   if (active.length > 0) {
     throw new Error(
       `There are ${active.length} task(s) still in progress. Let them finish (or reject the pending approvals) before replacing the company.`,

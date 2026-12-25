@@ -118,6 +118,21 @@ export function deleteDepartmentCascade(
     };
   }
 
+  // A needs_verification task may already have acted outward; deleting
+  // its employee would strand the check/approve-again path. Resolve it
+  // first (Approvals tab), then delete.
+  const unverified = state.tasks.filter(
+    (t) => memberIds.has(t.employeeId) && t.status === 'needs_verification',
+  );
+  if (unverified.length > 0) {
+    const names = unverified.map((t) => `"${t.title}"`).join(', ');
+    return {
+      error:
+        `Cannot delete ${department.name} yet: ${unverified.length} task(s) may already have acted and ` +
+        `need checking first (${names}). Resolve them in the Approvals tab, then delete again.`,
+    };
+  }
+
   const now = new Date().toISOString();
   const cancelledTasks: string[] = [];
   for (const task of state.tasks) {

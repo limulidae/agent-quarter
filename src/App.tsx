@@ -133,6 +133,19 @@ export default function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // One-shot actions from the command palette into a panel that owns the
+  // editor (new task / new routine / open a task). The nonce makes a
+  // repeated identical action fire again.
+  const [panelAction, setPanelAction] = useState<{
+    kind: 'new-task' | 'new-routine' | 'focus-task';
+    taskId?: string;
+    nonce: number;
+  } | null>(null);
+  const firePanelAction = (kind: 'new-task' | 'new-routine' | 'focus-task', taskId?: string) => {
+    setTab(kind === 'new-routine' ? 'routines' : 'tasks');
+    setPanelAction({ kind, taskId, nonce: Date.now() });
+    setPaletteOpen(false);
+  };
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => setNotice(''), 6000);
@@ -622,7 +635,7 @@ export default function App() {
                   </p>
                 </div>
               )}
-              <TaskForm state={state} onChanged={refresh} />
+              <TaskForm state={state} onChanged={refresh} selectedEmployeeId={selectedId} />
             </aside>
           </main>
         )}
@@ -643,9 +656,11 @@ export default function App() {
           </main>
         )}
 
-        {tab === 'tasks' && <TasksPanel state={state} modelName={modelName} onChanged={refresh} />}
+        {tab === 'tasks' && (
+          <TasksPanel state={state} modelName={modelName} onChanged={refresh} panelAction={panelAction} />
+        )}
 
-        {tab === 'routines' && <RoutinesPanel state={state} onChanged={refresh} />}
+        {tab === 'routines' && <RoutinesPanel state={state} onChanged={refresh} panelAction={panelAction} />}
 
         {tab === 'approvals' && (
           <ApprovalsPanel
@@ -686,6 +701,25 @@ export default function App() {
               jumpToEmployee(employee);
               setPaletteOpen(false);
             }}
+            onDepartment={(dept) => {
+              setFloor(dept.floor);
+              setTab('office');
+              setPaletteOpen(false);
+            }}
+            onAction={firePanelAction}
+            dark={dark}
+            onToggleDark={() => {
+              setDark(!dark);
+              setPaletteOpen(false);
+            }}
+            onTheme={() => {
+              setThemeOpen(true);
+              setPaletteOpen(false);
+            }}
+            onSwitchLanguage={() => {
+              switchLocale(locale === 'zh-TW' ? 'en' : 'zh-TW');
+              setPaletteOpen(false);
+            }}
           />
         )}
       </div>
@@ -699,12 +733,24 @@ function CommandPalette({
   onClose,
   onTab,
   onEmployee,
+  onDepartment,
+  onAction,
+  dark,
+  onToggleDark,
+  onTheme,
+  onSwitchLanguage,
 }: {
   state: OfficeState;
   locale: Locale;
   onClose: () => void;
   onTab: (tab: Tab) => void;
   onEmployee: (employee: Employee) => void;
+  onDepartment: (dept: Department) => void;
+  onAction: (kind: 'new-task' | 'new-routine' | 'focus-task', taskId?: string) => void;
+  dark: boolean;
+  onToggleDark: () => void;
+  onTheme: () => void;
+  onSwitchLanguage: () => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -713,9 +759,54 @@ function CommandPalette({
   useEffect(() => {
     inputRef.current?.focus();
   }, []);
+  // Task search goes to the server so it covers the whole history
+  // (including archived tasks), not just the pushed slice. Local
+  // matches render instantly; server results merge in when they land.
+  const [serverResult, setServerResult] = useState<{ query: string; tasks: Task[] }>({
+    query: '',
+    tasks: [],
+  });
+  useEffect(() => {
+    const needle = query.trim();
+    if (needle.length < 2) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetchTasksPage({ q: needle, limit: 8 })
+        .then((page) => {
+          if (!cancelled) setServerResult({ query: needle, tasks: page.tasks });
+        })
+        .catch(() => {
+          /* local matches still show */
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [query]);
   const q = query.trim().toLowerCase();
   const match = (text: string) => !q || text.toLowerCase().includes(q);
+  const taskItems = (() => {
+    const byId = new Map<string, Task>();
+    for (const task of state.tasks) if (match(task.title)) byId.set(task.id, task);
+    const serverTasks = serverResult.query === query.trim() ? serverResult.tasks : [];
+    for (const task of serverTasks) if (!byId.has(task.id)) byId.set(task.id, task);
+    return [...byId.values()].slice(0, 8);
+  })();
   const items: { kind: string; label: string; detail: string; run: () => void }[] = [
+    // Actions first: the palette is for doing, not only jumping.
+    ...(
+      [
+        [t.newTask.replace(/^[+＋]\s*/, ''), () => onAction('new-task')],
+        [t.newRoutine, () => onAction('new-routine')],
+        [t.svcAddService.replace(/^[+＋]\s*/, ''), () => onTab('models')],
+        [t.themeStudio, onTheme],
+        [dark ? t.paletteLightMode : t.paletteDarkMode, onToggleDark],
+        [t.paletteLanguage, onSwitchLanguage],
+      ] as [string, () => void][]
+    )
+      .filter(([label]) => match(label))
+      .map(([label, run]) => ({ kind: t.paletteAction, label, detail: '', run })),
     ...(
       [
         ['office', t.tabOffice],
@@ -743,17 +834,14 @@ function CommandPalette({
         kind: t.paletteDept,
         label: d.name,
         detail: `${d.floor}F`,
-        run: () => onTab('office'),
+        run: () => onDepartment(d),
       })),
-    ...state.tasks
-      .filter((task) => match(task.title))
-      .slice(0, 8)
-      .map((task) => ({
-        kind: t.paletteTask,
-        label: task.title,
-        detail: taskLabel(t, task.status),
-        run: () => onTab('tasks'),
-      })),
+    ...taskItems.map((task) => ({
+      kind: t.paletteTask,
+      label: task.title,
+      detail: taskLabel(t, task.status),
+      run: () => onAction('focus-task', task.id),
+    })),
     ...filterCatalog(SERVICES, query, 'all').map((def) => ({
       kind: t.paletteService,
       label: locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name,
@@ -947,10 +1035,13 @@ function TaskForm({
   state,
   onChanged,
   hideTitle,
+  selectedEmployeeId,
 }: {
   state: OfficeState;
   onChanged: () => Promise<void>;
   hideTitle?: boolean;
+  /** Employee clicked/searched in the office: the form follows them. */
+  selectedEmployeeId?: string | null;
 }) {
   const t = useT();
   const [title, setTitle] = useState('');
@@ -959,22 +1050,45 @@ function TaskForm({
   const [outward, setOutward] = useState(false);
   const [confidential, setConfidential] = useState(false);
   const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  // Clicking an employee in the office must aim the form at them —
+  // otherwise the task silently goes to whoever was first in the list.
+  const [prevSelected, setPrevSelected] = useState(selectedEmployeeId);
+  if (selectedEmployeeId !== prevSelected) {
+    setPrevSelected(selectedEmployeeId);
+    if (selectedEmployeeId && state.employees.some((e) => e.id === selectedEmployeeId)) {
+      setEmployeeId(selectedEmployeeId);
+    }
+  }
+  // Reconcile stale choices after deletions/imports instead of
+  // submitting an id the server no longer knows.
+  const effectiveEmployeeId = state.employees.some((e) => e.id === employeeId)
+    ? employeeId
+    : (state.employees[0]?.id ?? '');
+  const effectiveModelOverrideId = state.models.some((m) => m.id === modelOverrideId) ? modelOverrideId : '';
   const submit = async () => {
-    if (!title.trim()) return;
+    if (busy) return;
+    if (!title.trim()) {
+      setMessage(t.taskTitleRequired);
+      return;
+    }
+    setBusy(true);
     try {
       await postJson('/api/tasks', {
         title,
         prompt: title,
-        employeeId,
+        employeeId: effectiveEmployeeId,
         outward,
         confidential,
-        modelOverrideId: modelOverrideId || null,
+        modelOverrideId: effectiveModelOverrideId || null,
       });
       setTitle('');
       setMessage(outward ? t.dispatchedApproval : t.dispatched);
       await onChanged();
     } catch (err) {
       setMessage(String(err instanceof Error ? err.message : err));
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -984,8 +1098,8 @@ function TaskForm({
       <label>
         {t.employee}
         <select
-          value={employeeId}
-          title={state.employees.find((e) => e.id === employeeId)?.title}
+          value={effectiveEmployeeId}
+          title={state.employees.find((e) => e.id === effectiveEmployeeId)?.title}
           onChange={(e) => setEmployeeId(e.target.value)}
         >
           {state.employees.map((e) => (
@@ -1002,7 +1116,7 @@ function TaskForm({
         </summary>
         <label>
           {t.modelOverride}
-          <select value={modelOverrideId} onChange={(e) => setModelOverrideId(e.target.value)}>
+          <select value={effectiveModelOverrideId} onChange={(e) => setModelOverrideId(e.target.value)}>
             <option value="">{t.defaultModel}</option>
             {state.models.map((m) => (
               <option key={m.id} value={m.id}>
@@ -1031,7 +1145,7 @@ function TaskForm({
           </button>
         </div>
       </details>
-      <button className="primary" onClick={() => void submit()}>
+      <button className="primary" disabled={busy} onClick={() => void submit()}>
         {t.dispatch}
       </button>
       {message && <p className="hint">{message}</p>}
@@ -1635,10 +1749,12 @@ function TasksPanel({
   state,
   modelName,
   onChanged,
+  panelAction,
 }: {
   state: OfficeState;
   modelName: (id: string | null) => string;
   onChanged: () => Promise<void>;
+  panelAction?: { kind: string; taskId?: string; nonce: number } | null;
 }) {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -1683,6 +1799,28 @@ function TasksPanel({
       clearTimeout(timer);
     };
   }, [filtering, query, employeeId]);
+  // Command-palette actions: open the composer, or open one task's
+  // detail (fetching it first when it lives only in the archive).
+  const [handledNonce, setHandledNonce] = useState(0);
+  if (panelAction && panelAction.nonce !== handledNonce) {
+    setHandledNonce(panelAction.nonce);
+    if (panelAction.kind === 'new-task') setComposing(true);
+    if (panelAction.kind === 'focus-task' && panelAction.taskId) setDetailId(panelAction.taskId);
+  }
+  useEffect(() => {
+    if (panelAction?.kind !== 'focus-task' || !panelAction.taskId) return;
+    let cancelled = false;
+    fetchTask(panelAction.taskId)
+      .then((full) => {
+        if (!cancelled) setExtraTasks((prev) => mergeTasks(prev, [full]));
+      })
+      .catch(() => {
+        /* detail drawer stays empty rather than showing a wrong task */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [panelAction]);
   const allTasks = useMemo(() => mergeTasks(extraTasks, state.tasks), [extraTasks, state.tasks]);
   const detail = allTasks.find((x) => x.id === detailId) ?? null;
   // A finished task in the push is a text preview; fetch the full
@@ -1980,9 +2118,22 @@ function TaskDetail({
   );
 }
 
-function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
+function RoutinesPanel({
+  state,
+  onChanged,
+  panelAction,
+}: {
+  state: OfficeState;
+  onChanged: () => Promise<void>;
+  panelAction?: { kind: string; taskId?: string; nonce: number } | null;
+}) {
   const t = useT();
   const [editing, setEditing] = useState<Routine | 'new' | null>(null);
+  const [handledNonce, setHandledNonce] = useState(0);
+  if (panelAction && panelAction.nonce !== handledNonce) {
+    setHandledNonce(panelAction.nonce);
+    if (panelAction.kind === 'new-routine') setEditing('new');
+  }
   const [message, setMessage] = useState('');
   // Next runs come from the server (its time zone is when routines fire).
   const [scheduleInfo, setScheduleInfo] = useState<ScheduleInfo | null>(null);
@@ -2083,6 +2234,14 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                     : t.neverRun}
                   {lastTask ? ` · ${t.lastResult}: ${taskLabel(t, lastTask.status)}` : ''}
                 </p>
+                {(routine.missedCount ?? 0) > 0 && routine.lastMissedAt && (
+                  <p className="routine-missed" role="status">
+                    {t.routineMissed(
+                      routine.missedCount ?? 0,
+                      new Date(routine.lastMissedAt).toLocaleString(),
+                    )}
+                  </p>
+                )}
                 <div className="tile-actions">
                   <button
                     title={routine.enabled ? undefined : t.runNowOffHint}
@@ -2355,12 +2514,26 @@ function ApprovalsPanel({
   // Long drafts render as a preview so one huge draft cannot freeze
   // the queue; approving one requires opening the full text first,
   // so approval still covers exactly what was read.
-  const [viewedDraftIds, setViewedDraftIds] = useState<Set<string>>(new Set());
+  // Keyed by the draft's content, not just the task: a re-drafted
+  // long draft is new text the boss has not read, so the gate must
+  // re-arm instead of inheriting the previous draft's viewing.
+  const [viewedDraftKeys, setViewedDraftKeys] = useState<Set<string>>(new Set());
+  const draftKey = (task: Task) => {
+    const draft = task.draft ?? '';
+    let hash = 2166136261;
+    for (let i = 0; i < draft.length; i++) {
+      hash ^= draft.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    return `${task.id}:${draft.length}:${hash >>> 0}`;
+  };
+  const longDraftUnviewed = (task: Task) =>
+    Boolean(task.draft && task.draft.length > 4000 && !viewedDraftKeys.has(draftKey(task)));
   const [visibleApprovals, setVisibleApprovals] = useState(30);
   const [visibleNeedsCheck, setVisibleNeedsCheck] = useState(30);
-  const openDetail = (taskId: string) => {
-    setViewedDraftIds((prev) => new Set(prev).add(taskId));
-    setDetailId(taskId);
+  const openDetail = (task: Task) => {
+    setViewedDraftKeys((prev) => new Set(prev).add(draftKey(task)));
+    setDetailId(task.id);
   };
   const [actionError, setActionError] = useState('');
   // Busy lock + visible error: a double-click must not fire twice, and a
@@ -2442,16 +2615,8 @@ function ApprovalsPanel({
           ) : (
             <button
               className="primary"
-              disabled={
-                !task.draft ||
-                busyId === approval.id ||
-                (task.draft.length > 4000 && !viewedDraftIds.has(task.id))
-              }
-              title={
-                task.draft && task.draft.length > 4000 && !viewedDraftIds.has(task.id)
-                  ? t.longDraftNote
-                  : undefined
-              }
+              disabled={!task.draft || busyId === approval.id || longDraftUnviewed(task)}
+              title={longDraftUnviewed(task) ? t.longDraftNote : undefined}
               onClick={() =>
                 void act(approval.id, () =>
                   postJson(`/api/tasks/${task.id}/approve`, { approvalId: approval.id }),
@@ -2471,7 +2636,7 @@ function ApprovalsPanel({
           >
             {t.reject}
           </button>
-          <button className="link" onClick={() => openDetail(task.id)}>
+          <button className="link" onClick={() => openDetail(task)}>
             {t.viewDraft}
           </button>
         </div>
@@ -2534,7 +2699,8 @@ function ApprovalsPanel({
                         {t.verifiedDone}
                       </button>
                       <button
-                        disabled={busyId === task.id}
+                        disabled={busyId === task.id || longDraftUnviewed(task)}
+                        title={longDraftUnviewed(task) ? t.longDraftNote : undefined}
                         onClick={() =>
                           void act(task.id, () => postJson(`/api/tasks/${task.id}/retry-approval`, {}))
                         }
@@ -2549,7 +2715,7 @@ function ApprovalsPanel({
                       >
                         {t.closeWithoutDoing}
                       </button>
-                      <button className="link" onClick={() => openDetail(task.id)}>
+                      <button className="link" onClick={() => openDetail(task)}>
                         {t.viewDraft}
                       </button>
                     </div>
@@ -3863,11 +4029,11 @@ function OfficeIllustration({
       <ellipse cx="160" cy="176" rx="140" ry="12" fill="#cfe3c8" />
       {floorRows.map((f) => (
         <g key={f}>
-          <rect x="62" y={128 - f * 42} width="196" height="9" rx="3" fill="#b98a5e" />
-          <rect x="66" y={96 - f * 42} width="188" height="32" rx="4" fill="#ffffff" opacity="0.55" />
+          <rect x="62" y={140 - f * 40} width="196" height="9" rx="3" fill="#b98a5e" />
+          <rect x="66" y={108 - f * 40} width="188" height="32" rx="4" fill="#ffffff" opacity="0.55" />
           {Array.from({ length: preview.people }, (_, i) => i).map((i) => {
             const x = 86 + i * 46;
-            const y = 128 - f * 42;
+            const y = 140 - f * 40;
             const shirts = ['#e07856', '#5b8dd9', '#63b08a', '#e5b84f'];
             const hairs = ['#4a3226', '#222222', '#8a5a2b', '#c94f4f'];
             return (
@@ -3882,9 +4048,10 @@ function OfficeIllustration({
           })}
         </g>
       ))}
-      <rect x="56" y="34" width="8" height="104" rx="3" fill="#8a6844" />
-      <rect x="256" y="34" width="8" height="104" rx="3" fill="#8a6844" />
-      <path d="M48 40 L160 14 L272 40 L258 40 L160 22 L62 40 Z" fill={preview.accent} />
+      <rect x="56" y="24" width="8" height="125" rx="3" fill="#8a6844" />
+      <rect x="256" y="24" width="8" height="125" rx="3" fill="#8a6844" />
+      {/* Roof sits above the top floor's heads, not through them. */}
+      <path d="M48 26 L160 4 L272 26 L258 26 L160 12 L62 26 Z" fill={preview.accent} />
       {signName && (
         <g>
           <title>{signNameRaw}</title>

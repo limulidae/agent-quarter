@@ -1422,6 +1422,16 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 12.5px;
   line-height: 1.55;
 }
+.routine-missed {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(217, 164, 65, 0.16);
+  border: 1px solid rgba(217, 164, 65, 0.45);
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .tile-actions {
   display: flex;
   gap: 8px;
@@ -2341,7 +2351,10 @@ button.floor-card {
     width: auto;
   }
   .office3d {
-    height: clamp(400px, calc(100dvh - 330px), 560px);
+    /* Phones stack header + banner + floor chips + search + tools
+       above the stage and float the bottom nav over it; a 400px
+       minimum pushed the ground floor under the nav. */
+    height: clamp(320px, calc(100dvh - 520px), 560px);
   }
   .org-viewport {
     height: min(70dvh, 640px);

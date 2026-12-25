@@ -21,7 +21,13 @@ export interface SchedulePicker {
 
 /** Match one cron field (supports *, numbers, ranges a-b, steps, lists).
  * For day-of-week, 7 means Sunday (0), as in most cron tools (#37). */
-export function cronFieldMatches(field: string, value: number, isDayOfWeek = false, fieldMin = 0): boolean {
+export function cronFieldMatches(
+  field: string,
+  value: number,
+  isDayOfWeek = false,
+  fieldMin = 0,
+  fieldMax = 59,
+): boolean {
   const norm = (n: number) => (isDayOfWeek && n === 7 ? 0 : n);
   return field.split(',').some((part) => {
     const pieces = part.split('/');
@@ -38,21 +44,34 @@ export function cronFieldMatches(field: string, value: number, isDayOfWeek = fal
       for (let n = lo; n <= hi; n += step) if (norm(n) === value) return true;
       return false;
     }
-    return norm(Number(range)) === value;
+    // "2/5" means 2,7,12,... up to the field maximum (standard cron),
+    // not just minute 2.
+    const start = Number(range);
+    if (!Number.isFinite(start)) return false;
+    if (stepRaw === undefined) return norm(start) === value;
+    for (let n = start; n <= fieldMax; n += step) if (norm(n) === value) return true;
+    return false;
   });
 }
 
-/** Standard 5-field cron: minute hour day-of-month month day-of-week (0=Sunday). */
+/** Standard 5-field cron: minute hour day-of-month month day-of-week (0=Sunday).
+ * Day-of-month/day-of-week follow standard cron: when BOTH are restricted
+ * (neither starts with *), the schedule fires when EITHER matches — so
+ * "0 9 1 * 1" is 09:00 on the 1st AND every Monday, not only Mondays that
+ * are also the 1st. The plain-language picker never restricts both; this
+ * matters for hand-written Advanced cron, where users expect cron rules. */
 export function cronMatches(expr: string, date: Date): boolean {
   const fields = expr.trim().split(/\s+/);
   if (fields.length !== 5) return false;
   const [minute, hour, dom, month, dow] = fields;
+  const domMatch = cronFieldMatches(dom, date.getDate(), false, 1, 31);
+  const dowMatch = cronFieldMatches(dow, date.getDay(), true, 0, 7);
+  const dayMatch = !dom.startsWith('*') && !dow.startsWith('*') ? domMatch || dowMatch : domMatch && dowMatch;
   return (
-    cronFieldMatches(minute, date.getMinutes()) &&
-    cronFieldMatches(hour, date.getHours()) &&
-    cronFieldMatches(dom, date.getDate(), false, 1) &&
-    cronFieldMatches(month, date.getMonth() + 1, false, 1) &&
-    cronFieldMatches(dow, date.getDay(), true)
+    cronFieldMatches(minute, date.getMinutes(), false, 0, 59) &&
+    cronFieldMatches(hour, date.getHours(), false, 0, 23) &&
+    dayMatch &&
+    cronFieldMatches(month, date.getMonth() + 1, false, 1, 12)
   );
 }
 
@@ -110,6 +129,36 @@ export function nextRunAt(expr: string, from: Date = new Date()): Date | null {
   if (nextRunCache.size > 500) nextRunCache.clear();
   nextRunCache.set(cacheKey, found ? found.getTime() : null);
   return found;
+}
+
+/**
+ * How many times this cron fired in (from, to] — used at startup to tell
+ * the user which routine firings were missed while the app was closed,
+ * instead of silently dropping them. The walk is capped at a year of
+ * minutes; `capped` says the real count may be higher.
+ */
+export function countOccurrencesBetween(
+  expr: string,
+  from: Date,
+  to: Date,
+): { count: number; latest: Date | null; capped: boolean } {
+  if (!isValidCron(expr) || to.getTime() <= from.getTime()) return { count: 0, latest: null, capped: false };
+  const probe = new Date(from);
+  probe.setSeconds(0, 0);
+  probe.setMinutes(probe.getMinutes() + 1);
+  let count = 0;
+  let latest: Date | null = null;
+  let steps = 0;
+  const maxSteps = 366 * 24 * 60;
+  while (probe.getTime() <= to.getTime() && steps < maxSteps) {
+    if (cronMatches(expr, probe)) {
+      count += 1;
+      latest = new Date(probe);
+    }
+    probe.setMinutes(probe.getMinutes() + 1);
+    steps += 1;
+  }
+  return { count, latest, capped: probe.getTime() <= to.getTime() };
 }
 
 const existenceCache = new Map<string, boolean>();

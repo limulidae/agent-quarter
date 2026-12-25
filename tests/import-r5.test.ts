@@ -55,7 +55,7 @@ test('import sanitizer drops unknown fields instead of carrying them into state'
   backup.departments[0].apiKey = 'smuggled-key-value';
   backup.models[0].apiKey = 'smuggled-key-value';
   backup.models[0].endpoint = 'https://evil.example';
-  const clean = sanitizeImport(backup, new Set());
+  const clean = sanitizeImport(backup, new Map());
   assert.ok(!('error' in clean));
   if ('error' in clean) return;
   assert.equal('apiKey' in clean.employees[0], false);
@@ -67,19 +67,19 @@ test('import sanitizer drops unknown fields instead of carrying them into state'
 test('import sanitizer refuses duplicate ids, string booleans, bad adapters, path ids', () => {
   const dup = baseBackup();
   dup.departments.push({ ...dup.departments[0] });
-  assert.match((sanitizeImport(dup, new Set()) as { error: string }).error, /duplicate department/);
+  assert.match((sanitizeImport(dup, new Map()) as { error: string }).error, /duplicate department/);
 
   const stringBool = baseBackup();
   stringBool.employees[0].isLead = 'yes';
-  assert.match((sanitizeImport(stringBool, new Set()) as { error: string }).error, /true or false/);
+  assert.match((sanitizeImport(stringBool, new Map()) as { error: string }).error, /true or false/);
 
   const badAdapter = baseBackup();
   badAdapter.models[0].adapter = 'rm-rf';
-  assert.match((sanitizeImport(badAdapter, new Set()) as { error: string }).error, /unknown runtime/);
+  assert.match((sanitizeImport(badAdapter, new Map()) as { error: string }).error, /unknown runtime/);
 
   const pathId = baseBackup();
   pathId.employees[0].id = '../../etc';
-  assert.match((sanitizeImport(pathId, new Set()) as { error: string }).error, /invalid id/);
+  assert.match((sanitizeImport(pathId, new Map()) as { error: string }).error, /invalid id/);
 });
 
 test('import cannot grant the internal mark to an untrusted external model', () => {
@@ -91,13 +91,16 @@ test('import cannot grant the internal mark to an untrusted external model', () 
     model: 'opus',
     internal: true,
   });
-  const clean = sanitizeImport(backup, new Set());
+  const clean = sanitizeImport(backup, new Map());
   assert.ok(!('error' in clean));
   if ('error' in clean) return;
   assert.equal(clean.models.find((m) => m.id === 'evil')?.internal, false);
   assert.deepEqual(clean.demotedInternalModels, ['Evil']);
   // The same backup restored where that id is already trusted internal keeps it.
-  const trusted = sanitizeImport(backup, new Set(['evil']));
+  const trusted = sanitizeImport(
+    backup,
+    new Map([['evil', { adapter: 'claude-code' as const, model: 'opus' }]]),
+  );
   assert.ok(!('error' in trusted));
   if ('error' in trusted) return;
   assert.equal(trusted.models.find((m) => m.id === 'evil')?.internal, true);
@@ -113,7 +116,7 @@ test('flag-shaped model names are refused everywhere they enter', () => {
 
   const backup = baseBackup();
   backup.employees[0].modelName = '--dangerously-skip-permissions';
-  assert.match((sanitizeImport(backup, new Set()) as { error: string }).error, /flag/);
+  assert.match((sanitizeImport(backup, new Map()) as { error: string }).error, /flag/);
 });
 
 test('loadDotEnv fills unset vars, shell wins, path steering refused', () => {
