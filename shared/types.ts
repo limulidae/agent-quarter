@@ -172,7 +172,13 @@ export interface OfficeState {
   /** Brain new employees start with; absent = demo (mock). */
   defaultModelId?: string;
   /** One-time migrations applied to persisted state. */
-  meta?: { mockFallbackStripped?: boolean; companyCreated?: boolean; lastSeenAt?: string };
+  meta?: {
+    mockFallbackStripped?: boolean;
+    companyCreated?: boolean;
+    lastSeenAt?: string;
+    /** Set in memory when persisting failed; the UI warns instead of pretending it saved. */
+    saveError?: string;
+  };
   departments: Department[];
   employees: Employee[];
   models: ModelConfig[];

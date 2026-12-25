@@ -22,6 +22,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Status honesty:** a CLI that is merely signed in no longer reads
+  "Verified working" (quota/model can still fail) — verified needs a
+  real task or test, and changing the CLI model clears it. A test
+  request answered with an empty/non-AI 200 no longer verifies a key,
+  and an empty answer from a CLI or API is a visible failure, never
+  "done".
+- **Restoring a backup is recoverable and honest:** the UI previews
+  department/employee counts and asks first, the current company is
+  backed up on disk before replacing it, and brains that cannot run
+  on this machine (no key/address/connection) are named in the result.
+- **A failed save no longer crashes or lies:** disk-full/read-only
+  saves are recorded, shown as a warning banner, and retried in the
+  background instead of throwing through the scheduler/dispatch or
+  returning a misleading error for a change that already happened.
+- **Removing a service asks first** (its key is deleted, employees
+  move to Demo) and is refused while unfinished work would be
+  silently re-brained. The default brain can no longer be a seed
+  brain nobody connected, and a chosen backup brain is always allowed
+  and never runs twice as its own backup.
+
 - **A task that may already have acted (`needs_verification`) now
   counts as active everywhere:** its routine no longer refires over it
   (which could double-send), and deleting its employee/department,

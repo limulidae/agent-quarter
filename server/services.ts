@@ -23,7 +23,7 @@ import {
   type ServiceId,
   type ServiceStatus,
 } from '../shared/services.js';
-import type { ModelConfig, OfficeState } from '../shared/types.js';
+import { isActiveTask, type ModelConfig, type OfficeState } from '../shared/types.js';
 import { isDemoMode, SETUP_MODEL_ID, type AppConfig, type ServiceConnection } from './config.js';
 import {
   maskKey,
@@ -806,12 +806,14 @@ export async function serviceStatuses(
         // Legacy single-setup and seed brains never prove anything: at most
         // "joined, sign-in unverified". Verified needs a real task.
         if (joined) {
-          // An auth probe proving sign-in is verification too; a probe
-          // proving signed-OUT demotes a stale verified mark.
+          // Signed-in is NOT verified: quota can be exhausted or the
+          // chosen model unavailable while login still probes fine.
+          // Verified needs a real task/test success (verifiedAt); a
+          // probe proving signed-OUT demotes even that.
           info.status =
             info.account?.signedIn === false
               ? 'joined-unverified'
-              : connection?.verifiedAt || info.account?.signedIn
+              : connection?.verifiedAt
                 ? 'verified'
                 : 'joined-unverified';
         } else info.status = found ? 'installed' : 'not-installed';
@@ -1128,6 +1130,9 @@ export async function connectService(
       input.model !== undefined ? input.model.trim() || undefined : existing?.model || undefined;
     const cliModelError = connection.model ? modelNameError(connection.model) : null;
     if (cliModelError) throw new Error(cliModelError);
+    // A verified mark was earned by the old model; a different model
+    // has proved nothing yet.
+    if ((existing?.model ?? undefined) !== connection.model) connection.verifiedAt = undefined;
   } else {
     // Empty address/model fields fall back to the saved ones, then the
     // catalog default — editing only a key must not reset the model (#46).
@@ -1236,6 +1241,28 @@ export async function disconnectService(
     store.audit('service.disconnected', 'Demo mode turned off');
     store.save();
     return serviceStatuses(config, store.state);
+  }
+  // Queued/running work must not be silently re-brained to Demo when
+  // its service disappears mid-flight.
+  const busyEmployees = new Set(
+    store.state.employees.filter((e) => e.defaultModelId === def.modelId).map((e) => e.id),
+  );
+  const active = store.state.tasks.filter(
+    (task) =>
+      isActiveTask(task) &&
+      (task.modelOverrideId === def.modelId ||
+        task.modelUsedId === def.modelId ||
+        busyEmployees.has(task.employeeId)),
+  );
+  if (active.length > 0) {
+    throw new Error(
+      `${def.name} still has ${active.length} unfinished task(s) (${active
+        .slice(0, 3)
+        .map((task) => `"${task.title}"`)
+        .join(
+          ', ',
+        )}). Finish or cancel them first, then remove the service — removing it now would quietly switch that work to a different brain.`,
+    );
   }
   const previousServices = config.services;
   const previousDefault = config.defaultBrainModelId;
@@ -1382,7 +1409,7 @@ export function markServiceVerified(config: AppConfig, modelId: string): void {
   const def = SERVICES.find((s) => s.modelId === modelId && s.kind !== 'demo');
   if (!def) return;
   const connection = config.services?.[def.id];
-  if (!isJoined(connection) || connection!.verifiedAt) return;
+  if (!isJoined(connection)) return;
   connection!.verifiedAt = new Date().toISOString();
   if (def.kind === 'api') {
     connection!.verifiedFingerprint = credentialFingerprint(
@@ -1409,6 +1436,23 @@ export async function setDefaultBrain(
   migrateLegacySetup(store, config);
   const model = store.state.models.find((m) => m.id === modelId);
   if (!model) throw new Error('Please choose a connected AI service as the default brain.');
+  // The catalog lists seed brains nobody connected; making one the
+  // default would point the whole office at a dead brain.
+  const svc = SERVICES.find((s) => s.modelId === modelId && s.kind !== 'demo');
+  if (svc && !isJoined(config.services?.[svc.id])) {
+    throw new Error(
+      `${svc.name} is not connected on this computer yet, so it cannot be the default brain. Connect it first, then choose it.`,
+    );
+  }
+  if (
+    model.adapter === 'openai-compatible' &&
+    !(model.endpoint ?? '').trim() &&
+    !(model.apiKeyEnv ?? '').startsWith('AQ_')
+  ) {
+    throw new Error(
+      `"${model.name}" has no server address saved on this computer yet, so it cannot be the default brain. Connect it first, then choose it.`,
+    );
+  }
   config.defaultBrainModelId = modelId;
   writeServicesToConfigFile(config);
   store.state.defaultModelId = modelId;

@@ -423,6 +423,11 @@ export default function App() {
             </button>
           </div>
         )}
+        {state.meta?.saveError && (
+          <p className="error banner" role="alert">
+            {t.saveErrorBanner}
+          </p>
+        )}
         {setup?.demo && (
           <div className="demo-banner">
             <span>
@@ -3076,6 +3081,29 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
 
   const importConfig = async (file: File) => {
     const text = await file.text();
+    let parsed: { departments?: unknown[]; employees?: unknown[] };
+    try {
+      parsed = JSON.parse(text) as { departments?: unknown[]; employees?: unknown[] };
+    } catch {
+      setMessage({ text: t.importInvalidFile, error: true });
+      return;
+    }
+    if (!Array.isArray(parsed.departments) || !Array.isArray(parsed.employees)) {
+      setMessage({ text: t.importInvalidFile, error: true });
+      return;
+    }
+    if (
+      !window.confirm(
+        t.importConfirm(
+          parsed.departments.length,
+          parsed.employees.length,
+          state.departments.length,
+          state.employees.length,
+        ),
+      )
+    ) {
+      return;
+    }
     let note = t.imported;
     const ok = await run(async () => {
       const result = await postJson<{
@@ -3083,7 +3111,8 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
         remappedModels?: { from: string; to: string }[];
         demotedInternalModels?: string[];
         adjustments?: string[];
-      }>('/api/config/import', JSON.parse(text));
+        deadBrains?: string[];
+      }>('/api/config/import', parsed);
       const notes = [t.imported];
       if (result.droppedRoutines?.length) {
         notes.push(t.importedDroppedRoutines(result.droppedRoutines.join(', ')));
@@ -3096,6 +3125,9 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
       }
       if (result.adjustments?.length) {
         notes.push(t.importedAdjusted(result.adjustments.join('; ')));
+      }
+      if (result.deadBrains?.length) {
+        notes.push(t.importedDeadBrains(result.deadBrains.join(', ')));
       }
       note = notes.join(' ');
       setConfigVersion((v) => v + 1);

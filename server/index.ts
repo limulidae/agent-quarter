@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
@@ -605,6 +605,14 @@ app.patch('/api/employees/:id', async (req, reply) => {
   if (!employee.allowedModelIds.includes(employee.defaultModelId)) {
     employee.allowedModelIds.push(employee.defaultModelId);
   }
+  // A chosen backup brain must actually be usable: allow it, and
+  // never list the default as its own backup (it would run twice).
+  employee.fallbackModelIds = [...new Set(employee.fallbackModelIds)].filter(
+    (id) => id !== employee.defaultModelId,
+  );
+  for (const id of employee.fallbackModelIds) {
+    if (!employee.allowedModelIds.includes(id)) employee.allowedModelIds.push(id);
+  }
   store.audit('employee.updated', `${employee.name} settings updated`);
   store.save();
   return employee;
@@ -653,6 +661,12 @@ app.post('/api/employees', async (req, reply) => {
     modelIds.has(id),
   );
   if (!allowedModelIds.includes(defaultModelId)) allowedModelIds.push(defaultModelId);
+  const fallbackModelIds = [
+    ...new Set((body.fallbackModelIds ?? []).filter((id) => modelIds.has(id))),
+  ].filter((id) => id !== defaultModelId);
+  for (const id of fallbackModelIds) {
+    if (!allowedModelIds.includes(id)) allowedModelIds.push(id);
+  }
   const employee: Employee = {
     id: newId('emp'),
     name: body.name,
@@ -664,7 +678,7 @@ app.post('/api/employees', async (req, reply) => {
     modelName: body.modelName?.trim() || undefined,
     allowedModelIds,
     // No implicit mock fallback: a failed real run must fail visibly.
-    fallbackModelIds: (body.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),
+    fallbackModelIds,
     workspace: body.workspace ?? '',
     status: 'idle',
     currentTaskId: null,
@@ -951,6 +965,9 @@ app.post('/api/config/import', async (req, reply) => {
       ...new Set((e.allowedModelIds ?? []).map(remapModelId).filter((id) => effectiveModelIds.has(id))),
     ];
     if (!allowedModelIds.includes(defaultModelId)) allowedModelIds.push(defaultModelId);
+    for (const id of (e.fallbackModelIds ?? []).map(remapModelId)) {
+      if (effectiveModelIds.has(id) && !allowedModelIds.includes(id)) allowedModelIds.push(id);
+    }
     return {
       ...e,
       // The specific model belonged to the old brain (#58): a remapped
@@ -962,7 +979,7 @@ app.post('/api/config/import', async (req, reply) => {
       allowedModelIds,
       fallbackModelIds: [
         ...new Set((e.fallbackModelIds ?? []).map(remapModelId).filter((id) => effectiveModelIds.has(id))),
-      ],
+      ].filter((id) => id !== defaultModelId),
     };
   });
   const nextModels: ModelConfig[] = body.models
@@ -1010,6 +1027,34 @@ app.post('/api/config/import', async (req, reply) => {
     if (nextDefault && !allModelIds.has(nextDefault)) nextDefault = undefined;
     if (nextConfigDefault && !allModelIds.has(nextConfigDefault)) nextConfigDefault = undefined;
   }
+  // Brains that cannot run on THIS machine (backup carried no key or
+  // address, service never connected here) are named in the response
+  // instead of silently exploding on the first task.
+  const usedModelIds = new Set<string>([
+    ...nextEmployees.map((e) => e.defaultModelId),
+    ...(nextDefault ? [nextDefault] : []),
+  ]);
+  const deadBrains = scratch.models
+    .filter((m) => usedModelIds.has(m.id) && m.adapter !== 'mock')
+    .filter((m) => {
+      const svc = SERVICES.find((s) => s.modelId === m.id && s.kind !== 'demo');
+      if (svc) return !isServiceJoined(config, svc.id);
+      return m.adapter === 'openai-compatible' && !(m.endpoint ?? '').trim() && !m.apiKeyEnv;
+    })
+    .map((m) => m.name);
+  // Restoring a backup replaces the company; keep the current one on
+  // disk first so picking the wrong file is recoverable.
+  let backupFile: string | null = null;
+  if (store.state.employees.length > 0) {
+    try {
+      const backupDir = join(config.dataDir, 'backups');
+      mkdirSync(backupDir, { recursive: true });
+      backupFile = `org-before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2));
+    } catch {
+      backupFile = null;
+    }
+  }
   const previousConfigDefault = config.defaultBrainModelId;
   config.defaultBrainModelId = nextConfigDefault;
   try {
@@ -1048,6 +1093,8 @@ app.post('/api/config/import', async (req, reply) => {
     remappedModels: setupModelTarget ? [{ from: SETUP_MODEL_ID, to: setupModelTarget }] : [],
     demotedInternalModels: clean.demotedInternalModels,
     adjustments: clean.adjustments,
+    deadBrains,
+    backupFile,
   };
 });
 

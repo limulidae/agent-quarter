@@ -102,7 +102,7 @@ export function resolveCandidates(
     if (!override) return { candidates: [], error: `Model override not found: ${task.modelOverrideId}` };
     const v = violation(override);
     if (v) return { candidates: [], error: v };
-    const rest = [employee.defaultModelId, ...employee.fallbackModelIds]
+    const rest = [...new Set([employee.defaultModelId, ...employee.fallbackModelIds])]
       .map((id) => byId.get(id))
       .filter((m): m is ModelConfig => !!m && m.id !== override.id && !violation(m))
       .map((m) => withSpecificModel(employee, m))
@@ -115,7 +115,7 @@ export function resolveCandidates(
     return { candidates: [withSpecificModel(employee, override), ...rest], error: null };
   }
 
-  const ordered = [employee.defaultModelId, ...employee.fallbackModelIds]
+  const ordered = [...new Set([employee.defaultModelId, ...employee.fallbackModelIds])]
     .map((id) => byId.get(id))
     .filter((m): m is ModelConfig => !!m)
     // Per-employee specific model (e.g. Grok via Cursor): clone the

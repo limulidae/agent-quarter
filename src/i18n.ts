@@ -148,6 +148,16 @@ const en = {
   importedDemotedInternal: (names: string) =>
     `For safety, the "internal" mark was not trusted from the backup for: ${names}. Confidential work will not use them until you mark them internal yourself.`,
   importedAdjusted: (items: string) => `Some values were adjusted to fit the limits: ${items}.`,
+  importConfirm: (depts: number, emps: number, curDepts: number, curEmps: number) =>
+    `Restore this backup? It has ${depts} department(s) and ${emps} employee(s), and will replace your current company (${curDepts} department(s), ${curEmps} employee(s)). A copy of the current company is saved on this computer first, so you can restore it back.`,
+  importInvalidFile: 'That file is not an Agent Quarter company backup, so nothing was changed.',
+  importedDeadBrains: (names: string) =>
+    `Heads up: these brains cannot run on this computer yet (no key, address, or connection saved here): ${names}. Connect them in the AI service tab before giving their employees work.`,
+  saveErrorBanner:
+    'Warning: Agent Quarter could not save to this computer just now (disk full or folder not writable?). Your changes are on screen and it keeps retrying — do not close the app until this warning disappears.',
+  svcDisconnectConfirm: (name: string, users: number) =>
+    `Remove ${name}? Its saved key is deleted from this computer${users > 0 ? ` and ${users} employee(s) move to the Demo brain` : ''}. You can add it again later, but you will need to paste the key again.`,
+
   floorRangeHint: 'Floor must be a whole number from 1 to 99.',
   statusIdle: 'Idle',
   statusWorking: 'Working',
@@ -671,6 +681,16 @@ const zh: Messages = {
   importedDemotedInternal: (names: string) =>
     `為了安全，備份裡的「內部」標記不直接採信，以下已移除：${names}。在你親自標記為內部之前，機密工作不會使用它們。`,
   importedAdjusted: (items: string) => `有些值已調整到符合上限：${items}。`,
+  importConfirm: (depts, emps, curDepts, curEmps) =>
+    `要還原這份備份嗎？裡面有 ${depts} 個部門、${emps} 位員工，會取代你目前的公司（${curDepts} 個部門、${curEmps} 位員工）。目前的公司會先存一份在這台電腦上，之後可以再還原回來。`,
+  importInvalidFile: '這個檔案不是 Agent Quarter 的公司備份，所以什麼都沒有被更動。',
+  importedDeadBrains: (names: string) =>
+    `提醒：這些大腦在這台電腦上還不能用（沒有存金鑰、網址或連接）：${names}。派工作給他們的員工之前，先到 AI 服務頁把它們接好。`,
+  saveErrorBanner:
+    '警告：Agent Quarter 剛剛沒辦法存到這台電腦（磁碟滿了或資料夾不能寫？）。你的更動還在畫面上，它會一直重試——在這個警告消失之前，先不要關掉程式。',
+  svcDisconnectConfirm: (name: string, users: number) =>
+    `要移除 ${name} 嗎？它存在這台電腦上的金鑰會被刪除${users > 0 ? `，${users} 位員工會改用示範大腦` : ''}。之後可以再加回來，但金鑰要重新貼上。`,
+
   floorRangeHint: '樓層要是 1 到 99 的整數。',
   statusIdle: '閒置',
   statusWorking: '工作中',

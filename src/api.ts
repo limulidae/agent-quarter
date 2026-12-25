@@ -45,10 +45,35 @@ const headers = (hasBody = false): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
 });
 
+async function requestJson<T>(path: string, init: RequestInit, label: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(path, { ...init, cache: 'no-store', signal: AbortSignal.timeout(60_000) });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'TimeoutError') {
+      throw new Error(
+        'The app on this computer took too long to answer. Check it is still running, then try again.',
+        { cause: err },
+      );
+    }
+    throw err;
+  }
+  // Read text first: a proxy/server error page is not JSON, and a
+  // SyntaxError must never hide the real status from the user.
+  const text = await res.text();
+  let data: (T & { error?: string }) | null;
+  try {
+    data = text ? (JSON.parse(text) as T & { error?: string }) : null;
+  } catch {
+    data = null;
+  }
+  if (!res.ok) throw new Error(data?.error ?? `${label} ${res.status}`);
+  if (data === null) throw new Error(`${label}: empty or unreadable answer (${res.status})`);
+  return data;
+}
+
 export async function fetchState(): Promise<OfficeState> {
-  const res = await fetch('/api/state', { headers: headers(), cache: 'no-store' });
-  if (!res.ok) throw new Error(`state ${res.status}`);
-  return (await res.json()) as OfficeState;
+  return requestJson<OfficeState>('/api/state', { headers: headers() }, 'state');
 }
 
 export interface TaskPage {
@@ -75,45 +100,20 @@ export async function fetchTasksPage(params: {
   if (params.statuses?.length) query.set('statuses', params.statuses.join(','));
   if (params.offset) query.set('offset', String(params.offset));
   if (params.limit) query.set('limit', String(params.limit));
-  const res = await fetch(`/api/tasks?${query.toString()}`, { headers: headers(), cache: 'no-store' });
-  const data = (await res.json()) as TaskPage & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `tasks ${res.status}`);
-  return data;
+  return requestJson<TaskPage>(`/api/tasks?${query.toString()}`, { headers: headers() }, 'tasks');
 }
 
 /** One task with full text (pushed finished tasks are previews). */
 export async function fetchTask(id: string): Promise<Task> {
-  const res = await fetch(`/api/tasks/${encodeURIComponent(id)}`, {
-    headers: headers(),
-    cache: 'no-store',
-  });
-  const data = (await res.json()) as Task & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `task ${res.status}`);
-  return data;
+  return requestJson<Task>(`/api/tasks/${encodeURIComponent(id)}`, { headers: headers() }, 'task');
 }
 
 export async function postJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: 'POST',
-    headers: headers(true),
-    body: JSON.stringify(body),
-    cache: 'no-store',
-  });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
-  return data;
+  return requestJson<T>(path, { method: 'POST', headers: headers(true), body: JSON.stringify(body) }, path);
 }
 
 export async function patchJson<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method: 'PATCH',
-    headers: headers(true),
-    body: JSON.stringify(body),
-    cache: 'no-store',
-  });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
-  return data;
+  return requestJson<T>(path, { method: 'PATCH', headers: headers(true), body: JSON.stringify(body) }, path);
 }
 
 /**
@@ -121,17 +121,11 @@ export async function patchJson<T>(path: string, body: unknown): Promise<T> {
  * (Export and DELETE previously used bare fetch and failed in token mode.)
  */
 export async function deleteJson<T>(path: string): Promise<T> {
-  const res = await fetch(path, { method: 'DELETE', headers: headers(), cache: 'no-store' });
-  const data = (await res.json()) as T & { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `${path} ${res.status}`);
-  return data;
+  return requestJson<T>(path, { method: 'DELETE', headers: headers() }, path);
 }
 
 export async function fetchExport(): Promise<unknown> {
-  const res = await fetch('/api/config/export', { headers: headers(), cache: 'no-store' });
-  const data = (await res.json()) as { error?: string };
-  if (!res.ok) throw new Error(data.error ?? `export ${res.status}`);
-  return data;
+  return requestJson<unknown>('/api/config/export', { headers: headers() }, 'export');
 }
 
 export type { Task };

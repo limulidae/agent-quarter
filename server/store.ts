@@ -58,15 +58,49 @@ export class Store {
     }
   }
 
-  save(): void {
+  private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /**
+   * Persist, but never throw: a full disk or a read-only folder must
+   * not crash the scheduler/dispatch paths or turn a mutation that
+   * already happened in memory into a misleading 500 (the user would
+   * retry and duplicate it). Failure is recorded in meta.saveError,
+   * pushed to the UI as a warning banner, and retried until it lands.
+   */
+  save(): boolean {
     this.state.meta = { ...this.state.meta, lastSeenAt: new Date().toISOString() };
-    this.archiveOldFinishedTasks();
-    const tmp = `${this.file}.tmp`;
-    // Compact JSON: this file is rewritten on every mutation, and
-    // pretty-printing only made each synchronous write bigger.
-    writeFileSync(tmp, JSON.stringify(this.state));
-    renameSync(tmp, this.file);
+    try {
+      this.archiveOldFinishedTasks();
+      const tmp = `${this.file}.tmp`;
+      // Compact JSON: this file is rewritten on every mutation, and
+      // pretty-printing only made each synchronous write bigger.
+      const { saveError: _dropped, ...meta } = this.state.meta;
+      writeFileSync(tmp, JSON.stringify({ ...this.state, meta }));
+      renameSync(tmp, this.file);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      const firstFailure = !this.state.meta.saveError;
+      this.state.meta = { ...this.state.meta, saveError: detail };
+      if (firstFailure) {
+        console.error(`Agent Quarter could not save its data: ${detail}. Retrying in the background.`);
+      }
+      if (!this.saveRetryTimer) {
+        this.saveRetryTimer = setTimeout(() => {
+          this.saveRetryTimer = null;
+          this.save();
+        }, 5000);
+        this.saveRetryTimer.unref?.();
+      }
+      this.onSave?.();
+      return false;
+    }
+    const recovered = Boolean(this.state.meta.saveError);
+    if (recovered) {
+      const { saveError: _dropped, ...meta } = this.state.meta;
+      this.state.meta = meta;
+    }
     this.onSave?.();
+    return true;
   }
 
   /**

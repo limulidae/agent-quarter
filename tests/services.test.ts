@@ -373,7 +373,7 @@ test('model list parser: cursor and agy formats, dedupe', () => {
   assert.deepEqual(agy, [{ id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }]);
 });
 
-test('auth probe proving sign-in verifies a joined CLI; signed-out demotes', async () => {
+test('auth probe proving sign-in does NOT verify a joined CLI (real task required)', async () => {
   const { store, config, binDir } = makeWorld();
   mkdirSync(binDir, { recursive: true });
   const path = join(binDir, 'claude');
@@ -390,7 +390,8 @@ test('auth probe proving sign-in verifies a joined CLI; signed-out demotes', asy
   assert.equal(claude.account, undefined);
   report = await connectService(store, config, { id: 'claude-code' });
   claude = report.services.find((s) => s.id === 'claude-code')!;
-  assert.equal(claude.status, 'verified');
+  // Signed-in alone is not verified: quota/model can still fail.
+  assert.equal(claude.status, 'joined-unverified');
   assert.equal(claude.account?.plan, 'Max 5x');
   const tested = await testService(config, { id: 'claude-code' });
   assert.equal(tested.ok, true);

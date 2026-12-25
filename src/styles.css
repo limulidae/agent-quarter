@@ -1322,7 +1322,8 @@ button.wiz-template.active small {
 .wiz-actions {
   position: sticky;
   bottom: -30px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0), #ffffff 38%);
+  background: #ffffff;
+  border-top: 1px solid #e6e2d2;
   padding: 18px 0 4px;
   margin-top: 14px;
 }

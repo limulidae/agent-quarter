@@ -430,7 +430,15 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
             {joined && (
               <button
                 disabled={busy}
-                onClick={() => void act(() => postJson('/api/services/disconnect', { id: def.id }))}
+                onClick={() => {
+                  if (
+                    def.kind !== 'demo' &&
+                    !window.confirm(t.svcDisconnectConfirm(def.name, users.length))
+                  ) {
+                    return;
+                  }
+                  void act(() => postJson('/api/services/disconnect', { id: def.id }));
+                }}
               >
                 {def.kind === 'demo' ? t.svcTurnOff : t.svcDisconnect}
               </button>

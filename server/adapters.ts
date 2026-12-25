@@ -195,8 +195,16 @@ export function runCli(
     child.on('close', (code) => {
       clearTimeout(timer);
       if (settled) return;
-      if (code === 0) {
-        finish({ ok: true, output: stdout.trim() || stderr.trim(), error: null });
+      if (code === 0 && stdout.trim()) {
+        finish({ ok: true, output: stdout.trim(), error: null });
+      } else if (code === 0) {
+        // Exit 0 with no answer (or only stderr chatter) proved
+        // nothing; calling it done would fake completion.
+        finish({
+          ok: false,
+          output: '',
+          error: `${friendlyCliName(command)} finished without giving an answer, so this task was not marked done. Try again, or give this employee a different brain.`,
+        });
       } else {
         finish({
           ok: false,
@@ -289,6 +297,13 @@ async function runOpenAiCompatible(
       };
     }
     const content = data.choices?.[0]?.message?.content ?? '';
+    if (!content.trim()) {
+      return {
+        ok: false,
+        output: '',
+        error: `"${model.name}" replied with an empty answer, so this task was not marked done. Try again, or check the model name.`,
+      };
+    }
     return { ok: true, output: content, error: null };
   } catch (err) {
     return { ok: false, output: '', error: `Endpoint call failed: ${String(err)}` };

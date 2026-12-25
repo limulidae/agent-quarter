@@ -465,7 +465,23 @@ export async function testSetupConnection(
       error: `Couldn't reach ${label}. Check your internet connection and the server address, then try again.`,
     };
   }
-  if (res.ok) return { ok: true };
+  if (res.ok) {
+    // Any web server can answer 200; only a real completion proves
+    // this address+key+model actually works.
+    try {
+      const body = (await readCappedJson(res, 65536)) as {
+        choices?: { message?: { content?: unknown } }[];
+      } | null;
+      const content = body?.choices?.[0]?.message?.content;
+      if (typeof content === 'string' && content.trim()) return { ok: true };
+    } catch {
+      /* fall through to the plain failure below */
+    }
+    return {
+      ok: false,
+      error: `${label} answered, but not like an AI service — the reply had no answer in it. Check the server address and model name, then try again.`,
+    };
+  }
   let detail: string | null = null;
   try {
     const body = (await readCappedJson(res, 65536)) as { error?: { message?: unknown }; message?: unknown };
