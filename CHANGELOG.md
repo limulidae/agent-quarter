@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- **Org/task routes now check JSON types like imports do.** The live
+  POST/PATCH routes trusted the body: the string `"false"` is truthy, so
+  `{"enabled":"false"}` turned a routine on, `{"outward":"false"}` made
+  a task outward, and `{"confidentialOnlyInternal":"false"}` flipped a
+  department's confidential routing — the opposite of what was sent.
+  Object names and text floors were persisted verbatim, a routine PATCH
+  could forge `lastRunAt`, a model PATCH accepted unknown runtimes, and
+  null or string bodies crashed with a 500. Every field is now validated
+  against a spec (text/boolean/floor/runtime/list, import's length caps,
+  unknown fields refused) and a refused request leaves state untouched.
+
 - **Encoded URLs can no longer bypass the local guard.** The
   Host/Origin/token check judged the raw URL string, but the router
   decodes percent-encoding — so `/%61pi/state` (and the WebSocket and
@@ -116,6 +127,15 @@ models`, `agy models`) are discovered and cached; in Organization each
   info is never stored in state, config or exports.
 
 ### Fixed
+
+- **Approving a pretend draft no longer spends the approval.** When a
+  demo draft could not be replaced by a real one yet, every Approve
+  click recorded an "approved" decision plus a fresh pending approval —
+  the history read as approved ×N with nothing sent. The same approval
+  now stays pending (audit: `approval.waiting`) until a real draft can
+  be written. Org-chart cards show department and model on separate
+  lines so long model names are not ellipsised away, and the Boss /
+  active floor-card sub-lines are near-white instead of faint pale green.
 
 - **Can-it-be-better round 1 (2026-12-25 screenshot review, every tab at
   desktop/mobile × light/dark).** Dark mode: the demo banner's honest

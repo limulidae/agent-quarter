@@ -543,23 +543,25 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
     }
     task.status = 'awaiting_approval';
     const blocked = blockedDraftNames(config, candidates);
-    task.error = blocked
+    const waitingError = blocked
       ? `Nothing was sent. This draft is pretend (demo), and drafts are blocked by default for ${blocked}, so a real draft cannot be written yet. Configure a read-only draftAdapters command or acknowledgeDraftRisk in config.local.json, or give this employee Claude Code or Cursor, then approve again \u2014 a real draft will be written first for your approval.`
       : routingError
         ? `Nothing was sent. This draft is pretend (demo), so it will never be executed as written. Fix the setup first (${routingError}), then approve again \u2014 a real draft will be written first for your approval.`
         : `Demo mode: ${MOCK_DRAFT_WAITING}`;
     if (employee && employee.currentTaskId === null) employee.status = 'waiting';
-    store.state.approvals.unshift({
-      id: newId('approval'),
-      taskId: task.id,
-      status: 'pending',
-      createdAt: new Date().toISOString(),
-      decidedAt: null,
-    });
-    store.audit(
-      'approval.approved',
-      `Approved "${task.title}", but its draft is pretend (demo) and no real draft can be written yet; nothing sent, awaiting a fresh approval`,
-    );
+    // Nothing could be done with this approval, so it is not spent:
+    // the same approval stays pending instead of recording an
+    // "approved" decision plus a fresh pending one on every click,
+    // which made the history read as approved xN with nothing sent.
+    approval.status = 'pending';
+    approval.decidedAt = null;
+    if (task.error !== waitingError) {
+      task.error = waitingError;
+      store.audit(
+        'approval.waiting',
+        `"${task.title}" is still waiting: its draft is pretend (demo) and no real draft can be written yet; nothing sent, approval not spent`,
+      );
+    }
     store.save();
     return task;
   }

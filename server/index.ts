@@ -11,7 +11,15 @@ import { createTask, decideApproval, newId, resolveNeedsVerification, retryAppro
 import { startScheduler } from './scheduler.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError } from './routing.js';
-import { ADAPTER_KINDS, sanitizeImport } from './import.js';
+import { sanitizeImport } from './import.js';
+import {
+  DEPARTMENT_SPEC,
+  EMPLOYEE_SPEC,
+  MODEL_SPEC,
+  ROUTINE_SPEC,
+  TASK_SPEC,
+  parseBody,
+} from './validate.js';
 import { deleteDepartmentCascade, validateReportingLines } from './org.js';
 import {
   applyTemplate,
@@ -259,17 +267,16 @@ app.patch('/api/theme', async (req, reply) => {
 });
 
 app.post('/api/tasks', async (req, reply) => {
-  const body = req.body as {
-    title?: string;
+  const parsed = parseBody(req.body, TASK_SPEC, { required: ['title', 'employeeId'], what: 'a task' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as {
+    title: string;
     prompt?: string;
-    employeeId?: string;
+    employeeId: string;
     outward?: boolean;
     confidential?: boolean;
     modelOverrideId?: string | null;
   };
-  if (!body.title || !body.employeeId) {
-    return reply.code(400).send({ error: 'title and employeeId are required' });
-  }
   try {
     const task = createTask(store, config, {
       title: body.title,
@@ -328,7 +335,9 @@ app.post('/api/tasks/:id/close-without-doing', async (req, reply) => {
 app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
-  const body = req.body as Partial<Employee>;
+  const parsed = parseBody(req.body, EMPLOYEE_SPEC, { partial: true, what: 'an employee' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Employee>;
   if (body.departmentId !== undefined && !store.state.departments.some((d) => d.id === body.departmentId)) {
     return reply.code(400).send({ error: 'That department does not exist.' });
   }
@@ -357,7 +366,11 @@ app.patch('/api/employees/:id', async (req, reply) => {
     'isLead',
     'color',
   ] as const) {
-    if (body[key] !== undefined) Object.assign(employee, { [key]: body[key] });
+    if (body[key] !== undefined) {
+      // A null modelName clears the specific model; store undefined,
+      // not a null the Employee type never promised.
+      Object.assign(employee, { [key]: key === 'modelName' && body[key] === null ? undefined : body[key] });
+    }
   }
   const modelIds = new Set(store.state.models.map((m) => m.id));
   if (body.allowedModelIds) employee.allowedModelIds = body.allowedModelIds.filter((id) => modelIds.has(id));
@@ -374,9 +387,12 @@ app.patch('/api/employees/:id', async (req, reply) => {
 });
 
 app.post('/api/employees', async (req, reply) => {
-  const body = req.body as Partial<Employee>;
-  if (!body.name || !body.departmentId)
-    return reply.code(400).send({ error: 'name and departmentId are required' });
+  const parsed = parseBody(req.body, EMPLOYEE_SPEC, {
+    required: ['name', 'departmentId'],
+    what: 'an employee',
+  });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Employee> & { name: string; departmentId: string };
   if (body.managerId && !store.state.employees.some((e) => e.id === body.managerId)) {
     return reply.code(400).send({ error: 'That manager does not exist.' });
   }
@@ -428,8 +444,9 @@ app.post('/api/employees', async (req, reply) => {
 });
 
 app.post('/api/departments', async (req, reply) => {
-  const body = req.body as Partial<Department>;
-  if (!body.name) return reply.code(400).send({ error: 'name is required' });
+  const parsed = parseBody(req.body, DEPARTMENT_SPEC, { required: ['name'], what: 'a department' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Department> & { name: string };
   const department: Department = {
     id: newId('dept'),
     name: body.name,
@@ -448,7 +465,9 @@ app.post('/api/departments', async (req, reply) => {
 app.patch('/api/departments/:id', async (req, reply) => {
   const department = store.state.departments.find((d) => d.id === (req.params as { id: string }).id);
   if (!department) return reply.code(404).send({ error: 'Department not found' });
-  const body = req.body as Partial<Department>;
+  const parsed = parseBody(req.body, DEPARTMENT_SPEC, { partial: true, what: 'a department' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Department>;
   for (const key of [
     'name',
     'floor',
@@ -785,13 +804,17 @@ app.post('/api/config/import', async (req, reply) => {
 app.patch('/api/models/:id', async (req, reply) => {
   const model = store.state.models.find((m) => m.id === (req.params as { id: string }).id);
   if (!model) return reply.code(404).send({ error: 'Model not found' });
-  const body = req.body as Partial<ModelConfig>;
+  const parsed = parseBody(req.body, MODEL_SPEC, { partial: true, what: 'a model' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<ModelConfig>;
   // Validate the resulting entry before mutating: an internal model must
   // never be cleared back to an empty model name (CLI default fallback may
   // be external), and marking a model internal requires it to be configured.
   const next: ModelConfig = { ...model };
   for (const key of ['name', 'model', 'endpoint', 'apiKeyEnv'] as const) {
-    if (body[key] !== undefined) Object.assign(next, { [key]: body[key] });
+    if (body[key] !== undefined) {
+      Object.assign(next, { [key]: key === 'apiKeyEnv' && body[key] === null ? undefined : body[key] });
+    }
   }
   if (body.internal !== undefined) next.internal = body.internal;
   if (body.adapter !== undefined) next.adapter = body.adapter;
@@ -811,11 +834,9 @@ app.patch('/api/models/:id', async (req, reply) => {
 });
 
 app.post('/api/models', async (req, reply) => {
-  const body = req.body as Partial<ModelConfig>;
-  if (!body.name?.trim()) return reply.code(400).send({ error: 'name is required' });
-  if (!body.adapter || !ADAPTER_KINDS.includes(body.adapter)) {
-    return reply.code(400).send({ error: 'Choose a valid runtime for the model.' });
-  }
+  const parsed = parseBody(req.body, MODEL_SPEC, { required: ['name', 'adapter'], what: 'a model' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<ModelConfig> & { name: string; adapter: ModelConfig['adapter'] };
   const model: ModelConfig = {
     id: newId('model'),
     name: body.name.trim(),
@@ -823,7 +844,7 @@ app.post('/api/models', async (req, reply) => {
     model: body.model ?? '',
     internal: body.internal ?? false,
     endpoint: body.endpoint ?? '',
-    apiKeyEnv: body.apiKeyEnv,
+    apiKeyEnv: body.apiKeyEnv ?? undefined,
   };
   const modelFlagError = modelNameError(model.model);
   if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
@@ -889,7 +910,12 @@ function validateRoutine(body: Partial<Routine>): string | null {
 }
 
 app.post('/api/routines', async (req, reply) => {
-  const body = req.body as Partial<Routine>;
+  const parsed = parseBody(req.body, ROUTINE_SPEC, {
+    required: ['name', 'employeeId', 'cron'],
+    what: 'a routine',
+  });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Routine>;
   const error = validateRoutine(body);
   if (error) return reply.code(400).send({ error });
   const routine: Routine = {
@@ -914,7 +940,11 @@ app.post('/api/routines', async (req, reply) => {
 app.patch('/api/routines/:id', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
   if (!routine) return reply.code(404).send({ error: 'Routine not found' });
-  const body = req.body as Partial<Routine>;
+  const parsed = parseBody(req.body, ROUTINE_SPEC, { partial: true, what: 'a routine' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const body = parsed.value as Partial<Routine>;
+  // Whitelisted fields only: a PATCH must not forge lastRunAt/lastRunMinute
+  // or smuggle extra state in through a wholesale spread.
   const next = { ...routine, ...body, id: routine.id };
   const error = validateRoutine(next);
   if (error) return reply.code(400).send({ error });

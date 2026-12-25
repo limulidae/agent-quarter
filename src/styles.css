@@ -766,9 +766,11 @@ textarea {
   color: #fff;
   cursor: default;
 }
-.boss-card small,
+.boss-card .org-card-main small,
 .boss-card .org-card-main span {
-  color: #d8e4cf;
+  /* Was a pale green at 12px on the dark green: readable in a spec sheet,
+     faint on screen. Near-white keeps the hierarchy without squinting. */
+  color: #eef5e2;
 }
 .org-avatar {
   position: relative;
@@ -958,7 +960,7 @@ button.floor-card.active {
   text-overflow: ellipsis;
 }
 button.floor-card.active .floor-card-meta {
-  color: #d8e4cf;
+  color: #eef5e2;
 }
 .floor-card-dots {
   display: flex;
@@ -3418,9 +3420,9 @@ html[data-theme='dark'] .boss-card {
   border-color: #4f772d;
   color: #ffffff;
 }
-html[data-theme='dark'] .boss-card small,
+html[data-theme='dark'] .boss-card .org-card-main small,
 html[data-theme='dark'] .boss-card .org-card-main span {
-  color: #d8e4cf;
+  color: #eef5e2;
 }
 html[data-theme='dark'] .hidden-reports {
   background: #24331f;

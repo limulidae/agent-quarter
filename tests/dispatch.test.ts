@@ -92,14 +92,22 @@ test('outward task: draft first, approval shows draft, then execute', async () =
   // Mock is tool-less: an outward action can never be marked done (#8),
   // and a pretend draft is never executed as written (#26): since
   // nothing was attempted and no real runtime is available, the task
-  // returns to awaiting_approval with a fresh pending approval and a
-  // message saying a real draft will be written first (#20/#26).
+  // returns to awaiting_approval with the same approval still pending
+  // (not spent: no "approved" record for a click that sent nothing)
+  // and a message saying a real draft will be written first (#20/#26).
   assert.equal(task.status, 'awaiting_approval');
   assert.equal(task.phase, 'draft');
   assert.ok(String(task.error).includes('nothing was actually sent'));
   assert.ok(String(task.error).includes('real draft will be written first'));
   assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
-  assert.ok(store.state.audit.some((a) => a.action === 'approval.approved'));
+  assert.ok(!store.state.approvals.some((a) => a.taskId === task.id && a.status === 'approved'));
+  assert.ok(store.state.audit.some((a) => a.action === 'approval.waiting'));
+  // Clicking approve again while still stuck must not accumulate
+  // approved records or fresh pendings.
+  const approvalsBefore = store.state.approvals.filter((a) => a.taskId === task.id).length;
+  decideApproval(store, config, task.id, true);
+  assert.equal(store.state.approvals.filter((a) => a.taskId === task.id).length, approvalsBefore);
+  assert.equal(task.status, 'awaiting_approval');
 });
 
 test('outward task: rejection ends task without execution', async () => {

@@ -906,7 +906,11 @@ function TaskForm({
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t.taskPlaceholder} />
       <label>
         {t.employee}
-        <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+        <select
+          value={employeeId}
+          title={state.employees.find((e) => e.id === employeeId)?.title}
+          onChange={(e) => setEmployeeId(e.target.value)}
+        >
           {state.employees.map((e) => (
             <option key={e.id} value={e.id}>
               {e.name} · {e.title}
@@ -1376,10 +1380,14 @@ function OrgChart({
                     {employee.isLead && <span className="lead-badge">{t.lead}</span>}
                   </strong>
                   <span>{employee.title}</span>
+                  {/* Department and model on separate lines: joined, a
+                      long model name ("Internal model (OpenCode)") was
+                      ellipsised away on leaf cards. */}
                   <small>
                     <span className="dept-dot" style={{ background: dept?.color ?? '#ccc' }} />
-                    {dept?.name ?? '—'} {dept ? `${dept.floor}F` : ''} · {modelName(employee.defaultModelId)}
+                    {dept?.name ?? '—'} {dept ? `${dept.floor}F` : ''}
                   </small>
+                  <small>{modelName(employee.defaultModelId)}</small>
                 </div>
                 <button
                   className="seat-btn"
