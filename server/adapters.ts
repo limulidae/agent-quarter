@@ -471,7 +471,19 @@ export function resolveDraftPlan(config: AppConfig, model: ModelConfig): DraftPl
   }
   if ((config.draftRiskAcknowledged ?? []).includes(model.adapter)) {
     const base = config.adapters[model.adapter];
-    if (base && base.command) return { kind: 'template', template: base, source: 'acknowledged' };
+    const command = base?.command || DEFAULT_COMMANDS[model.adapter] || '';
+    if (command) {
+      return {
+        kind: 'template',
+        source: 'acknowledged',
+        template: {
+          command,
+          args: base?.args ?? ['-p', '{prompt}', '--model', '{model}'],
+          timeoutMs: base?.timeoutMs ?? 300_000,
+          env: base?.env,
+        },
+      };
+    }
   }
   return {
     kind: 'blocked',

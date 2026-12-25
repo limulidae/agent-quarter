@@ -6,15 +6,24 @@ setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Agent Quarter
 
-if "%PORT%"=="" set PORT=4600
-set URL=http://127.0.0.1:%PORT%
-
 where node >nul 2>nul
 if errorlevel 1 goto :no_node
 for /f "tokens=1 delims=." %%v in ('node -p "process.versions.node"') do set NODE_MAJOR=%%v
 if %NODE_MAJOR% LSS 20 goto :old_node
 where npm >nul 2>nul
 if errorlevel 1 goto :no_npm
+
+rem PORT / AQ_TOKEN may live in .env next to this script (#64): the
+rem server reads .env too, so the browser must open the same port -
+rem and carry the token - or the page loads with no data. Shell values
+rem win, empty values mean "not set", and an invalid PORT falls back
+rem to 4600 instead of a random port nobody opens. The token is only
+rem ever handled URL-encoded here; the server reads the raw value.
+for /f "tokens=1,* delims==" %%a in ('node -e "const fs=require('fs');let e={};try{for(const l of fs.readFileSync('.env','utf8').split(/\r?\n/)){const m=/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(l);if(!m)continue;let v=m[2].trim();const q=(v.startsWith('\"')&&v.endsWith('\"')&&v.length>=2)||(v.startsWith(String.fromCharCode(39))&&v.endsWith(String.fromCharCode(39))&&v.length>=2);v=q?v.slice(1,-1):v.replace(/\s+#.*$/,'').trim();if(v&&!(m[1]in e))e[m[1]]=v;}}catch{}const port=Number(process.env.PORT||e.PORT);console.log('PORT='+((Number.isInteger(port)&&port>=1&&port<=65535)?port:4600));console.log('TOKENQ='+encodeURIComponent(process.env.AQ_TOKEN||e.AQ_TOKEN||'').replace(/'/g,'%27'));"') do set %%a=%%b
+if "%PORT%"=="" set PORT=4600
+set URL=http://127.0.0.1:%PORT%
+set OPEN_URL=%URL%
+if not "%TOKENQ%"=="" set OPEN_URL=%URL%/?token=%TOKENQ%
 
 rem Rebuild when the source changed since the last successful build (e.g.
 rem after git pull / downloading a newer ZIP), reinstall when dependencies
@@ -64,7 +73,7 @@ echo.
 rem Open the browser once the server answers (background PowerShell helper).
 rem AQ_NO_OPEN=1 (used by CI) skips the browser and the failure pause.
 if "%AQ_NO_OPEN%"=="1" goto :serve
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; Start-Process $u; break } catch { Start-Sleep -Milliseconds 500 } }"
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; $open='%OPEN_URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; Start-Process $open; break } catch { Start-Sleep -Milliseconds 500 } }"
 :serve
 node dist-server\server\index.js
 if errorlevel 1 goto :server_failed

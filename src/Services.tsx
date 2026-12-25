@@ -100,7 +100,9 @@ export function AccountLines({
   locale: Locale;
 }) {
   const account = info?.account;
-  if (!info?.installed) return null;
+  // #60: account facts exist only for added services; a merely
+  // detected program shows "installed — not added yet" and Add.
+  if (!info?.installed || !isJoinedStatus(info.status)) return null;
   const fmtDate = (iso?: string) =>
     iso ? new Date(iso).toLocaleDateString(locale === 'zh-TW' ? 'zh-TW' : 'en-US') : '';
   return (
@@ -302,7 +304,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
       {info?.version && <p className="tile-meta">{info.version}</p>}
       {def.kind === 'cli' && <AccountLines info={info} t={t} locale={locale} />}
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
-      {(joined || info?.installed) && <ModelsLine info={info} t={t} locale={locale} onReport={onReport} />}
+      {joined && <ModelsLine info={info} t={t} locale={locale} onReport={onReport} />}
       {def.outwardNeedsSetup && <p className="tile-meta">{t.svcOutwardNote}</p>}
       {def.kind === 'demo' && joined && <p className="tile-meta">{t.svcDemoNote}</p>}
       <button type="button" className="link svc-users" onClick={() => setShowUsers(!showUsers)}>

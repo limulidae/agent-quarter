@@ -6,6 +6,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **A specific model name stays with its own service (#58/#59).**
+  Switching an employee's brain (form, quick switch, disconnecting a
+  service, picking a new default brain, legacy import remap) used to
+  carry e.g. a Cursor model name onto Claude Code, and routing
+  applied it to whatever candidate happened to be first. The name is
+  now cleared on every brain move and applied only to the brain it
+  was picked for. The employee form's specific-model field is always
+  a text input — services with no model list (Claude Code, Gemini
+  CLI) no longer show a dropdown containing only "Service default"
+  while the hint says to type; a known list is offered as suggestions.
+- **Opening the AI service page no longer runs programs you never
+  added (#60).** Account/model/version probing now happens only for
+  added services (or when you press Add/Test/Refresh), all services
+  probe in parallel, and known account/model data answers immediately
+  while stale data refreshes in the background. A detected-but-not-
+  added program still shows as installed with its Add button.
+- **The approval button stops promising a real draft it cannot write
+  (#62).** In demo mode it now offers "Turn demo off" / "Add an AI
+  service first", and when every brain the employee can use is mock
+  or draft-blocked (Antigravity/Gemini/OpenCode without local draft
+  config) it says so and leads to the AI service page. "Approve —
+  write a real draft first" appears only when that will happen.
+- **Per-floor theme colors can be cleared (#63).** A theme patch
+  carrying `floorOverrides` replaces the whole map, so presets and
+  the floor-color picker (which send `{}`) actually clear them.
+- **Start files honour `.env` `PORT`/`AQ_TOKEN` (#64).**
+  `start.sh`/`start.command`/`start.bat` read both from `.env` (shell
+  wins), open the browser at that port with `?token=` attached, and
+  an empty or invalid `PORT` falls back to 4600 instead of a random
+  port. `.env` parsing treats empty values as unset and strips
+  inline comments after unquoted values. Opening the page without
+  the token now shows a paste-the-token gate instead of an empty
+  office. Windows start file remains unverified on a real Windows
+  machine.
+- **The app can no longer save a company its own backup refuses
+  (#65).** Department/employee/brain/routine counts are capped on
+  create at the same limits restore enforces, the floor field is
+  1–99 with empty no longer becoming floor 0, and restoring an older
+  out-of-range backup clamps floors and truncates over-long fields,
+  naming every adjustment in the result instead of refusing the
+  whole file.
+- **Tests no longer start a real Claude Code session (#61).** The
+  missing-CLI test points at a nonexistent `claude` path and always
+  asserts the full friendly message.
+
 ### Security
 
 - **Org/task routes now check JSON types like imports do.** The live

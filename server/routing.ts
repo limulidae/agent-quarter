@@ -36,6 +36,23 @@ export function modelNameError(model: string): string | null {
   return null;
 }
 
+/**
+ * Move an employee to another brain. A specific model name belongs to
+ * the service it was picked from (#58), so changing the default brain
+ * always clears it — otherwise e.g. a Cursor-only model name would be
+ * sent to Claude Code after the move.
+ */
+export function moveEmployeeToBrain(employee: Employee, defaultModelId: string): void {
+  if (employee.defaultModelId !== defaultModelId) employee.modelName = undefined;
+  employee.defaultModelId = defaultModelId;
+}
+
+function withSpecificModel(employee: Employee, model: ModelConfig): ModelConfig {
+  const specific = employee.modelName?.trim();
+  if (!specific || model.id !== employee.defaultModelId) return model;
+  return { ...model, model: specific, name: `${model.name} · ${specific}` };
+}
+
 export interface RoutingResult {
   /** Ordered candidates to try: override/default first, then fallbacks. */
   candidates: ModelConfig[];
@@ -88,13 +105,14 @@ export function resolveCandidates(
     const rest = [employee.defaultModelId, ...employee.fallbackModelIds]
       .map((id) => byId.get(id))
       .filter((m): m is ModelConfig => !!m && m.id !== override.id && !violation(m))
+      .map((m) => withSpecificModel(employee, m))
       // A real override must never silently degrade to mock via the default;
       // mock is only a fallback when explicitly listed in fallbackModelIds.
       .filter(
         (m) =>
           m.adapter !== 'mock' || override.adapter === 'mock' || employee.fallbackModelIds.includes(m.id),
       );
-    return { candidates: [override, ...rest], error: null };
+    return { candidates: [withSpecificModel(employee, override), ...rest], error: null };
   }
 
   const ordered = [employee.defaultModelId, ...employee.fallbackModelIds]
@@ -102,11 +120,10 @@ export function resolveCandidates(
     .filter((m): m is ModelConfig => !!m)
     // Per-employee specific model (e.g. Grok via Cursor): clone the
     // default brain with that model name; fallbacks keep their own.
-    .map((m, i) =>
-      i === 0 && employee.modelName?.trim()
-        ? { ...m, model: employee.modelName.trim(), name: `${m.name} · ${employee.modelName.trim()}` }
-        : m,
-    );
+    // Matched by brain id, not list position (#58): when the default
+    // brain is missing from the catalog, the first fallback must not
+    // inherit a model name that belongs to another service.
+    .map((m) => withSpecificModel(employee, m));
   const candidates = ordered.filter((m) => !violation(m));
   if (candidates.length === 0) {
     const first = ordered[0];

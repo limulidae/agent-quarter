@@ -3,6 +3,11 @@ export type Locale = 'en' | 'zh-TW';
 const en = {
   loading: 'Loading Agent Quarter…',
   connectError: 'Cannot reach the local server',
+  tokenTitle: 'This office needs its access token',
+  tokenHint:
+    'AQ_TOKEN is set for this server. Paste the token to open the office — it stays in this browser tab only.',
+  tokenPlaceholder: 'Paste AQ_TOKEN',
+  tokenSubmit: 'Open office',
   subtitle: (depts: number, floors: number, employees: number) =>
     `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
@@ -66,6 +71,8 @@ const en = {
   draftBy: 'Draft by',
   approveDraft: 'Approve draft & execute',
   approveMockDraft: 'Approve — write a real draft first',
+  approveMockAddService: 'Add an AI service first',
+  approveMockBlocked: 'Drafts are blocked for this service — add Claude Code or Cursor',
   approveAgain: 'Approve again',
   approveAgainHint:
     'First check whether the action already happened. If it did, mark it done; if you no longer want it, close it; only approve again if it did not happen.',
@@ -137,6 +144,8 @@ const en = {
     `Employees who used the old "${from}" brain now use "${to}" (the old entry had no service behind it).`,
   importedDemotedInternal: (names: string) =>
     `For safety, the "internal" mark was not trusted from the backup for: ${names}. Confidential work will not use them until you mark them internal yourself.`,
+  importedAdjusted: (items: string) => `Some values were adjusted to fit the limits: ${items}.`,
+  floorRangeHint: 'Floor must be a whole number from 1 to 99.',
   statusIdle: 'Idle',
   statusWorking: 'Working',
   statusWaiting: 'Awaiting approval',
@@ -415,9 +424,9 @@ const en = {
   svcModelsMissing: (name: string, model: string, suggestions: string) =>
     `${name}'s model “${model}” is no longer offered by this account. It stays as set — nothing was swapped.${suggestions ? ` Closest now: ${suggestions}.` : ''}`,
   empModelName: 'Specific model (optional)',
-  empModelNameHint: 'Search the models this service offers, e.g. Grok or Codex. Blank uses its default.',
-  empModelSearch: 'Search models…',
-  empModelDefault: 'Service default',
+  empModelNameHint:
+    'Pick a suggestion or type any model name this service offers, e.g. Grok or Codex. Blank uses its default.',
+  empModelTypePlaceholder: 'Type a model name (blank = default)',
   empModelNone: 'No model list from this service — type a model name or leave blank',
   empModelMissing: (model: string) =>
     `“${model}” is no longer in this account's model list. It stays as set until you pick another.`,
@@ -506,6 +515,10 @@ export type Messages = typeof en;
 const zh: Messages = {
   loading: 'Agent Quarter 載入中…',
   connectError: '連不到本機 server',
+  tokenTitle: '這個辦公室需要存取 token',
+  tokenHint: '這個 server 設定了 AQ_TOKEN。貼上 token 就能打開辦公室——它只留在這個瀏覽器分頁。',
+  tokenPlaceholder: '貼上 AQ_TOKEN',
+  tokenSubmit: '打開辦公室',
   subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
   tabOrg: '組織圖',
@@ -566,6 +579,8 @@ const zh: Messages = {
   draftBy: '草稿作者',
   approveDraft: '批准草稿並執行',
   approveMockDraft: '批准——先寫一份真的草稿',
+  approveMockAddService: '先加入一個 AI 服務',
+  approveMockBlocked: '這個服務的草稿被擋下——先加入 Claude Code 或 Cursor',
   approveAgain: '重新批准',
   approveAgainHint:
     '先確認動作是不是已經發生了。如果已經發生，標記完成；如果不想做了，直接關閉；只有確定沒發生時才重新批准。',
@@ -636,6 +651,8 @@ const zh: Messages = {
     `原本使用舊大腦「${from}」的員工已改用「${to}」（舊條目背後沒有服務）。`,
   importedDemotedInternal: (names: string) =>
     `為了安全，備份裡的「內部」標記不直接採信，以下已移除：${names}。在你親自標記為內部之前，機密工作不會使用它們。`,
+  importedAdjusted: (items: string) => `有些值已調整到符合上限：${items}。`,
+  floorRangeHint: '樓層要是 1 到 99 的整數。',
   statusIdle: '閒置',
   statusWorking: '工作中',
   statusWaiting: '等批准',
@@ -904,9 +921,9 @@ const zh: Messages = {
   svcModelsMissing: (name, model, suggestions) =>
     `${name} 選的 model「${model}」已不在這個帳號的清單裡。設定保持原樣，沒有被偷換。${suggestions ? `目前最接近：${suggestions}。` : ''}`,
   empModelName: '指定 model（可選）',
-  empModelNameHint: '搜尋這個服務提供的 model，例如 Grok 或 Codex。留空用它的預設。',
-  empModelSearch: '搜尋 model…',
-  empModelDefault: '服務預設',
+  empModelNameHint:
+    '可以選建議清單，也可以手打這個服務提供的任何 model 名稱，例如 Grok 或 Codex。留空用它的預設。',
+  empModelTypePlaceholder: '手打 model 名稱（留空＝預設）',
   empModelNone: '這個服務沒有提供 model 清單——可手打名稱或留空',
   empModelMissing: (model) => `「${model}」已不在這個帳號的 model 清單裡。設定保持原樣，等你自己換。`,
   empModelTryInstead: '可以改選：',

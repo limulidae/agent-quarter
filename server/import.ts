@@ -30,10 +30,12 @@ export const ADAPTER_KINDS: AdapterKind[] = [
   'openai-compatible',
 ];
 
-const MAX_DEPARTMENTS = 200;
-const MAX_EMPLOYEES = 2000;
-const MAX_MODELS = 500;
-const MAX_ROUTINES = 500;
+// The same caps the create routes enforce (#65), so anything the app
+// itself saved can always be exported and restored.
+export const MAX_DEPARTMENTS = 200;
+export const MAX_EMPLOYEES = 2000;
+export const MAX_MODELS = 500;
+export const MAX_ROUTINES = 500;
 
 /** Ids become path fragments (per-employee workspace dirs), so no separators. */
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
@@ -46,6 +48,13 @@ export interface SanitizedImport {
   routines: Routine[] | undefined;
   /** Model names whose claimed internal mark was not trusted here. */
   demotedInternalModels: string[];
+  /**
+   * Fields clamped/truncated to fit the limits instead of refusing
+   * the whole backup (#65), named so the user sees what changed.
+   * Only safe adjustments land here; wrong types, duplicate ids,
+   * flag-shaped model names, and count overflows still refuse.
+   */
+  adjustments: string[];
 }
 
 type Result = { error: string } | SanitizedImport;
@@ -54,15 +63,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function str(
+function clampStr(
   value: unknown,
   field: string,
   max: number,
+  adjustments: string[],
   fallback?: string,
 ): { value: string } | { error: string } {
   if (value === undefined && fallback !== undefined) return { value: fallback };
   if (typeof value !== 'string') return { error: `${field} must be text` };
-  if (value.length > max) return { error: `${field} is too long (max ${max} characters)` };
+  if (value.length > max) {
+    adjustments.push(`${field} shortened to ${max} characters`);
+    return { value: value.slice(0, max) };
+  }
   return { value };
 }
 
@@ -79,12 +92,18 @@ function idOf(value: unknown, kind: string): { value: string } | { error: string
   return { value };
 }
 
-function stringList(value: unknown, field: string): { value: string[] } | { error: string } {
+function stringList(
+  value: unknown,
+  field: string,
+  adjustments: string[],
+): { value: string[] } | { error: string } {
   if (value === undefined) return { value: [] };
-  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string' || v.length > 100)) {
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) {
     return { error: `${field} must be a list of ids` };
   }
-  return { value: [...new Set(value as string[])] };
+  const kept = (value as string[]).filter((v) => v.length <= 100);
+  if (kept.length !== value.length) adjustments.push(`${field}: over-long ids dropped`);
+  return { value: [...new Set(kept)] };
 }
 
 function checkDuplicates(ids: string[], kind: string): string | null {
@@ -110,21 +129,32 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
     return { error: `too many routines (max ${MAX_ROUTINES})` };
   }
 
+  const adjustments: string[] = [];
   const outDepartments: Department[] = [];
   for (const raw of departments) {
     if (!isRecord(raw)) return { error: 'every department must be an object' };
     const id = idOf(raw.id, 'department');
     if ('error' in id) return id;
-    const name = str(raw.name, `department ${id.value} name`, 200);
+    const name = clampStr(raw.name, `department ${id.value} name`, 200, adjustments);
     if ('error' in name) return name;
     if (!name.value.trim()) return { error: `department ${id.value} needs a name` };
-    const floor = raw.floor === undefined ? 1 : raw.floor;
-    if (typeof floor !== 'number' || !Number.isInteger(floor) || floor < 1 || floor > 99) {
+    const rawFloor = raw.floor === undefined ? 1 : raw.floor;
+    if (typeof rawFloor !== 'number' || !Number.isFinite(rawFloor)) {
       return { error: `department "${name.value}" floor must be a whole number from 1 to 99` };
     }
-    const color = str(raw.color, `department "${name.value}" color`, 32, '#577590');
+    const floor = Math.min(99, Math.max(1, Math.round(rawFloor)));
+    if (floor !== rawFloor) {
+      adjustments.push(`department "${name.value}" floor ${rawFloor} adjusted to ${floor}`);
+    }
+    const color = clampStr(raw.color, `department "${name.value}" color`, 32, adjustments, '#577590');
     if ('error' in color) return color;
-    const description = str(raw.description, `department "${name.value}" description`, 2000, '');
+    const description = clampStr(
+      raw.description,
+      `department "${name.value}" description`,
+      2000,
+      adjustments,
+      '',
+    );
     if ('error' in description) return description;
     const confidential = bool(
       raw.confidentialOnlyInternal,
@@ -163,13 +193,13 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
     if (!isRecord(raw)) return { error: 'every model must be an object' };
     const id = idOf(raw.id, 'model');
     if ('error' in id) return id;
-    const name = str(raw.name, `model ${id.value} name`, 200);
+    const name = clampStr(raw.name, `model ${id.value} name`, 200, adjustments);
     if ('error' in name) return name;
     if (!name.value.trim()) return { error: `model ${id.value} needs a name` };
     if (!ADAPTER_KINDS.includes(raw.adapter as AdapterKind)) {
       return { error: `model "${name.value}" has an unknown runtime: ${JSON.stringify(raw.adapter)}` };
     }
-    const model = str(raw.model, `model "${name.value}" model name`, 200, '');
+    const model = clampStr(raw.model, `model "${name.value}" model name`, 200, adjustments, '');
     if ('error' in model) return model;
     const nameError = modelNameError(model.value);
     if (nameError) return { error: `model "${name.value}": ${nameError}` };
@@ -202,38 +232,52 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
     if (!isRecord(raw)) return { error: 'every employee must be an object' };
     const id = idOf(raw.id, 'employee');
     if ('error' in id) return id;
-    const name = str(raw.name, `employee ${id.value} name`, 200);
+    const name = clampStr(raw.name, `employee ${id.value} name`, 200, adjustments);
     if ('error' in name) return name;
     if (!name.value.trim()) return { error: `employee ${id.value} needs a name` };
-    const title = str(raw.title, `employee "${name.value}" title`, 200, 'Specialist');
+    const title = clampStr(raw.title, `employee "${name.value}" title`, 200, adjustments, 'Specialist');
     if ('error' in title) return title;
-    const departmentId = str(raw.departmentId, `employee "${name.value}" departmentId`, 100);
+    const departmentId = clampStr(
+      raw.departmentId,
+      `employee "${name.value}" departmentId`,
+      100,
+      adjustments,
+    );
     if ('error' in departmentId) return departmentId;
     let managerId: string | null = null;
     if (raw.managerId !== undefined && raw.managerId !== null) {
-      const manager = str(raw.managerId, `employee "${name.value}" managerId`, 100);
+      const manager = clampStr(raw.managerId, `employee "${name.value}" managerId`, 100, adjustments);
       if ('error' in manager) return manager;
       managerId = manager.value;
     }
     const isLead = bool(raw.isLead, `employee "${name.value}" isLead`);
     if ('error' in isLead) return isLead;
-    const defaultModelId = str(raw.defaultModelId, `employee "${name.value}" defaultModelId`, 100);
+    const defaultModelId = clampStr(
+      raw.defaultModelId,
+      `employee "${name.value}" defaultModelId`,
+      100,
+      adjustments,
+    );
     if ('error' in defaultModelId) return defaultModelId;
     let modelName: string | undefined;
     if (raw.modelName !== undefined && raw.modelName !== null && raw.modelName !== '') {
-      const specific = str(raw.modelName, `employee "${name.value}" modelName`, 200);
+      const specific = clampStr(raw.modelName, `employee "${name.value}" modelName`, 200, adjustments);
       if ('error' in specific) return specific;
       const nameError = modelNameError(specific.value);
       if (nameError) return { error: `employee "${name.value}": ${nameError}` };
       modelName = specific.value.trim() || undefined;
     }
-    const allowed = stringList(raw.allowedModelIds, `employee "${name.value}" allowedModelIds`);
+    const allowed = stringList(raw.allowedModelIds, `employee "${name.value}" allowedModelIds`, adjustments);
     if ('error' in allowed) return allowed;
-    const fallback = stringList(raw.fallbackModelIds, `employee "${name.value}" fallbackModelIds`);
+    const fallback = stringList(
+      raw.fallbackModelIds,
+      `employee "${name.value}" fallbackModelIds`,
+      adjustments,
+    );
     if ('error' in fallback) return fallback;
-    const workspace = str(raw.workspace, `employee "${name.value}" workspace`, 1000, '');
+    const workspace = clampStr(raw.workspace, `employee "${name.value}" workspace`, 1000, adjustments, '');
     if ('error' in workspace) return workspace;
-    const color = str(raw.color, `employee "${name.value}" color`, 32, '#577590');
+    const color = clampStr(raw.color, `employee "${name.value}" color`, 32, adjustments, '#577590');
     if ('error' in color) return color;
     outEmployees.push({
       id: id.value,
@@ -265,16 +309,16 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
       if (!isRecord(raw)) return { error: 'every routine must be an object' };
       const id = idOf(raw.id, 'routine');
       if ('error' in id) return id;
-      const name = str(raw.name, `routine ${id.value} name`, 200);
+      const name = clampStr(raw.name, `routine ${id.value} name`, 200, adjustments);
       if ('error' in name) return name;
       if (!name.value.trim()) return { error: `routine ${id.value} needs a name` };
-      const cron = str(raw.cron, `routine "${name.value}" cron`, 100);
+      const cron = clampStr(raw.cron, `routine "${name.value}" cron`, 100, adjustments);
       if ('error' in cron) return cron;
-      const employeeId = str(raw.employeeId, `routine "${name.value}" employeeId`, 100);
+      const employeeId = clampStr(raw.employeeId, `routine "${name.value}" employeeId`, 100, adjustments);
       if ('error' in employeeId) return employeeId;
-      const title = str(raw.title, `routine "${name.value}" title`, 500, name.value);
+      const title = clampStr(raw.title, `routine "${name.value}" title`, 500, adjustments, name.value);
       if ('error' in title) return title;
-      const prompt = str(raw.prompt, `routine "${name.value}" prompt`, 20000, '');
+      const prompt = clampStr(raw.prompt, `routine "${name.value}" prompt`, 20000, adjustments, '');
       if ('error' in prompt) return prompt;
       const outward = bool(raw.outward, `routine "${name.value}" outward`);
       if ('error' in outward) return outward;
@@ -309,5 +353,6 @@ export function sanitizeImport(body: unknown, trustedInternalIds: Set<string>): 
     models: outModels,
     routines: outRoutines,
     demotedInternalModels,
+    adjustments,
   };
 }

@@ -146,7 +146,7 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 **本機設定**：複製 `config.example.json` 為 `config.local.json`（已 gitignore）改 CLI 指令、工作目錄允許清單（`workspaces`，員工工作目錄必須在清單內）。設定精靈的 API key 只存在這個檔案的 `setup` 區段（永不 commit）；其他金鑰放環境變數，model 目錄只記環境變數名稱。`.env.example` 有範例。**不要把金鑰、公司 endpoint commit 進 repo。**
 
-可選的本機存取 token：設定環境變數 `AQ_TOKEN`，之後 API 需要 `Authorization: Bearer <token>`，瀏覽器用 `http://127.0.0.1:4600/?token=<token>` 開。
+可選的本機存取 token：在 shell 或 start 檔案旁的 `.env` 設定 `AQ_TOKEN`，之後 API 需要 `Authorization: Bearer <token>`。start 檔案會從 `.env` 讀 `PORT` 與 `AQ_TOKEN`（shell 的值優先、空值視為未設定、`PORT` 無效時退回 4600），並用正確的 port 加上 `?token=<token>` 開瀏覽器。如果沒帶 token 打開頁面，會請你貼上 token，而不是一直載入。幫員工填的指定 model 名稱屬於該員工大腦的服務：換大腦會清空它；沒有 model 清單的服務（Claude Code、Gemini CLI）可以直接手打名稱。
 
 **跨站保護**：所有 `/api/*` 路由（含 WebSocket 升級）都檢查 `Host` 與 `Origin`。Host 必須是 `localhost`／`127.0.0.1`／`[::1]`；瀏覽器送來的 `Origin` 必須是 server port 上的本機來源（Vite dev 的 5173 僅在 `AQ_DEV=1` 時允許）。就算沒設 token，惡意網頁也無法透過你的瀏覽器讀任務或替你批准。額外 host／origin 可在 `config.local.json` 的 `allowedHosts`／`allowedOrigins` 放行。
 

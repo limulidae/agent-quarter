@@ -224,11 +224,16 @@ export function validateTheme(
   if (raw.floorOverrides !== undefined) {
     if (typeof raw.floorOverrides !== 'object' || raw.floorOverrides === null)
       return { error: 'Theme floorOverrides must be an object.' };
+    // A patch carrying floorOverrides replaces the whole map (#63):
+    // merging key-by-key made per-floor colors impossible to clear,
+    // because presets and the floor-color picker send {} to clear them.
+    const next: Record<string, string> = {};
     for (const [floor, color] of Object.entries(raw.floorOverrides as Record<string, unknown>)) {
       if (!/^\d{1,2}$/.test(floor) || !isHex(color))
         return { error: 'Theme floorOverrides must map floor numbers to #rrggbb colors.' };
-      theme.floorOverrides[floor] = color;
+      next[floor] = color;
     }
+    theme.floorOverrides = next;
   }
   return { theme };
 }

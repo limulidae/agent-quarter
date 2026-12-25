@@ -34,6 +34,8 @@ import {
 } from './setup.js';
 import type { Store } from './store.js';
 import { childEnv } from './adapters.js';
+import { moveEmployeeToBrain } from './routing.js';
+import { MAX_MODELS } from './import.js';
 
 /**
  * Many AI services at once. The user may connect every subscription they
@@ -357,6 +359,7 @@ export function parseApiModelList(payload: unknown): AvailableModel[] {
 }
 
 const accountCache = new Map<string, { at: number; account?: CliAccountInfo }>();
+const accountInFlight = new Map<string, Promise<{ account?: CliAccountInfo }>>();
 
 /**
  * Ask a CLI who is signed in. Verified commands (from each CLI's --help,
@@ -374,6 +377,22 @@ export async function probeCliAccount(
   const key = `${serviceId}:${commandPath}`;
   const cached = accountCache.get(key);
   if (cached && Date.now() - cached.at < 60_000) return cached;
+  const inFlight = accountInFlight.get(key);
+  if (inFlight) return inFlight;
+  const run = probeCliAccountNow(serviceId, commandPath, key);
+  accountInFlight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    accountInFlight.delete(key);
+  }
+}
+
+async function probeCliAccountNow(
+  serviceId: ServiceId,
+  commandPath: string,
+  key: string,
+): Promise<{ account?: CliAccountInfo }> {
   let result: { account?: CliAccountInfo } = {};
   try {
     if (serviceId === 'claude-code') {
@@ -584,17 +603,28 @@ async function attachModels(
   def: ServiceDef,
   info: ServiceInfo,
   probe: boolean,
+  joined: boolean,
 ): Promise<void> {
   info.modelsSupported = modelsSupported(def);
-  if (!info.modelsSupported) return;
+  // #60: opening the AI service page must not run account/model
+  // commands on programs the user never added. A detected-but-not-
+  // added program shows as installed with an Add button; probing
+  // starts when it is added (or Test/Refresh is pressed).
+  if (!info.modelsSupported || !joined) return;
   let result: ModelListResult;
   if (def.kind === 'cli') {
-    // CLI probes are local and spend no quota: status checks keep the
-    // list fresh within the TTL, exactly like account probing.
-    result =
-      probe && info.installed
-        ? await refreshServiceModels(config, def.id)
-        : cachedResult(def, modelCache.get(def.id), Date.now());
+    const cached = modelCache.get(def.id);
+    if (probe && info.installed && cached) {
+      // Known list answers immediately; a stale one refreshes in the
+      // background instead of blocking the page on a slow CLI (#60).
+      result = cachedResult(def, cached, Date.now());
+      if (result.stale) void refreshServiceModels(config, def.id);
+    } else {
+      result =
+        probe && info.installed
+          ? await refreshServiceModels(config, def.id)
+          : cachedResult(def, cached, Date.now());
+    }
   } else {
     // API lists are fetched only on Refresh / picker open / connect —
     // a status check must not spend a network call with the user's key.
@@ -626,13 +656,58 @@ async function attachModels(
 }
 
 const versionCache = new Map<string, { at: number; version?: string }>();
+const versionInFlight = new Map<string, Promise<string | undefined>>();
 
 async function cliVersion(commandPath: string): Promise<string | undefined> {
   const cached = versionCache.get(commandPath);
   if (cached && Date.now() - cached.at < 60_000) return cached.version;
-  const probed = await probeVersion(commandPath);
-  versionCache.set(commandPath, { at: Date.now(), version: probed.version });
-  return probed.version;
+  const inFlight = versionInFlight.get(commandPath);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const probed = await probeVersion(commandPath);
+    versionCache.set(commandPath, { at: Date.now(), version: probed.version });
+    return probed.version;
+  })();
+  versionInFlight.set(commandPath, run);
+  try {
+    return await run;
+  } finally {
+    versionInFlight.delete(commandPath);
+  }
+}
+
+/**
+ * Version/account for the status page (#60): a known value answers
+ * immediately and refreshes in the background when stale, so one slow
+ * CLI cannot block the page. Only a never-probed (just added) service
+ * waits for its first probe.
+ */
+async function cliVersionForStatus(commandPath: string): Promise<string | undefined> {
+  const cached = versionCache.get(commandPath);
+  if (cached) {
+    if (Date.now() - cached.at >= 60_000) void cliVersion(commandPath);
+    return cached.version;
+  }
+  return cliVersion(commandPath);
+}
+
+async function cliAccountForStatus(
+  serviceId: ServiceId,
+  commandPath: string,
+): Promise<CliAccountInfo | undefined> {
+  const cached = accountCache.get(`${serviceId}:${commandPath}`);
+  if (cached) {
+    if (Date.now() - cached.at >= 60_000) void probeCliAccount(serviceId, commandPath);
+    return cached.account;
+  }
+  return (await probeCliAccount(serviceId, commandPath)).account;
+}
+
+/** Added by the user (or a legacy setup for the same service). */
+export function isServiceJoined(config: AppConfig, id: string): boolean {
+  const def = serviceDef(id);
+  if (!def) return false;
+  return isJoined(config.services?.[def.id]) || legacyServiceId(config) === def.id;
 }
 
 /** Legacy single-setup choice mapped onto the service it corresponds to. */
@@ -668,65 +743,75 @@ export async function serviceStatuses(
 ): Promise<ServicesReport> {
   const legacy = legacyServiceId(config);
   const defaultBrain = defaultBrainModelId(config, state);
-  const services: ServiceInfo[] = [];
-  for (const def of SERVICES) {
-    const connection = config.services?.[def.id];
-    const info: ServiceInfo = {
-      id: def.id,
-      status: 'not-joined',
-      modelId: def.modelId,
-      isDefaultBrain: defaultBrain === def.modelId,
-      modelsSupported: modelsSupported(def),
-    };
-    if (def.kind === 'demo') {
-      info.status = isDemoMode(config) ? 'demo' : 'not-joined';
-    } else if (def.kind === 'cli') {
-      const found = findOnPath(cliCommandFor(config, def));
-      info.installed = Boolean(found);
-      if (found && opts.probe !== false) {
-        info.version = await cliVersion(found);
-        const probed = await probeCliAccount(def.id, found);
-        info.account = probed.account;
+  // Every service in parallel (#60): one slow CLI must not queue the
+  // whole page behind it.
+  const services = await Promise.all(
+    SERVICES.map(async (def): Promise<ServiceInfo> => {
+      const connection = config.services?.[def.id];
+      const info: ServiceInfo = {
+        id: def.id,
+        status: 'not-joined',
+        modelId: def.modelId,
+        isDefaultBrain: defaultBrain === def.modelId,
+        modelsSupported: modelsSupported(def),
+      };
+      let joined = false;
+      if (def.kind === 'demo') {
+        info.status = isDemoMode(config) ? 'demo' : 'not-joined';
+      } else if (def.kind === 'cli') {
+        joined = isJoined(connection) || legacy === def.id;
+        const found = findOnPath(cliCommandFor(config, def));
+        info.installed = Boolean(found);
+        // #60: never run a program the user has not added. Detection is
+        // a PATH lookup only; version/account/model probing starts on
+        // Add (or Test/Refresh, which the user pressed explicitly).
+        if (found && joined && opts.probe !== false) {
+          [info.version, info.account] = await Promise.all([
+            cliVersionForStatus(found),
+            cliAccountForStatus(def.id, found),
+          ]);
+        }
+        info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
+        info.internal =
+          state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
+        // Legacy single-setup and seed brains never prove anything: at most
+        // "joined, sign-in unverified". Verified needs a real task.
+        if (joined) {
+          // An auth probe proving sign-in is verification too; a probe
+          // proving signed-OUT demotes a stale verified mark.
+          info.status =
+            info.account?.signedIn === false
+              ? 'joined-unverified'
+              : connection?.verifiedAt || info.account?.signedIn
+                ? 'verified'
+                : 'joined-unverified';
+        } else info.status = found ? 'installed' : 'not-installed';
+      } else {
+        const legacyHere = legacy === def.id ? config.setup : null;
+        const key = connection?.apiKey ?? legacyHere?.apiKey;
+        info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
+        info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
+        info.internal =
+          state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
+        if (key) info.keyMasked = maskKey(key);
+        joined = isJoined(connection) || Boolean(legacyHere);
+        if (joined) {
+          const fp = credentialFingerprint(key ?? '', info.baseUrl ?? '', info.model ?? '');
+          const failedHere =
+            connection?.testFailedAt && connection.testFailedFingerprint === fp
+              ? connection.testFailedAt
+              : null;
+          const verifiedHere =
+            connection?.verifiedAt && connection.verifiedFingerprint === fp ? connection.verifiedAt : null;
+          if (failedHere && (!verifiedHere || failedHere > verifiedHere)) info.status = 'test-failed';
+          else if (verifiedHere) info.status = 'verified';
+          else info.status = 'joined-unverified';
+        }
       }
-      info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
-      info.internal =
-        state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
-      // Legacy single-setup and seed brains never prove anything: at most
-      // "joined, sign-in unverified". Verified needs a real task.
-      if (isJoined(connection) || legacy === def.id) {
-        // An auth probe proving sign-in is verification too; a probe
-        // proving signed-OUT demotes a stale verified mark.
-        info.status =
-          info.account?.signedIn === false
-            ? 'joined-unverified'
-            : connection?.verifiedAt || info.account?.signedIn
-              ? 'verified'
-              : 'joined-unverified';
-      } else info.status = found ? 'installed' : 'not-installed';
-    } else {
-      const legacyHere = legacy === def.id ? config.setup : null;
-      const key = connection?.apiKey ?? legacyHere?.apiKey;
-      info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
-      info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
-      info.internal =
-        state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
-      if (key) info.keyMasked = maskKey(key);
-      if (isJoined(connection) || legacyHere) {
-        const fp = credentialFingerprint(key ?? '', info.baseUrl ?? '', info.model ?? '');
-        const failedHere =
-          connection?.testFailedAt && connection.testFailedFingerprint === fp
-            ? connection.testFailedAt
-            : null;
-        const verifiedHere =
-          connection?.verifiedAt && connection.verifiedFingerprint === fp ? connection.verifiedAt : null;
-        if (failedHere && (!verifiedHere || failedHere > verifiedHere)) info.status = 'test-failed';
-        else if (verifiedHere) info.status = 'verified';
-        else info.status = 'joined-unverified';
-      }
-    }
-    await attachModels(config, state, def, info, opts.probe !== false);
-    services.push(info);
-  }
+      await attachModels(config, state, def, info, opts.probe !== false, joined);
+      return info;
+    }),
+  );
   return {
     services,
     defaultBrainModelId: defaultBrain,
@@ -897,7 +982,7 @@ export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
     ensureBrainEntry(store.state, def, merged, legacyInternal);
   }
   for (const employee of store.state.employees) {
-    if (employee.defaultModelId === SETUP_MODEL_ID) employee.defaultModelId = def.modelId;
+    if (employee.defaultModelId === SETUP_MODEL_ID) moveEmployeeToBrain(employee, def.modelId);
     employee.allowedModelIds = [
       ...new Set(employee.allowedModelIds.map((m) => (m === SETUP_MODEL_ID ? def.modelId : m))),
     ];
@@ -1050,6 +1135,12 @@ export async function connectService(
       `Please enter the exact model name before marking ${def.name} as running on your own machines — confidential work must never fall back to a runtime default that may be external.`,
     );
   }
+  // #65: never create a brain entry past the restore cap.
+  if (!store.state.models.some((m) => m.id === def.modelId) && store.state.models.length >= MAX_MODELS) {
+    throw new Error(
+      `This company already has the maximum of ${MAX_MODELS} brains; remove one before adding another service.`,
+    );
+  }
   config.services = { ...config.services, [def.id]: connection };
   writeServicesToConfigFile(config);
   ensureBrainEntry(
@@ -1074,7 +1165,7 @@ export async function connectService(
     config.defaultBrainModelId = def.modelId;
     store.state.defaultModelId = def.modelId;
     for (const employee of store.state.employees) {
-      if (employee.defaultModelId === 'mock') employee.defaultModelId = def.modelId;
+      if (employee.defaultModelId === 'mock') moveEmployeeToBrain(employee, def.modelId);
     }
     writeServicesToConfigFile(config);
   }
@@ -1125,7 +1216,7 @@ export async function disconnectService(
     ? 'mock'
     : (store.state.models.find((m) => m.id !== def.modelId)?.id ?? 'mock');
   for (const employee of store.state.employees) {
-    if (employee.defaultModelId === def.modelId) employee.defaultModelId = fallbackBrain;
+    if (employee.defaultModelId === def.modelId) moveEmployeeToBrain(employee, fallbackBrain);
     employee.allowedModelIds = employee.allowedModelIds.filter((m) => m !== def.modelId);
     employee.fallbackModelIds = employee.fallbackModelIds.filter((m) => m !== def.modelId);
     if (!employee.allowedModelIds.includes(employee.defaultModelId)) {
@@ -1283,7 +1374,7 @@ export async function setDefaultBrain(
   store.state.defaultModelId = modelId;
   if (modelId !== 'mock') {
     for (const employee of store.state.employees) {
-      if (employee.defaultModelId === 'mock') employee.defaultModelId = modelId;
+      if (employee.defaultModelId === 'mock') moveEmployeeToBrain(employee, modelId);
       if (!employee.allowedModelIds.includes(modelId)) employee.allowedModelIds.push(modelId);
     }
   }

@@ -44,6 +44,7 @@ import {
   patchJson,
   postJson,
   refreshServiceModels,
+  saveTokenAndReload,
   subscribeState,
   type SetupStatus,
 } from './api';
@@ -102,6 +103,8 @@ export default function App() {
   const t = MESSAGES[locale];
   const [state, setState] = useState<OfficeState | null>(null);
   const [error, setError] = useState('');
+  const [needsToken, setNeedsToken] = useState(false);
+  const [tokenInput, setTokenInput] = useState('');
   const [live, setLive] = useState(false);
   const [tab, setTab] = useState<Tab>('office');
   const [floor, setFloor] = useState<number | 'all'>('all');
@@ -184,6 +187,9 @@ export default function App() {
       setState(await fetchState());
       setError('');
     } catch (err) {
+      // #64: a 401 with no state means AQ_TOKEN is set and this page
+      // arrived without it — show the token gate, not a dead skeleton.
+      if (String(err).includes('401')) setNeedsToken(true);
       setError(`${t.connectError}：${String(err)}`);
     }
   }, [t]);
@@ -225,6 +231,41 @@ export default function App() {
     setLocale(next);
     localStorage.setItem('aq-locale', next);
   };
+
+  if (!state && needsToken) {
+    return (
+      <div className="loading">
+        <form
+          className="token-gate"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (tokenInput.trim()) saveTokenAndReload(tokenInput);
+          }}
+        >
+          <p className="token-gate-brand">
+            <span className="brand-mark" aria-hidden="true">
+              <Icon name="building" size={22} />
+            </span>
+            Agent Quarter
+          </p>
+          <h1>{t.tokenTitle}</h1>
+          <p className="hint">{t.tokenHint}</p>
+          <input
+            type="password"
+            autoFocus
+            value={tokenInput}
+            onChange={(e) => setTokenInput(e.target.value)}
+            placeholder={t.tokenPlaceholder}
+            aria-label={t.tokenPlaceholder}
+            autoComplete="off"
+          />
+          <button type="submit" className="primary" disabled={!tokenInput.trim()}>
+            {t.tokenSubmit}
+          </button>
+        </form>
+      </div>
+    );
+  }
 
   if (!state) {
     return (
@@ -585,7 +626,20 @@ export default function App() {
 
         {tab === 'routines' && <RoutinesPanel state={state} onChanged={refresh} />}
 
-        {tab === 'approvals' && <ApprovalsPanel state={state} modelName={modelName} onChanged={refresh} />}
+        {tab === 'approvals' && (
+          <ApprovalsPanel
+            state={state}
+            modelName={modelName}
+            onChanged={refresh}
+            demoMode={Boolean(setup?.demo)}
+            hasRealService={Boolean(setup?.hasRealService)}
+            draftCapableAdapters={
+              setup?.draftCapableAdapters ?? ['claude-code', 'cursor', 'openai-compatible']
+            }
+            onTurnOffDemo={() => void turnOffDemo()}
+            onOpenServices={() => setTab('models')}
+          />
+        )}
 
         {tab === 'models' && (
           <AiServicePanel
@@ -2084,10 +2138,20 @@ function ApprovalsPanel({
   state,
   modelName,
   onChanged,
+  demoMode,
+  hasRealService,
+  draftCapableAdapters,
+  onTurnOffDemo,
+  onOpenServices,
 }: {
   state: OfficeState;
   modelName: (id: string | null) => string;
   onChanged: () => Promise<void>;
+  demoMode: boolean;
+  hasRealService: boolean;
+  draftCapableAdapters: string[];
+  onTurnOffDemo: () => void;
+  onOpenServices: () => void;
 }) {
   const t = useT();
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -2103,6 +2167,39 @@ function ApprovalsPanel({
     if (!task) return null;
     const employee = state.employees.find((e) => e.id === task.employeeId);
     const dept = state.departments.find((d) => d.id === task.departmentId);
+    // #62: "Approve — write a real draft first" is only honest when a
+    // real draft will actually be written. In demo mode, or when
+    // every brain this employee can use is mock / draft-blocked,
+    // approving just bounces back — offer the fix instead.
+    let mockFix: { label: string; onClick: () => void } | null = null;
+    if (task.draftIsMock) {
+      if (demoMode) {
+        mockFix = hasRealService
+          ? { label: t.demoBannerTurnOff, onClick: onTurnOffDemo }
+          : { label: t.approveMockAddService, onClick: onOpenServices };
+      } else if (employee) {
+        const candidateIds = task.modelOverrideId
+          ? [task.modelOverrideId]
+          : [employee.defaultModelId, ...employee.fallbackModelIds];
+        const candidates = candidateIds
+          .map((id) => state.models.find((m) => m.id === id))
+          .filter((m): m is ModelConfig => Boolean(m))
+          .filter((m) => employee.allowedModelIds.includes(m.id))
+          .filter((m) => !dept?.confidentialOnlyInternal || m.internal);
+        const canDraftReal = candidates.some(
+          (m) => m.adapter !== 'mock' && draftCapableAdapters.includes(m.adapter),
+        );
+        if (!canDraftReal) {
+          const hasBlockedToolRuntime = candidates.some(
+            (m) => m.adapter !== 'mock' && m.adapter !== 'openai-compatible',
+          );
+          mockFix = {
+            label: hasBlockedToolRuntime ? t.approveMockBlocked : t.approveMockAddService,
+            onClick: onOpenServices,
+          };
+        }
+      }
+    }
     return (
       <article key={approval.id} className="tile approval-tile" style={{ borderTopColor: dept?.color }}>
         <div className="row">
@@ -2116,13 +2213,21 @@ function ApprovalsPanel({
         {task.error && <p className="error">{task.error}</p>}
         <p className="draft-preview">{task.draft ?? `${t.taskRunning}…`}</p>
         <div className="tile-actions">
-          <button
-            className="primary"
-            disabled={!task.draft}
-            onClick={() => void act(() => postJson(`/api/tasks/${task.id}/approve`, {}))}
-          >
-            {task.draftIsMock ? t.approveMockDraft : t.approveDraft}
-          </button>
+          {mockFix ? (
+            // #62: no real draft can be written right now, so the
+            // button leads to the fix instead of promising one.
+            <button className="primary" onClick={mockFix.onClick}>
+              {mockFix.label}
+            </button>
+          ) : (
+            <button
+              className="primary"
+              disabled={!task.draft}
+              onClick={() => void act(() => postJson(`/api/tasks/${task.id}/approve`, {}))}
+            >
+              {task.draftIsMock ? t.approveMockDraft : t.approveDraft}
+            </button>
+          )}
           <button onClick={() => void act(() => postJson(`/api/tasks/${task.id}/reject`, {}))}>
             {t.reject}
           </button>
@@ -2542,6 +2647,7 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
         droppedRoutines?: string[];
         remappedModels?: { from: string; to: string }[];
         demotedInternalModels?: string[];
+        adjustments?: string[];
       }>('/api/config/import', JSON.parse(text));
       const notes = [t.imported];
       if (result.droppedRoutines?.length) {
@@ -2552,6 +2658,9 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
       }
       if (result.demotedInternalModels?.length) {
         notes.push(t.importedDemotedInternal(result.demotedInternalModels.join(', ')));
+      }
+      if (result.adjustments?.length) {
+        notes.push(t.importedAdjusted(result.adjustments.join('; ')));
       }
       note = notes.join(' ');
       setConfigVersion((v) => v + 1);
@@ -2952,14 +3061,15 @@ function DepartmentForm({
   const t = useT();
   const members = dept ? state.employees.filter((e) => e.departmentId === dept.id) : [];
   const [name, setName] = useState(dept?.name ?? '');
-  const [floor, setFloor] = useState(dept?.floor ?? nextFloor);
+  const [floor, setFloor] = useState<number | ''>(dept?.floor ?? Math.min(99, nextFloor));
+  const floorValid = floor !== '' && Number.isInteger(floor) && floor >= 1 && floor <= 99;
   const [description, setDescription] = useState(dept?.description ?? '');
   const [confidential, setConfidential] = useState(dept?.confidentialOnlyInternal ?? false);
   const [busy, setBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const save = async () => {
-    if (!name.trim() || busy) return;
+    if (!name.trim() || busy || !floorValid) return;
     setBusy(true);
     const ok = dept
       ? await run(
@@ -3019,7 +3129,14 @@ function DepartmentForm({
         </label>
         <label>
           {dept ? t.floor : t.floorNewHint}
-          <input type="number" min={1} value={floor} onChange={(e) => setFloor(Number(e.target.value))} />
+          <input
+            type="number"
+            min={1}
+            max={99}
+            value={floor}
+            onChange={(e) => setFloor(e.target.value === '' ? '' : Number(e.target.value))}
+          />
+          {!floorValid && <span className="hint svc-account-warn">{t.floorRangeHint}</span>}
         </label>
         <label>
           {t.description}
@@ -3059,7 +3176,7 @@ function DepartmentForm({
         <button type="button" disabled={busy} onClick={onCancel}>
           {t.cancel}
         </button>
-        <button type="submit" className="primary" disabled={!name.trim() || busy}>
+        <button type="submit" className="primary" disabled={!name.trim() || busy || !floorValid}>
           {dept ? t.save : t.addDept}
         </button>
       </div>
@@ -3096,7 +3213,6 @@ function EmployeeForm({
   const { report: servicesReport, setReport: setServicesReport } = useServices();
   const brainGroups = groupBrains(state.models, servicesReport);
   const [modelName, setModelName] = useState(employee?.modelName ?? '');
-  const [modelQuery, setModelQuery] = useState('');
   const [modelsRefreshing, setModelsRefreshing] = useState(false);
   const svcInfo = servicesReport?.services.find((svc) => svc.modelId === defaultModelId);
   const availableModels = svcInfo?.availableModels ?? [];
@@ -3105,7 +3221,9 @@ function EmployeeForm({
   // account in the background. The Refresh button forces it any time.
   const autoRefreshedFor = useRef('');
   useEffect(() => {
+    // #60: only an added service gets its model list probed.
     if (!svcInfo?.modelsSupported) return;
+    if (!['verified', 'joined-unverified', 'test-failed'].includes(svcInfo.status)) return;
     // Server labels lists past the TTL stale; its TTL check also guards
     // this call, so opening the picker never re-probes more than needed.
     if (svcInfo.modelsUpdatedAt && !svcInfo.modelsStale && !svcInfo.modelsError) return;
@@ -3133,9 +3251,6 @@ function EmployeeForm({
     modelName.trim() !== '' &&
     availableModels.length > 0 &&
     !availableModels.some((m) => m.id === modelName.trim());
-  const shownModels = availableModels.filter(
-    (m) => !modelQuery.trim() || `${m.id} ${m.label}`.toLowerCase().includes(modelQuery.trim().toLowerCase()),
-  );
   const brainOption = (m: ModelConfig) => (
     <option key={m.id} value={m.id}>
       {m.name}
@@ -3257,6 +3372,10 @@ function EmployeeForm({
               value={defaultModelId}
               onChange={(e) => {
                 setDefaultModelId(e.target.value);
+                // A specific model belongs to one service (#58):
+                // switching brains clears it instead of carrying e.g.
+                // a Cursor model name onto Claude Code.
+                setModelName('');
                 // Choosing a default also allows it (#38).
                 setAllowed((prev) => (prev.includes(e.target.value) ? prev : [...prev, e.target.value]));
               }}
@@ -3274,26 +3393,26 @@ function EmployeeForm({
           </label>
           <label>
             {t.empModelName}
+            {/* #59: always a text input — services with no model list
+                (Claude Code, Gemini CLI) used to show a dropdown with
+                only "Service default" while the hint said to type.
+                A known list becomes datalist suggestions, never a
+                cage: any name can still be typed. */}
+            <input
+              value={modelName}
+              onChange={(e) => setModelName(e.target.value)}
+              placeholder={t.empModelTypePlaceholder}
+              aria-label={t.empModelName}
+              list={availableModels.length > 0 ? 'emp-model-options' : undefined}
+              autoComplete="off"
+            />
             {availableModels.length > 0 && (
-              <input
-                type="search"
-                value={modelQuery}
-                onChange={(e) => setModelQuery(e.target.value)}
-                placeholder={t.empModelSearch}
-                aria-label={t.empModelSearch}
-              />
+              <datalist id="emp-model-options">
+                {availableModels.map((m) => (
+                  <option key={m.id} value={m.id} label={m.label} />
+                ))}
+              </datalist>
             )}
-            <select value={modelName} onChange={(e) => setModelName(e.target.value)}>
-              <option value="">{t.empModelDefault}</option>
-              {modelName && !availableModels.some((m) => m.id === modelName) && (
-                <option value={modelName}>{modelName}</option>
-              )}
-              {shownModels.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.label} ({m.id})
-                </option>
-              ))}
-            </select>
             <span className="hint">{availableModels.length > 0 ? t.empModelNameHint : t.empModelNone}</span>
             {svcInfo?.modelsSupported && (
               <span className="hint svc-models-meta">

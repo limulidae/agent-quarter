@@ -10,8 +10,8 @@ import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
-import { internalModelConfigError, modelNameError } from './routing.js';
-import { sanitizeImport } from './import.js';
+import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
+import { MAX_DEPARTMENTS, MAX_EMPLOYEES, MAX_MODELS, MAX_ROUTINES, sanitizeImport } from './import.js';
 import {
   DEPARTMENT_SPEC,
   EMPLOYEE_SPEC,
@@ -36,6 +36,7 @@ import { validateTheme } from '../shared/theme.js';
 import {
   connectService,
   disconnectService,
+  isServiceJoined,
   migrateAssumedInternalMarks,
   migrateLegacySetup,
   refreshServiceModels,
@@ -191,10 +192,14 @@ app.post('/api/services/connect', async (req, reply) => {
 // A failed refresh returns the stale list labeled as such, not an error page.
 app.post('/api/services/refresh-models', async (req) => {
   const body = (req.body ?? {}) as { id?: string; force?: boolean };
-  await refreshServiceModels(config, String(body.id ?? ''), {
-    force: body.force === true,
-    fetchFn: fetch,
-  });
+  // #60: refreshing models runs the program / calls the endpoint, so
+  // it only happens for a service the user actually added.
+  if (isServiceJoined(config, String(body.id ?? ''))) {
+    await refreshServiceModels(config, String(body.id ?? ''), {
+      force: body.force === true,
+      fetchFn: fetch,
+    });
+  }
   return serviceStatuses(config, store.state);
 });
 
@@ -355,6 +360,17 @@ app.patch('/api/employees/:id', async (req, reply) => {
     const loopError = validateReportingLines(simulated);
     if (loopError) return reply.code(400).send({ error: loopError });
   }
+  // A specific model name belongs to one service (#58): moving to a
+  // different brain without naming a model for it clears the old one.
+  // (The form sends both fields, already cleared; a quick brain switch
+  // sends only defaultModelId.)
+  if (
+    body.defaultModelId !== undefined &&
+    body.defaultModelId !== employee.defaultModelId &&
+    body.modelName === undefined
+  ) {
+    moveEmployeeToBrain(employee, body.defaultModelId);
+  }
   for (const key of [
     'name',
     'title',
@@ -387,6 +403,13 @@ app.patch('/api/employees/:id', async (req, reply) => {
 });
 
 app.post('/api/employees', async (req, reply) => {
+  // #65: the same caps restore enforces, so the app can never save a
+  // company its own backup refuses to bring back.
+  if (store.state.employees.length >= MAX_EMPLOYEES) {
+    return reply
+      .code(400)
+      .send({ error: `This company already has the maximum of ${MAX_EMPLOYEES} employees.` });
+  }
   const parsed = parseBody(req.body, EMPLOYEE_SPEC, {
     required: ['name', 'departmentId'],
     what: 'an employee',
@@ -444,6 +467,11 @@ app.post('/api/employees', async (req, reply) => {
 });
 
 app.post('/api/departments', async (req, reply) => {
+  if (store.state.departments.length >= MAX_DEPARTMENTS) {
+    return reply
+      .code(400)
+      .send({ error: `This company already has the maximum of ${MAX_DEPARTMENTS} departments.` });
+  }
   const parsed = parseBody(req.body, DEPARTMENT_SPEC, { required: ['name'], what: 'a department' });
   if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   const body = parsed.value as Partial<Department> & { name: string };
@@ -715,6 +743,9 @@ app.post('/api/config/import', async (req, reply) => {
     if (!allowedModelIds.includes(defaultModelId)) allowedModelIds.push(defaultModelId);
     return {
       ...e,
+      // The specific model belonged to the old brain (#58): a remapped
+      // employee must not carry it onto a different service.
+      modelName: defaultModelId === e.defaultModelId ? e.modelName : undefined,
       defaultModelId,
       status: 'idle' as const,
       currentTaskId: null,
@@ -790,7 +821,8 @@ app.post('/api/config/import', async (req, reply) => {
       (setupModelTarget ? `; old "${SETUP_MODEL_ID}" brain remapped to "${setupModelTarget}"` : '') +
       (clean.demotedInternalModels.length
         ? `; internal mark not trusted from backup, removed for: ${clean.demotedInternalModels.join(', ')}`
-        : ''),
+        : '') +
+      (clean.adjustments.length ? `; adjusted to fit limits: ${clean.adjustments.join('; ')}` : ''),
   );
   store.save();
   return {
@@ -798,6 +830,7 @@ app.post('/api/config/import', async (req, reply) => {
     droppedRoutines,
     remappedModels: setupModelTarget ? [{ from: SETUP_MODEL_ID, to: setupModelTarget }] : [],
     demotedInternalModels: clean.demotedInternalModels,
+    adjustments: clean.adjustments,
   };
 });
 
@@ -834,6 +867,9 @@ app.patch('/api/models/:id', async (req, reply) => {
 });
 
 app.post('/api/models', async (req, reply) => {
+  if (store.state.models.length >= MAX_MODELS) {
+    return reply.code(400).send({ error: `This company already has the maximum of ${MAX_MODELS} brains.` });
+  }
   const parsed = parseBody(req.body, MODEL_SPEC, { required: ['name', 'adapter'], what: 'a model' });
   if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   const body = parsed.value as Partial<ModelConfig> & { name: string; adapter: ModelConfig['adapter'] };
@@ -910,6 +946,11 @@ function validateRoutine(body: Partial<Routine>): string | null {
 }
 
 app.post('/api/routines', async (req, reply) => {
+  if (store.state.routines.length >= MAX_ROUTINES) {
+    return reply
+      .code(400)
+      .send({ error: `This company already has the maximum of ${MAX_ROUTINES} routines.` });
+  }
   const parsed = parseBody(req.body, ROUTINE_SPEC, {
     required: ['name', 'employeeId', 'cron'],
     what: 'a routine',

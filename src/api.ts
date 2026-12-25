@@ -24,6 +24,22 @@ const token =
   })();
 // Only declare a JSON body when there is one: Fastify rejects
 // `content-type: application/json` with an empty body (DELETE/GET).
+/**
+ * Save a token the user typed into the token gate (#64) and reload
+ * so every helper picks it up. Session storage only, like the
+ * ?token= flow — never localStorage, never sent anywhere else.
+ */
+export function saveTokenAndReload(value: string): void {
+  try {
+    sessionStorage.setItem('aq-token', value.trim());
+  } catch {
+    /* private mode: fall back to the URL form below */
+    location.search = `?token=${encodeURIComponent(value.trim())}`;
+    return;
+  }
+  location.reload();
+}
+
 const headers = (hasBody = false): Record<string, string> => ({
   ...(hasBody ? { 'content-type': 'application/json' } : {}),
   ...(token ? { authorization: `Bearer ${token}` } : {}),
@@ -138,6 +154,7 @@ export interface SetupStatus {
   companyName?: string;
   companyCreated?: boolean;
   existingInstall?: boolean;
+  draftCapableAdapters?: string[];
 }
 
 export async function fetchSetupStatus(): Promise<SetupStatus> {

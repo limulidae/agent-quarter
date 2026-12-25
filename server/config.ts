@@ -157,16 +157,41 @@ export function loadDotEnv(envPath: string, env: NodeJS.ProcessEnv = process.env
     if (!match) continue;
     const [, key, rawValue] = match;
     if (key === 'AQ_CONFIG_PATH' || key === 'AQ_DATA_DIR') continue;
-    if (env[key] !== undefined) continue;
+    if (env[key] !== undefined && env[key] !== '') continue;
     let value = rawValue.trim();
-    if (
+    const quoted =
       (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
-      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
-    ) {
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2);
+    if (quoted) {
       value = value.slice(1, -1);
+    } else {
+      // `PORT=4600 # office` — the comment is not part of the value
+      // (#64). Only an unquoted value gets this treatment, and only
+      // when whitespace precedes the #, so a token containing #
+      // directly (abc#123) survives.
+      value = value.replace(/\s+#.*$/, '').trim();
     }
+    // An empty value means "not set" (#64): `PORT=` in .env (the
+    // shipped example has empty values) must not become port 0, and
+    // `AQ_TOKEN=` must not shadow a real token from elsewhere.
+    if (value === '') continue;
     env[key] = value;
   }
+}
+
+/**
+ * Port from the environment / local config, with an honest fallback
+ * (#64): an empty or invalid PORT (e.g. `PORT=` copied from
+ * .env.example, or `PORT=abc`) falls back instead of becoming port 0
+ * (a random port the start script never opens) or NaN.
+ */
+export function resolvePort(envPort: string | undefined, localPort: unknown): number {
+  for (const candidate of [envPort, localPort]) {
+    if (candidate === undefined || candidate === null || candidate === '') continue;
+    const n = Number(candidate);
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) return n;
+  }
+  return 4600;
 }
 
 export function loadConfig(): AppConfig {
@@ -262,7 +287,7 @@ export function loadConfig(): AppConfig {
       typeof local.defaultBrainModelId === 'string' && local.defaultBrainModelId
         ? local.defaultBrainModelId
         : undefined,
-    port: Number(process.env.PORT ?? local.port ?? 4600),
+    port: resolvePort(process.env.PORT, local.port),
     token: process.env.AQ_TOKEN ?? '',
     dataDir,
     workspaces,

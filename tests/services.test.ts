@@ -75,15 +75,19 @@ test('status honesty: installed CLI is not "connected" until user connects it', 
   const claude = report.services.find((s) => s.id === 'claude-code')!;
   assert.equal(claude.status, 'installed');
   assert.equal(claude.installed, true);
-  assert.match(claude.version ?? '', /1\.2\.3/);
+  // #60: detected but not added — the program is never run.
+  assert.equal(claude.version, undefined);
+  assert.equal(claude.account, undefined);
   assert.equal(report.verifiedCount, 0);
   assert.equal(report.joinedCount, 0);
   const cursor = report.services.find((s) => s.id === 'cursor')!;
   assert.equal(cursor.status, 'not-installed');
 
   report = await connectService(store, config, { id: 'claude-code' });
-  // Pressing Add joins it; sign-in is NOT verified until a real task runs.
+  // Pressing Add joins it (and probes it then, #60); sign-in is NOT
+  // verified until a real task runs.
   assert.equal(report.services.find((s) => s.id === 'claude-code')!.status, 'joined-unverified');
+  assert.match(report.services.find((s) => s.id === 'claude-code')!.version ?? '', /1\.2\.3/);
   assert.equal(report.verifiedCount, 0);
   assert.equal(report.joinedCount, 1);
   markServiceVerified(config, 'svc-claude-code');
@@ -382,7 +386,8 @@ test('auth probe proving sign-in verifies a joined CLI; signed-out demotes', asy
   let report = await serviceStatuses(config, store.state);
   let claude = report.services.find((s) => s.id === 'claude-code')!;
   assert.equal(claude.status, 'installed');
-  assert.equal(claude.account?.email, 'a@example.com');
+  // #60: not added yet, so its account command has not run.
+  assert.equal(claude.account, undefined);
   report = await connectService(store, config, { id: 'claude-code' });
   claude = report.services.find((s) => s.id === 'claude-code')!;
   assert.equal(claude.status, 'verified');

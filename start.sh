@@ -5,8 +5,6 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 
-PORT="${PORT:-4600}"
-URL="http://127.0.0.1:${PORT}"
 
 fail() {
   echo ""
@@ -28,6 +26,17 @@ fi
 if ! command -v npm >/dev/null 2>&1; then
   fail "npm was not found. Please reinstall Node.js (LTS) from https://nodejs.org — npm is included — and then run this again."
 fi
+
+# PORT / AQ_TOKEN may live in .env next to this script (#64): the
+# server reads .env too, so the browser must open the same port —
+# and carry the token — or the page loads with no data. Shell values
+# win, empty values mean "not set", and an invalid PORT falls back
+# to 4600 instead of a random port nobody opens.
+eval "$(node -e "const fs=require('fs');let e={};try{for(const l of fs.readFileSync('.env','utf8').split(/\r?\n/)){const m=/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(l);if(!m)continue;let v=m[2].trim();const q=(v.startsWith('\"')&&v.endsWith('\"')&&v.length>=2)||(v.startsWith(String.fromCharCode(39))&&v.endsWith(String.fromCharCode(39))&&v.length>=2);v=q?v.slice(1,-1):v.replace(/\s+#.*$/,'').trim();if(v&&!(m[1]in e))e[m[1]]=v;}}catch{}const port=Number(process.env.PORT||e.PORT);console.log('PORT=\\''+((Number.isInteger(port)&&port>=1&&port<=65535)?port:4600)+'\\'');console.log('TOKENQ=\\''+encodeURIComponent(process.env.AQ_TOKEN||e.AQ_TOKEN||'').replace(/'/g,'%27')+'\\'');" 2>/dev/null)"
+PORT="${PORT:-4600}"
+URL="http://127.0.0.1:${PORT}"
+OPEN_URL="${URL}"
+if [ -n "${TOKENQ:-}" ]; then OPEN_URL="${URL}/?token=${TOKENQ}"; fi
 
 # Rebuild when the source changed since the last successful build (e.g.
 # after git pull / downloading a newer ZIP), reinstall when dependencies
@@ -80,8 +89,8 @@ if [ "${READY}" = "1" ] && [ -n "${AQ_NO_OPEN:-}" ]; then
   echo "Agent Quarter is ready at ${URL} (AQ_NO_OPEN set: not opening a browser)."
 elif [ "${READY}" = "1" ]; then
   case "$(uname -s)" in
-    Darwin) open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser." ;;
-    *) if command -v xdg-open >/dev/null 2>&1; then xdg-open "${URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser."; else echo "Open ${URL} in your browser."; fi ;;
+    Darwin) open "${OPEN_URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser." ;;
+    *) if command -v xdg-open >/dev/null 2>&1; then xdg-open "${OPEN_URL}" >/dev/null 2>&1 || echo "Open ${URL} in your browser."; else echo "Open ${URL} in your browser."; fi ;;
   esac
 else
   echo "The server is taking a while. Try opening ${URL} in your browser."

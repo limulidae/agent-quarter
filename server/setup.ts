@@ -11,7 +11,10 @@ import {
   isDemoMode,
 } from './config.js';
 import { hasExistingData } from './seed.js';
+import { moveEmployeeToBrain } from './routing.js';
 import type { Store } from './store.js';
+import { resolveDraftPlan } from './adapters.js';
+import type { AdapterKind } from '../shared/types.js';
 
 /**
  * First-run setup wizard backend.
@@ -96,6 +99,13 @@ export interface SetupStatus {
    * then change nothing; demo mode requires an explicit choice (#22).
    */
   existingInstall?: boolean;
+  /**
+   * Adapter kinds that may write a real outward draft right now
+   * (#62): the approval queue uses this to avoid promising a real
+   * draft when every runtime the employee has is draft-blocked
+   * (Antigravity/Gemini/OpenCode without local draft config).
+   */
+  draftCapableAdapters: AdapterKind[];
 }
 
 export function maskKey(key: string): string {
@@ -117,6 +127,13 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
     companyName: state.companyName,
     companyCreated: hasExistingData(state),
     existingInstall: hasExistingData(state),
+    draftCapableAdapters: (
+      ['claude-code', 'cursor', 'antigravity', 'gemini', 'opencode', 'openai-compatible'] as AdapterKind[]
+    ).filter(
+      (adapter) =>
+        resolveDraftPlan(config, { id: '', name: '', adapter, model: '', internal: false }).kind !==
+        'blocked',
+    ),
   };
   if (setup) {
     status.provider = setup.provider;
@@ -277,7 +294,7 @@ function setupModelEntry(setup: SetupConfig): ModelConfig {
 export function applySetupToState(state: OfficeState, setup: SetupConfig | null): void {
   if (!setup || setup.provider === 'demo') {
     for (const employee of state.employees) {
-      if (employee.defaultModelId === SETUP_MODEL_ID) employee.defaultModelId = 'mock';
+      if (employee.defaultModelId === SETUP_MODEL_ID) moveEmployeeToBrain(employee, 'mock');
       employee.allowedModelIds = employee.allowedModelIds.filter((id) => id !== SETUP_MODEL_ID);
       employee.fallbackModelIds = employee.fallbackModelIds.filter((id) => id !== SETUP_MODEL_ID);
     }
@@ -289,7 +306,7 @@ export function applySetupToState(state: OfficeState, setup: SetupConfig | null)
   if (existing >= 0) state.models[existing] = entry;
   else state.models.push(entry);
   for (const employee of state.employees) {
-    if (employee.defaultModelId === 'mock') employee.defaultModelId = SETUP_MODEL_ID;
+    if (employee.defaultModelId === 'mock') moveEmployeeToBrain(employee, SETUP_MODEL_ID);
     if (!employee.allowedModelIds.includes(SETUP_MODEL_ID)) {
       employee.allowedModelIds.push(SETUP_MODEL_ID);
     }

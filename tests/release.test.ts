@@ -29,8 +29,9 @@ test('#30: start scripts honor AQ_NO_OPEN without changing double-click behavior
   for (const f of ['start.sh', 'start.command']) {
     const text = read(f);
     assert.match(text, /AQ_NO_OPEN/, `${f} must support AQ_NO_OPEN`);
-    // The browser still opens by default.
-    assert.match(text, /open "\$\{URL\}"/, `${f} must still open the browser by default`);
+    // The browser still opens by default (#64: OPEN_URL is URL plus
+    // the ?token= from .env when one is set).
+    assert.match(text, /open "\$\{OPEN_URL\}"/, `${f} must still open the browser by default`);
   }
   const bat = read('start.bat');
   assert.match(bat, /AQ_NO_OPEN/);

@@ -128,7 +128,9 @@ test('loadDotEnv fills unset vars, shell wins, path steering refused', () => {
   assert.equal(env.PORT, '4711');
   assert.equal(env.AQ_TOKEN, 'from-shell');
   assert.equal(env.AQ_DATA_DIR, undefined);
-  assert.equal(env.EMPTY, '');
+  // #64: an empty .env value means "not set", never an empty string
+  // that later becomes port 0 or shadows a real value.
+  assert.equal(env.EMPTY, undefined);
 });
 
 test('poisoned backup import: demoted, stripped, and health needs no token', async () => {
