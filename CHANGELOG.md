@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Claude Code drafts can no longer act before approval** (#25): the
+  draft template now passes `--setting-sources ''` (no user/project/local
+  settings, so allow rules, hooks, and plugins cannot widen the draft)
+  and `--permission-mode dontAsk` instead of `plan` — plan mode is not
+  read-only for Bash, because on auto-mode models Claude Code's
+  classifier can approve shell commands outside the allowlist. The draft
+  `--allowedTools` list is now the actual limit. Side effects: drafts no
+  longer auto-load `CLAUDE.md`, and an API key that exists only in
+  Claude's `settings.json` is not seen by drafts (put it in
+  `adapters.claude-code.env`; a normal `claude` login is still read).
+  Antigravity drafts are now **blocked by default** like Gemini/OpenCode:
+  its explicit allow rules take precedence in every mode, plan included,
+  and there is no verified way to make a draft ignore user settings —
+  configure a read-only `draftAdapters.antigravity` command or list
+  `antigravity` in `acknowledgeDraftRisk` to opt back in.
 - **Issues #20–#24 round**: an approved outward draft that cannot run
   (chat-only/mock runtime) is no longer a dead end — tool-less candidates
   are skipped before anything runs so a CLI fallback can execute, and if
@@ -111,12 +126,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   refuses to clear an internal model's name back to empty; the Models tab
   flags unconfigured internal entries.
 - **Draft phase tool restriction**: draft runs are restricted by the
-  runtime, not just the prompt — Claude Code `--tools "" --strict-mcp-config
---permission-mode plan`, Cursor `--mode ask --sandbox enabled`,
-  Antigravity `--mode plan --sandbox`; mock/OpenAI-compatible have no
-  tools. Gemini/OpenCode drafts are blocked by default because restriction
-  cannot be guaranteed; configure `draftAdapters.<kind>` or explicitly
-  `acknowledgeDraftRisk` in local config.
+  runtime, not just the prompt — Claude Code read-only `--tools` /
+  `--allowedTools` with `--strict-mcp-config --setting-sources ''
+--permission-mode dontAsk` (see #25 above; plan mode was not read-only),
+  Cursor `--mode ask --sandbox enabled`; mock/OpenAI-compatible have no
+  tools. Antigravity/Gemini/OpenCode drafts are blocked by default because
+  restriction cannot be guaranteed; configure `draftAdapters.<kind>` or
+  explicitly `acknowledgeDraftRisk` in local config.
 
 ### Fixed
 

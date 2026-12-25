@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildCommand, resolveDraftPlan } from '../server/adapters.js';
+import { buildCommand, resolveDraftPlan, runCli } from '../server/adapters.js';
 import type { AppConfig } from '../server/config.js';
 import type { ModelConfig } from '../shared/types.js';
 import { isInsideAllowlist } from '../server/config.js';
@@ -55,24 +55,50 @@ test('draft plan: mock/openai-compatible have no tools', () => {
   assert.equal(resolveDraftPlan(baseConfig, modelOf('openai-compatible')).kind, 'no-tools');
 });
 
-test('draft plan: claude/cursor/antigravity use built-in tool-restricted templates', () => {
+test('draft plan: claude/cursor use built-in tool-restricted templates', () => {
   const claude = resolveDraftPlan(baseConfig, modelOf('claude-code'));
   assert.equal(claude.kind, 'template');
   if (claude.kind === 'template') {
-    assert.ok(claude.template.args.includes('--tools'));
-    assert.ok(claude.template.args.includes('--strict-mcp-config'));
-    assert.ok(claude.template.args.includes('plan'));
+    const args = claude.template.args;
+    assert.ok(args.includes('--tools'));
+    assert.ok(args.includes('--strict-mcp-config'));
+    // #25: plan mode lets Claude Code's classifier approve Bash commands
+    // outside the allowlist, and loaded settings add allow rules/hooks.
+    // dontAsk + no setting sources make the draft allowlist the limit.
+    assert.equal(args[args.indexOf('--permission-mode') + 1], 'dontAsk');
+    assert.ok(!args.includes('plan'));
+    assert.equal(args[args.indexOf('--setting-sources') + 1], '');
   }
   const cursor = resolveDraftPlan(baseConfig, modelOf('cursor'));
   assert.equal(cursor.kind, 'template');
   if (cursor.kind === 'template') assert.ok(cursor.template.args.includes('ask'));
-  const agy = resolveDraftPlan(baseConfig, modelOf('antigravity'));
-  assert.equal(agy.kind, 'template');
-  if (agy.kind === 'template') assert.ok(agy.template.args.includes('--sandbox'));
 });
 
-test('draft plan: gemini/opencode blocked by default, unblocked by config or acknowledgement', () => {
-  for (const kind of ['gemini', 'opencode'] as const) {
+test('claude draft template reaches the child process with empty --setting-sources and dontAsk', async () => {
+  const plan = resolveDraftPlan(baseConfig, modelOf('claude-code'));
+  assert.equal(plan.kind, 'template');
+  if (plan.kind !== 'template') return;
+  // Run the real template argv through runCli with a stand-in command that
+  // prints its argv, proving the empty-string argument is not dropped or
+  // merged on the way to the child process.
+  const result = await runCli(
+    {
+      command: process.execPath,
+      args: ['-e', 'console.log(JSON.stringify(process.argv.slice(1)))', '--', ...plan.template.args],
+      timeoutMs: 10_000,
+    },
+    { prompt: 'draft it', model: 'opus', cwd: process.cwd(), employee: 'Finn' },
+  );
+  assert.ok(result.ok, result.error ?? 'runCli failed');
+  const argv = JSON.parse(result.output) as string[];
+  assert.equal(argv[argv.indexOf('--setting-sources') + 1], '');
+  assert.equal(argv[argv.indexOf('--permission-mode') + 1], 'dontAsk');
+});
+
+test('draft plan: antigravity/gemini/opencode blocked by default, unblocked by config or acknowledgement', () => {
+  // Antigravity allow rules take precedence in every mode, plan included,
+  // so --mode plan --sandbox cannot guarantee a read-only draft (#25).
+  for (const kind of ['antigravity', 'gemini', 'opencode'] as const) {
     const blocked = resolveDraftPlan(baseConfig, modelOf(kind));
     assert.equal(blocked.kind, 'blocked');
     if (blocked.kind === 'blocked') assert.ok(blocked.error.includes('Draft phase blocked'));

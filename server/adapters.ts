@@ -287,23 +287,36 @@ export function parseExecuteReport(output: string): ExecuteReport {
  * - claude-code: `--tools Read,Grep,Glob,Bash` makes only read tools plus
  *   Bash available, `--allowedTools` auto-allows the read tools and a small
  *   set of read-only `gh` commands (pr/issue view/list/diff/checks) so a
- *   code-review draft can actually see the PR, `--disallowedTools` denies
- *   Edit/Write/WebFetch/WebSearch, `--strict-mcp-config` ignores configured
- *   MCP servers, and `--permission-mode plan` is read-only. The allowlist is
- *   overridable via `draftReadOnlyTools` in config.local.json.
- *   (Flag semantics verified against `claude --help`.)
+ *   code-review draft can actually see the PR, and `--disallowedTools`
+ *   denies Edit/Write/WebFetch/WebSearch. Two more flags close the ways a
+ *   draft could still act before approval (#25): `--setting-sources ''`
+ *   loads no user/project/local settings, so allow rules (e.g.
+ *   `Bash(gh pr comment *)`), hooks, and plugins from `~/.claude/` or the
+ *   workspace's `.claude/` cannot widen the draft; and
+ *   `--permission-mode dontAsk` denies everything `--allowedTools` and
+ *   Claude Code's built-in read-only set do not cover. Plan mode is NOT
+ *   read-only for Bash: on auto-mode models it sends shell commands
+ *   outside the allowlist to Claude Code's classifier, which can approve
+ *   them. The allowlist is overridable via `draftReadOnlyTools` in
+ *   config.local.json. Side effects: drafts no longer auto-load
+ *   `CLAUDE.md`, and an API key that exists only in Claude's
+ *   `settings.json` is not seen by drafts (put it in
+ *   `adapters.claude-code.env` instead; a normal `claude` login is still
+ *   read).
  * - cursor: `--mode ask` is read-only Q&A, plus `--sandbox enabled`.
  *   (Verified against `cursor-agent --help`.)
- * - antigravity: `--mode plan` + `--sandbox`. (Verified against `agy --help`.)
- * - gemini / opencode: restriction cannot be guaranteed (Gemini plan mode is
- *   preview and can exit into implementation; OpenCode permission precedence
- *   via env is not documented as overriding user config, and MCP tools are
- *   not covered). Secure default: draft phase is BLOCKED unless the user
- *   configures `draftAdapters.<kind>` in config.local.json or explicitly
- *   lists the kind in `acknowledgeDraftRisk`.
+ * - antigravity / gemini / opencode: restriction cannot be guaranteed.
+ *   Antigravity's explicit allow rules take precedence in every execution
+ *   mode, plan included, and there is no verified way to make a draft
+ *   ignore the user's settings; Gemini plan mode is preview and can exit
+ *   into implementation; OpenCode permission precedence via env is not
+ *   documented as overriding user config, and MCP tools are not covered.
+ *   Secure default: draft phase is BLOCKED unless the user configures
+ *   `draftAdapters.<kind>` in config.local.json or explicitly lists the
+ *   kind in `acknowledgeDraftRisk`.
  */
 export const DRAFT_SAFE_ADAPTERS: AdapterKind[] = ['mock', 'openai-compatible'];
-export const DRAFT_RESTRICTED_ADAPTERS: AdapterKind[] = ['claude-code', 'cursor', 'antigravity'];
+export const DRAFT_RESTRICTED_ADAPTERS: AdapterKind[] = ['claude-code', 'cursor'];
 
 export const DEFAULT_DRAFT_READ_ONLY_TOOLS = [
   'Read',
@@ -335,14 +348,21 @@ function claudeDraftArgs(readOnlyTools: string[]): string[] {
     'WebFetch',
     'WebSearch',
     '--strict-mcp-config',
+    // Empty value is deliberate: load no settings sources at all, so user /
+    // project / local allow rules, hooks, and plugins cannot widen the
+    // draft allowlist (#25).
+    '--setting-sources',
+    '',
     '--permission-mode',
-    'plan',
+    'dontAsk',
   ];
 }
 
 const BUILTIN_DRAFT_ARGS: Partial<Record<AdapterKind, string[]>> = {
   cursor: ['-p', '{prompt}', '--model', '{model}', '--mode', 'ask', '--sandbox', 'enabled'],
-  antigravity: ['-p', '{prompt}', '--model', '{model}', '--mode', 'plan', '--sandbox'],
+  // No antigravity template: its allow rules override plan mode and there
+  // is no verified settings-ignore flag, so drafts are blocked by default
+  // (see the draft-restriction comment above).
 };
 
 const DEFAULT_COMMANDS: Partial<Record<AdapterKind, string>> = {
