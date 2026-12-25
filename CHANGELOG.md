@@ -6,8 +6,66 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Scenery studio — design your own building.** Six one-click presets
+  (Warm Wood, Minimal White, Night Neon, Sakura, Ocean, Industrial Loft)
+  plus custom controls with live 3D preview: building frame color, floor
+  material (wood/concrete/carpet) and color, glass tint, department
+  color palette, furniture style (cozy/modern/minimal), plant density,
+  time of day (day/sunset/night with matching sky and lamp glow), roof
+  sign text and color, ground and tree colors. The theme is saved
+  locally, survives restart, can be copied/pasted as JSON to share, and
+  resets to Warm Wood in one click. No secrets in a theme; invalid
+  themes are rejected safely.
+
+### Changed
+
+- **Every tab redesigned as a designed surface, not a scroll list.**
+  Tasks is a status board (queued / working / waiting for you / needs
+  check / done / closed) with compact cards, search + employee filter,
+  a "+ New task" composer drawer and a detail drawer. Routines are a
+  card grid with human schedules ("Weekdays 9:00", never raw cron in
+  the main UI), on/off switches, next/last run, and a visual schedule
+  picker (frequency, time, weekday chips; cron stays in Advanced).
+  Approvals are grouped queue cards with draft previews and a full-draft
+  drawer. AI service keeps its summary card with the model catalog
+  collapsed under Advanced as a searchable card grid + edit drawer.
+  The office sidebar dispatch form collapses its extra options.
+- **Org chart is a focused view**: the boss (or anyone you click) with
+  two levels below, readable at any company size. Breadcrumb trail,
+  "up one level", back to boss, hidden-report count badges, search
+  jumps focus, and a seat button jumps to the 3D office.
+
+- **Deleting a department now deletes its employees too**, after an
+  explicit confirmation naming the department and everyone in it (plain
+  language, EN/zh-TW). Queued and awaiting-approval tasks of deleted
+  employees are cancelled visibly and their pending approvals closed;
+  their routines are disabled; reports in other departments move up to
+  the next surviving manager. Deletion is blocked while a member's task
+  is actually running, because a running outward action cannot be
+  recalled.
+
 ### Fixed
 
+- **Issues #26\u2013#29 round**: a pretend demo (mock) draft is never
+  executed by a real runtime \u2014 approving it after connecting a real
+  service writes a real draft first and asks for approval of that
+  draft (guarded in approval, approve-again, dispatch, and restart
+  recovery paths), and the demo message now says so. A server restart
+  during the execute phase ends as `needs_verification` (check first,
+  never \u201cdispatch again\u201d), while an approved task that was only queued
+  returns to awaiting approval with a fresh pending approval.
+  `needs_verification` cards (Approvals tab and task detail) now offer
+  \u201cIt already happened \u2014 mark as done\u201d and \u201cClose without doing it\u201d
+  beside \u201cApprove again\u201d, each with its own audit entry, and rejecting
+  after an execute attempt no longer logs the false \u201cno outward action
+  taken\u201d. Creating an outward task for an employee whose only
+  tool-capable runtimes have drafts blocked by default
+  (Antigravity/Gemini/OpenCode) warns immediately; chat-only guidance
+  now suggests Claude Code or Cursor (not Antigravity), and the setup
+  wizard notes beside Antigravity, Gemini CLI and OpenCode that
+  outward tasks need extra settings (EN/zh-TW).
 - **Claude Code drafts can no longer act before approval** (#25): the
   draft template now passes `--setting-sources ''` (no user/project/local
   settings, so allow rules, hooks, and plugins cannot widen the draft)

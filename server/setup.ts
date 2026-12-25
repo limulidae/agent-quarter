@@ -892,6 +892,7 @@ export function buildConfigExport(state: OfficeState) {
   return {
     version: 1,
     companyName: state.companyName,
+    theme: state.theme,
     departments: state.departments,
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
     models: state.models.map((m) => ({

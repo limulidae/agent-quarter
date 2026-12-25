@@ -1,4 +1,4 @@
-import type { Employee } from '../shared/types.js';
+import type { Employee, OfficeState } from '../shared/types.js';
 
 /**
  * Validate reporting lines: no self-manager, manager must exist, and no
@@ -27,4 +27,119 @@ export function validateReportingLines(
     }
   }
   return null;
+}
+
+export interface DepartmentDeletionSummary {
+  departmentName: string;
+  deletedEmployees: string[];
+  cancelledTasks: string[];
+  disabledRoutines: string[];
+  reassignedReports: string[];
+}
+
+/**
+ * Delete a department together with its employees (Santino's request:
+ * deleting a department deletes its people too, after an explicit
+ * confirmation in the UI naming everyone affected).
+ *
+ * Safety rules:
+ * - A task that is actually running blocks the deletion: an outward
+ *   execute phase may already be sending/commenting, and deleting the
+ *   employee mid-run could not recall it. The caller surfaces the error.
+ * - Queued / awaiting-approval tasks of deleted employees are cancelled
+ *   visibly (failed with a plain reason) and their pending approvals are
+ *   closed, never orphaned.
+ * - Routines assigned to deleted employees are disabled (kept for the
+ *   record, scheduler skips them) with an audit entry.
+ * - Employees in other departments who reported to a deleted manager move
+ *   up to the first surviving manager in the chain, or to the boss.
+ * Returns an error string when blocked, otherwise the summary.
+ */
+export function deleteDepartmentCascade(
+  state: OfficeState,
+  departmentId: string,
+  audit: (action: string, detail: string) => void,
+): { error: string } | { summary: DepartmentDeletionSummary } {
+  const department = state.departments.find((d) => d.id === departmentId);
+  if (!department) return { error: 'Department not found' };
+  const members = state.employees.filter((e) => e.departmentId === departmentId);
+  const memberIds = new Set(members.map((e) => e.id));
+
+  const running = state.tasks.filter((t) => memberIds.has(t.employeeId) && t.status === 'running');
+  if (running.length > 0) {
+    const names = running.map((t) => `"${t.title}"`).join(', ');
+    return {
+      error:
+        `Cannot delete ${department.name} yet: ${running.length} task(s) are running right now (${names}). ` +
+        'Wait for them to finish, then delete again — a running outward action cannot be recalled.',
+    };
+  }
+
+  const now = new Date().toISOString();
+  const cancelledTasks: string[] = [];
+  for (const task of state.tasks) {
+    if (!memberIds.has(task.employeeId)) continue;
+    if (task.status === 'queued' || task.status === 'awaiting_approval') {
+      task.status = 'failed';
+      task.error = `Cancelled: department ${department.name} and its employees were deleted.`;
+      task.updatedAt = now;
+      cancelledTasks.push(task.title);
+      for (const approval of state.approvals) {
+        if (approval.taskId === task.id && approval.status === 'pending') {
+          approval.status = 'rejected';
+          approval.decidedAt = now;
+        }
+      }
+      audit('task.cancelled', `"${task.title}" cancelled: department ${department.name} deleted`);
+    }
+  }
+
+  const disabledRoutines: string[] = [];
+  for (const routine of state.routines) {
+    if (memberIds.has(routine.employeeId) && routine.enabled) {
+      routine.enabled = false;
+      disabledRoutines.push(routine.name);
+      audit(
+        'routine.disabled',
+        `"${routine.name}" disabled: its employee was deleted with department ${department.name}`,
+      );
+    }
+  }
+
+  // Reports outside the department move up past deleted managers.
+  const byId = new Map(state.employees.map((e) => [e.id, e]));
+  const reassignedReports: string[] = [];
+  for (const employee of state.employees) {
+    if (memberIds.has(employee.id) || !employee.managerId || !memberIds.has(employee.managerId)) continue;
+    let managerId: string | null = employee.managerId;
+    const seen = new Set<string>();
+    while (managerId && memberIds.has(managerId) && !seen.has(managerId)) {
+      seen.add(managerId);
+      managerId = byId.get(managerId)?.managerId ?? null;
+    }
+    employee.managerId = managerId && !memberIds.has(managerId) ? managerId : null;
+    reassignedReports.push(employee.name);
+    audit(
+      'employee.reassigned',
+      `${employee.name} now reports to ${employee.managerId ? (byId.get(employee.managerId)?.name ?? 'the boss') : 'the boss'} (manager deleted with ${department.name})`,
+    );
+  }
+
+  state.employees = state.employees.filter((e) => !memberIds.has(e.id));
+  state.departments = state.departments.filter((d) => d.id !== departmentId);
+  const summary: DepartmentDeletionSummary = {
+    departmentName: department.name,
+    deletedEmployees: members.map((m) => m.name),
+    cancelledTasks,
+    disabledRoutines,
+    reassignedReports,
+  };
+  audit(
+    'department.deleted',
+    `Deleted department ${department.name} with ${members.length} employee(s)` +
+      (members.length ? ` (${summary.deletedEmployees.join(', ')})` : '') +
+      (cancelledTasks.length ? `; cancelled ${cancelledTasks.length} task(s)` : '') +
+      (disabledRoutines.length ? `; disabled ${disabledRoutines.length} routine(s)` : ''),
+  );
+  return { summary };
 }

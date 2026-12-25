@@ -46,7 +46,11 @@ export class Store {
 /**
  * Repair persisted state after a restart. Returns true when anything changed.
  * - Tasks left 'running'/'queued' by a previous process can never finish:
- *   mark them 'interrupted' with an audit entry instead of stuck forever.
+ *   mark them 'interrupted' with an audit entry instead of stuck forever,
+ *   except outward execute-phase tasks (#27): one that was running may
+ *   already have acted, so it becomes 'needs_verification' (check first,
+ *   never "dispatch again"); one that was only queued never started, so
+ *   it returns to 'awaiting_approval' with a fresh pending approval.
  * - Employees reset to idle, except those genuinely awaiting approval.
  * - One-time migration: strip the old seed's implicit mock fallback so a
  *   failed real run can no longer silently complete with fake output.
@@ -87,11 +91,51 @@ export function normalizeLoadedState(state: OfficeState): boolean {
       task.resultIsMock = false;
       changed = true;
     }
+    if (task.executeAttempted === undefined) {
+      // Legacy state predates the flag (#28): a needs_verification task
+      // by definition may already have acted.
+      task.executeAttempted = task.status === 'needs_verification';
+      changed = true;
+    }
     if (task.status === 'running' || task.status === 'queued') {
-      task.status = 'interrupted';
-      task.error = 'Server restarted before this task finished; marked interrupted. Please dispatch again.';
+      const wasRunning = task.status === 'running';
+      if (task.outward && task.phase === 'execute' && wasRunning) {
+        // The action may already have happened before the restart (#27).
+        // Same care as an execute failure/timeout: check first, and let
+        // the boss mark it done, close it, or approve again (#28).
+        task.status = 'needs_verification';
+        task.executeAttempted = true;
+        task.error =
+          'Server restarted while the execute phase was running. The outward action may already have happened, so it was NOT retried automatically. Check whether it went through; then mark it done, close it, or approve again only if it did not happen.';
+        audit(
+          'task.needs_verification',
+          `"${task.title}" was executing when the server restarted; check whether the action already happened`,
+        );
+      } else if (task.outward && task.phase === 'execute' && task.draft) {
+        // Approved but only queued: nothing had started yet (#27), so
+        // the approved draft simply waits for a fresh approval.
+        task.status = 'awaiting_approval';
+        task.error =
+          'Server restarted before the approved draft started executing, so nothing was sent yet. Approve again when ready.';
+        if (!state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
+          state.approvals.unshift({
+            id: `approval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            taskId: task.id,
+            status: 'pending',
+            createdAt: now,
+            decidedAt: null,
+          });
+        }
+        audit(
+          'task.awaiting_approval',
+          `"${task.title}" was approved but had not started when the server restarted; awaiting a fresh approval, nothing sent`,
+        );
+      } else {
+        task.status = 'interrupted';
+        task.error = 'Server restarted before this task finished; marked interrupted. Please dispatch again.';
+        audit('task.interrupted', `"${task.title}" interrupted by server restart`);
+      }
       task.updatedAt = now;
-      audit('task.interrupted', `"${task.title}" interrupted by server restart`);
       changed = true;
     }
   }

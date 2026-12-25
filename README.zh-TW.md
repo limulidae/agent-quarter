@@ -98,10 +98,10 @@ OpenAI 用 `https://api.openai.com/v1`，OpenRouter 用 `https://openrouter.ai/a
 全部在 Web UI 的「**組織設定**」分頁，不用改 JSON：
 
 - **樓層**：由部門的「樓層」欄位決定。把部門設到一個新的樓層數字（例如 4），就等於開了新樓層；3D 辦公室的樓層切換器會自動出現 4F。把部門搬樓層，部門裡的員工一起搬。
-- **部門**：新增／編輯／刪除部門，設定名稱、樓層、說明，以及「機密部門（只准內部 model）」。部門裡還有員工時不能刪除，先把員工搬走。
+- **部門**：新增／編輯／刪除部門，設定名稱、樓層、說明，以及「機密部門（只准內部 model）」。刪除部門會連同裡面的員工一起刪，刪之前會跳確認並列出所有人；有員工任務執行中時會擋下。
 - **員工**：新增／編輯／刪除員工，設定姓名、職稱、部門、**主管（匯報線）**、預設 model、允許使用的 model、備援 model、工作目錄。刪除主管時，下屬自動改向其主管匯報。
 - 組織圖、3D 辦公室、部門卡片即時反映所有變更，設定存在本機 `data/state.json`（已 gitignore）。
-- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。會讓進行中任務（排隊/執行/待批准）失去員工或部門的匯入會被拒絕；刪除有進行中任務的員工或部門也會被擋。
+- **匯入／匯出**：組織設定分頁可以匯出 JSON（部門／員工／model 目錄／routines，不含 endpoint 與金鑰）備份或搬到另一台電腦，再匯入還原。匯入時本機已設定的 endpoint 會保留。會讓進行中任務（排隊/執行/待批准）失去員工或部門的匯入會被拒絕；刪除有執行中任務的員工或部門也會被擋。
 
 ## Model 與 Adapter
 
@@ -133,12 +133,25 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 ## 主動巡邏與批准
 
-- **Routines**：cron 排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。在「主動巡邏」分頁啟用或立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
+- **Routines**：排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。「主動巡邏」分頁用看得懂的時間（「平日 9:00」）和視覺選擇器（頻率、時間、星期），原始 cron 只放在進階。用開關啟用，或在卡片上立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
 - **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
-- **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿唯讀執行：`--tools Read,Grep,Glob,Bash`、`--allowedTools` 只放唯讀工具與唯讀 `gh` 指令（`gh pr view/diff/list/checks`、`gh issue view/list`），讓 code review 草稿看得到 PR，另加 `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`、`--strict-mcp-config`、`--setting-sources ''`（不載入 user/project/local settings，allow 規則、hooks、plugins 無法放寬草稿）與 `--permission-mode dontAsk`（allowlist 以外一律拒絕；plan mode 對 Bash 不是唯讀，Claude Code 的 classifier 可能放行指令）——allowlist 可用本機設定 `draftReadOnlyTools` 覆寫。副作用：Claude 草稿不再自動載入 `CLAUDE.md`，只存在 Claude `settings.json` 的 API key 草稿也看不到（請改放 `adapters.claude-code.env`；一般的 `claude` 登入仍會讀）。Cursor 草稿用 `--mode ask --sandbox enabled`。Antigravity、Gemini 與 OpenCode 無法保證工具限制（Antigravity 的 allow 規則在每個模式都優先，plan 也不例外，且沒有已驗證可忽略使用者 settings 的方式；Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。草稿預設在員工工作目錄跑（有 allowlist 檢查），唯讀工具才有 repo context；設 `draftUseEmployeeWorkspace: false` 可改到 `data/draft-workspaces/` 隔離目錄。
-- **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence，再到批准分頁按「重新批准」重新批准同一份保留的草稿。如果根本沒有 runtime 能執行（純聊天 API 或示範模式），什麼都不會被嘗試：無工具的候選會被跳過、改用 CLI 備援；否則任務會回到等待批准並產生新的批准，讓你修好設定後重新批准。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。
+- **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿唯讀執行：`--tools Read,Grep,Glob,Bash`、`--allowedTools` 只放唯讀工具與唯讀 `gh` 指令（`gh pr view/diff/list/checks`、`gh issue view/list`），讓 code review 草稿看得到 PR，另加 `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`、`--strict-mcp-config`、`--setting-sources ''`（不載入 user/project/local settings，allow 規則、hooks、plugins 無法放寬草稿）與 `--permission-mode dontAsk`（allowlist 以外一律拒絕；plan mode 對 Bash 不是唯讀，Claude Code 的 classifier 可能放行指令）——allowlist 可用本機設定 `draftReadOnlyTools` 覆寫。副作用：Claude 草稿不再自動載入 `CLAUDE.md`，只存在 Claude `settings.json` 的 API key 草稿也看不到（請改放 `adapters.claude-code.env`；一般的 `claude` 登入仍會讀）。Cursor 草稿用 `--mode ask --sandbox enabled`。Antigravity、Gemini 與 OpenCode 無法保證工具限制（Antigravity 的 allow 規則在每個模式都優先，plan 也不例外，且沒有已驗證可忽略使用者 settings 的方式；Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。幫只有這類 runtime 的員工建立對外任務時會立刻警告，設定精靈也在 Antigravity、Gemini CLI 與 OpenCode 旁註明對外任務需這些額外設定（Claude Code 與 Cursor 可直接用）。草稿預設在員工工作目錄跑（有 allowlist 檢查），唯讀工具才有 repo context；設 `draftUseEmployeeWorkspace: false` 可改到 `data/draft-workspaces/` 隔離目錄。
+- **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence，再到批准分頁選「已經發生了 — 標記完成」、「不做了 — 直接關閉」，或（只有確定沒發生時）「重新批准」同一份保留的草稿。示範模式的假草稿永遠不會被照樣執行：接上真的 AI 後批准它，會先寫一份真草稿讓你批准。執行階段中伺服器重啟也會以 `needs_verification` 結束（先確認）；已批准但還在排隊的任務則回到等待批准，因為什麼都還沒開始。如果根本沒有 runtime 能執行（純聊天 API 或示範模式），什麼都不會被嘗試：無工具的候選會被跳過、改用 CLI 備援；否則任務會回到等待批准並產生新的批准，讓你修好設定後重新批准。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。
 - **同一員工一次一件**：派給同一員工的任務（手動、routine、批准執行階段）以 FIFO 排隊，狀態顯示 `queued`，不會同時共用一個資料夾跑兩件。不同員工仍平行。
 - **即時更新**：狀態變化經 WebSocket（`/api/ws`，遵守 `AQ_TOKEN`）推送；斷線自動重連，僅在斷線時以 15 秒輪詢備援。更新不會重置 3D 視角或洗掉表單草稿。
+
+## 設計你的辦公室
+
+在辦公室分頁按 **🎨 設計我的辦公室** 開啟佈景工作室：六種預設
+（暖木小屋、極簡白、霓虹夜城、櫻花季、海洋藍、工業風）加自訂控制
+——建築框色、地板材質/顏色、玻璃色調、部門配色、家具風格、植物
+多寡、時間氛圍（白天/黃昏/夜晚）、屋頂招牌文字/顏色、地面與樹木
+顏色——全部即時 3D 預覽。主題存在本機、包含在設定匯出/匯入裡、
+可複製成 JSON 分享；不含任何秘密，無效主題會被拒絕。
+
+組織圖是聚焦檢視（老闆或你點的人，往下兩層，麵包屑＋上一層），
+公司再大也看得清；任務分頁是狀態看板，審核是分組佇列，模型目錄
+是 AI 服務 → 進階裡的可搜尋卡片格。
 
 ## 架構
 

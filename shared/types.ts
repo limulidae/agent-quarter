@@ -54,6 +54,8 @@ export type TaskStatus =
   | 'done'
   | 'failed'
   | 'rejected'
+  /** Closed by the boss from needs_verification without another attempt (#28). */
+  | 'closed'
   | 'interrupted'
   /** Execute phase ended without proof the outward action happened; needs a human check. */
   | 'needs_verification';
@@ -80,6 +82,13 @@ export interface Task {
   draftModelUsedId: string | null;
   /** True when the draft came from the mock adapter (never presented as real). */
   draftIsMock: boolean;
+  /**
+   * True once a tool-capable runtime has actually started the execute
+   * phase, so the outward action may already have happened. Absent in
+   * state files written before #28 (inferred on load for
+   * needs_verification tasks).
+   */
+  executeAttempted?: boolean;
   result: string | null;
   /** True when the result came from the mock adapter (never presented as real). */
   resultIsMock: boolean;
@@ -119,7 +128,11 @@ export interface AuditEntry {
   detail: string;
 }
 
+import type { OfficeTheme } from './theme.js';
+
 export interface OfficeState {
+  /** Scenery theme chosen in the Theme studio; absent = Warm Wood default. */
+  theme?: OfficeTheme;
   /** Company display name, set by the setup wizard (older state files may lack it). */
   companyName?: string;
   /** One-time migrations applied to persisted state. */

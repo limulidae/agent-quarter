@@ -90,11 +90,14 @@ test('outward task: draft first, approval shows draft, then execute', async () =
   decideApproval(store, config, task.id, true);
   await waitFor(task, ['done', 'failed', 'needs_verification', 'awaiting_approval']);
   // Mock is tool-less: an outward action can never be marked done (#8),
-  // and since nothing was attempted the task returns to awaiting_approval
-  // with a fresh pending approval instead of a dead end (#20).
+  // and a pretend draft is never executed as written (#26): since
+  // nothing was attempted and no real runtime is available, the task
+  // returns to awaiting_approval with a fresh pending approval and a
+  // message saying a real draft will be written first (#20/#26).
   assert.equal(task.status, 'awaiting_approval');
-  assert.equal(task.phase, 'execute');
+  assert.equal(task.phase, 'draft');
   assert.ok(String(task.error).includes('nothing was actually sent'));
+  assert.ok(String(task.error).includes('real draft will be written first'));
   assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
   assert.ok(store.state.audit.some((a) => a.action === 'approval.approved'));
 });
@@ -259,6 +262,9 @@ test('execute phase without AQ_RESULT performed:true is needs_verification, neve
   });
   await waitFor(task, ['awaiting_approval', 'failed']);
   assert.equal(task.status, 'awaiting_approval');
+  // Real draft (#26: a mock draft would be re-drafted, not executed).
+  task.draft = 'Real draft written by a real AI';
+  task.draftIsMock = false;
   // Switch the employee to the refusing real runtime for the execute phase.
   const employee = store.state.employees.find((e) => e.id === 'admin-1')!;
   employee.defaultModelId = 'claude-sonnet';

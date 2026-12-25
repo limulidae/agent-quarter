@@ -1,7 +1,7 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Task, TaskPhase } from '../shared/types.js';
-import { parseExecuteReport, runAdapter } from './adapters.js';
+import type { ModelConfig, Task, TaskPhase } from '../shared/types.js';
+import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
 import { isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
 import type { Store } from './store.js';
@@ -9,6 +9,31 @@ import type { Store } from './store.js';
 export function newId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
+
+/** A runtime that can actually perform an outward action (has tools). */
+function isToolCapable(model: ModelConfig): boolean {
+  return model.adapter !== 'mock' && model.adapter !== 'openai-compatible';
+}
+
+/**
+ * A real (non-mock) runtime that may write a draft: chat APIs have no
+ * tools, Claude Code/Cursor drafts are tool-restricted, and
+ * Antigravity/Gemini/OpenCode drafts are blocked by default (#25/#29).
+ */
+function isRealDraftCapable(config: AppConfig, model: ModelConfig): boolean {
+  return model.adapter !== 'mock' && resolveDraftPlan(config, model).kind !== 'blocked';
+}
+
+function blockedDraftNames(config: AppConfig, candidates: ModelConfig[]): string {
+  return [
+    ...new Set(
+      candidates.filter((m) => isToolCapable(m) && !isRealDraftCapable(config, m)).map((m) => m.name),
+    ),
+  ].join(', ');
+}
+
+const MOCK_DRAFT_WAITING =
+  'nothing was actually sent, commented, merged, or printed. This draft is pretend (demo), so it will never be executed as written. Connect a real AI service with tools, then approve again \u2014 a real draft will be written first for your approval.';
 
 export interface CreateTaskInput {
   title: string;
@@ -47,6 +72,7 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     draft: null,
     draftModelUsedId: null,
     draftIsMock: false,
+    executeAttempted: false,
     result: null,
     resultIsMock: false,
     error: null,
@@ -57,17 +83,31 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
   };
   if (outward) {
     // Warn up front when this employee could never execute the outward
-    // action (chat-only/mock only), instead of after approval (#20).
+    // action (chat-only/mock only, #20) or could never write a real
+    // draft because every tool-capable runtime's drafts are blocked by
+    // default (Antigravity/Gemini/OpenCode, #29), instead of failing
+    // right after creation or after approval.
     const department = store.state.departments.find((d) => d.id === employee.departmentId);
     const demoMode = config.setup?.provider === 'demo';
-    const { candidates } = department
+    const { candidates, error: routingError } = department
       ? resolveCandidates(employee, department, task, store.state.models)
-      : { candidates: [] };
-    const toolCapable = candidates.some((m) => m.adapter !== 'mock' && m.adapter !== 'openai-compatible');
-    if (demoMode || !toolCapable) {
-      task.error = demoMode
-        ? 'Heads-up: demo mode cannot perform outward actions. The draft will wait for approval until a real AI service with tools is connected.'
-        : `Heads-up: ${employee.name} runs on a chat-only AI service with no tools, so this outward action cannot be executed yet. The draft will wait until the employee gets a CLI runtime (Claude Code, Cursor, Antigravity).`;
+      : { candidates: [] as ModelConfig[], error: 'Department not found' };
+    const toolCapable = candidates.filter(isToolCapable);
+    const realDraftCapable = candidates.filter((m) => isRealDraftCapable(config, m));
+    if (demoMode) {
+      task.error =
+        'Heads-up: demo mode cannot perform outward actions, and its draft is pretend. After a real AI service with tools is connected, approving writes a real draft first for your approval.';
+    } else if (routingError || candidates.length === 0) {
+      task.error = `Heads-up: ${routingError ?? 'No usable model'}. Fix the setup before this outward task can draft or execute.`;
+    } else if (toolCapable.length === 0) {
+      task.error = candidates.every((m) => m.adapter === 'mock')
+        ? `Heads-up: ${employee.name} only has Mock (demo), so this outward action cannot be executed yet and the draft will be pretend. Give the employee a CLI runtime (Claude Code or Cursor), then approve \u2014 a real draft will be written first.`
+        : `Heads-up: ${employee.name} runs on a chat-only AI service with no tools, so this outward action cannot be executed yet. The draft will wait until the employee gets a CLI runtime (Claude Code or Cursor).`;
+    } else if (realDraftCapable.length === 0) {
+      task.error =
+        `Heads-up: ${employee.name}'s only tool-capable runtime(s) (${blockedDraftNames(config, candidates)}) ` +
+        'have drafts blocked by default, because their draft tool restriction cannot be guaranteed, so this outward task cannot write a real draft yet. ' +
+        'Configure a read-only draftAdapters command or acknowledgeDraftRisk in config.local.json, or give the employee Claude Code or Cursor.';
     }
   }
   store.state.tasks.unshift(task);
@@ -145,7 +185,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     store.save();
     return;
   }
-  const phase: TaskPhase = task.phase;
+  let phase: TaskPhase = task.phase;
 
   const fail = (message: string) => {
     task.status = 'failed';
@@ -169,6 +209,27 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     store.save();
   };
 
+  // Nothing was attempted: park the task back in the approval queue with
+  // a fresh pending approval instead of spending the approval (#20/#26).
+  const returnToApproval = (message: string, auditDetail: string) => {
+    task.status = 'awaiting_approval';
+    task.error = message;
+    task.updatedAt = new Date().toISOString();
+    employee.status = 'waiting';
+    employee.currentTaskId = null;
+    if (!store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
+      store.state.approvals.unshift({
+        id: newId('approval'),
+        taskId: task.id,
+        status: 'pending',
+        createdAt: task.updatedAt,
+        decidedAt: null,
+      });
+    }
+    store.audit('task.awaiting_approval', auditDetail);
+    store.save();
+  };
+
   const demoMode = config.setup?.provider === 'demo';
   let { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
   if (demoMode) {
@@ -184,6 +245,39 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   if (error || candidates.length === 0) {
     fail(error ?? 'No usable model');
     return;
+  }
+  // A pretend (mock/demo) draft must never be executed by a real runtime
+  // (#26): approving it after connecting a real service writes a real
+  // draft first and asks for approval of that. This guard covers every
+  // path into the execute phase (approval, approve-again, restart
+  // recovery, legacy state), not just decideApproval.
+  if (task.outward && task.draftIsMock && (phase === 'execute' || !demoMode)) {
+    const realDraftCapable = demoMode ? [] : candidates.filter((m) => isRealDraftCapable(config, m));
+    if (phase === 'execute' && realDraftCapable.length > 0) {
+      task.phase = 'draft';
+      phase = 'draft';
+      candidates = realDraftCapable;
+      task.error =
+        'That draft was pretend (demo), so it will not be executed. A real draft is being written first; approve the real draft before anything is sent.';
+      store.audit(
+        'task.redraft',
+        `"${task.title}": pretend demo draft will not be executed; writing a real draft for a fresh approval`,
+      );
+      store.save();
+    } else if (phase === 'draft' && realDraftCapable.length > 0) {
+      // Re-drafting after a mock draft: never fall back to mock again.
+      candidates = realDraftCapable;
+    } else {
+      task.phase = 'draft';
+      const blocked = blockedDraftNames(config, candidates);
+      returnToApproval(
+        blocked
+          ? `Nothing was sent. This draft is pretend (demo), and drafts are blocked by default for ${blocked}, so a real draft cannot be written yet. Configure a read-only draftAdapters command or acknowledgeDraftRisk in config.local.json, or give this employee Claude Code or Cursor, then approve again \u2014 a real draft will be written first for your approval.`
+          : `Demo mode: ${MOCK_DRAFT_WAITING}`,
+        `"${task.title}" cannot execute a pretend demo draft yet; awaiting a fresh approval to write a real draft first`,
+      );
+      return;
+    }
   }
   // Outward execute phase: exactly one attempt, never a fallback retry.
   // If the first runtime fails or times out, the action may already have
@@ -203,30 +297,14 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
       // draft again. The draft is preserved verbatim.
       const first = candidates[0];
       const realDraft = task.draft !== null && !task.draftIsMock;
-      task.status = 'awaiting_approval';
-      task.error =
+      returnToApproval(
         first?.adapter === 'mock'
           ? realDraft
             ? 'This approved draft was written by a real AI, but only demo mode is available now, so nothing was sent. Your draft is preserved: reconnect your AI service, then approve again.'
-            : 'Demo mode: nothing was actually sent, commented, merged, or printed. Connect a real AI service with tools, then approve again.'
-          : `"${first?.name ?? 'This AI service'}" is a chat-only AI service with no tools, so it cannot actually send, comment, merge, or print. Nothing was performed. Give this employee a CLI runtime (Claude Code, Cursor, Antigravity), then approve again.`;
-      task.updatedAt = new Date().toISOString();
-      employee.status = 'waiting';
-      employee.currentTaskId = null;
-      if (!store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
-        store.state.approvals.unshift({
-          id: newId('approval'),
-          taskId: task.id,
-          status: 'pending',
-          createdAt: task.updatedAt,
-          decidedAt: null,
-        });
-      }
-      store.audit(
-        'task.awaiting_approval',
+            : `Demo mode: ${MOCK_DRAFT_WAITING}`
+          : `"${first?.name ?? 'This AI service'}" is a chat-only AI service with no tools, so it cannot actually send, comment, merge, or print. Nothing was performed. Give this employee a CLI runtime (Claude Code or Cursor), then approve again.`,
         `"${task.title}" cannot execute yet (no tool-capable runtime); draft preserved, awaiting a fresh approval`,
       );
-      store.save();
       return;
     }
     if (toolCapable[0].id !== candidates[0].id) {
@@ -261,6 +339,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   const failures: string[] = [];
   for (const model of candidates) {
     task.modelUsedId = model.id;
+    if (outwardExecute) task.executeAttempted = true;
     store.save();
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
@@ -272,9 +351,11 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
           ? `[Warning: real model failed (${failures.join('; ')}). Below is fake output from your explicitly configured mock fallback, not real work.]\n`
           : '';
       if (phase === 'draft') {
+        const redraftedReal = task.draftIsMock && !isMock;
         task.draft = mockNote + result.output;
         task.draftModelUsedId = model.id;
         task.draftIsMock = isMock;
+        if (redraftedReal) task.error = null;
         task.status = 'awaiting_approval';
         employee.status = 'waiting';
         employee.currentTaskId = null;
@@ -379,7 +460,18 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
   if (!approve) {
     task.status = 'rejected';
     if (employee && employee.currentTaskId === null) employee.status = 'idle';
-    store.audit('approval.rejected', `Rejected draft of "${task.title}"; no outward action taken`);
+    if (task.executeAttempted) {
+      // An execute attempt already ran (#28): claiming "no outward
+      // action taken" would be false. Only promise no further attempt.
+      task.error =
+        'Closed by rejection after an execute attempt. No further attempt will be made; the earlier attempt may already have performed the outward action, so check before doing it another way.';
+      store.audit(
+        'approval.rejected',
+        `Rejected "${task.title}" after an execute attempt; no further attempt will be made (the earlier attempt may already have performed the action)`,
+      );
+    } else {
+      store.audit('approval.rejected', `Rejected draft of "${task.title}"; no outward action taken`);
+    }
     store.save();
     return task;
   }
@@ -395,6 +487,56 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
     );
     store.save();
     void runTask(store, config, task.id);
+    return task;
+  }
+
+  if (task.draftIsMock) {
+    // A pretend demo draft is never executed as written (#26). With a
+    // real draft-capable runtime, approval starts a real draft phase
+    // and the boss approves that draft before anything is sent.
+    // Without one, the task waits in the approval queue with the
+    // reason visible instead of spending the approval.
+    const demoMode = config.setup?.provider === 'demo';
+    const { candidates, error: routingError } = resolveCandidates(
+      employee!,
+      department!,
+      task,
+      store.state.models,
+    );
+    const realDraftCapable = demoMode ? [] : candidates.filter((m) => isRealDraftCapable(config, m));
+    task.phase = 'draft';
+    if (realDraftCapable.length > 0) {
+      task.status = 'queued';
+      task.error =
+        'That draft was pretend (demo), so it will not be executed. A real draft is being written first; approve the real draft before anything is sent.';
+      store.audit(
+        'approval.approved',
+        `Approved "${task.title}" to write a real draft (pretend demo draft will not be executed; approve the real draft to execute)`,
+      );
+      store.save();
+      void runTask(store, config, task.id);
+      return task;
+    }
+    task.status = 'awaiting_approval';
+    const blocked = blockedDraftNames(config, candidates);
+    task.error = blocked
+      ? `Nothing was sent. This draft is pretend (demo), and drafts are blocked by default for ${blocked}, so a real draft cannot be written yet. Configure a read-only draftAdapters command or acknowledgeDraftRisk in config.local.json, or give this employee Claude Code or Cursor, then approve again \u2014 a real draft will be written first for your approval.`
+      : routingError
+        ? `Nothing was sent. This draft is pretend (demo), so it will never be executed as written. Fix the setup first (${routingError}), then approve again \u2014 a real draft will be written first for your approval.`
+        : `Demo mode: ${MOCK_DRAFT_WAITING}`;
+    if (employee && employee.currentTaskId === null) employee.status = 'waiting';
+    store.state.approvals.unshift({
+      id: newId('approval'),
+      taskId: task.id,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+      decidedAt: null,
+    });
+    store.audit(
+      'approval.approved',
+      `Approved "${task.title}", but its draft is pretend (demo) and no real draft can be written yet; nothing sent, awaiting a fresh approval`,
+    );
+    store.save();
     return task;
   }
 
@@ -431,6 +573,12 @@ export function retryApproval(store: Store, taskId: string): Task {
   }
   task.phase = 'execute';
   task.status = 'awaiting_approval';
+  // needs_verification means an execute attempt may already have acted;
+  // a later rejection must not claim otherwise (#28).
+  task.executeAttempted = true;
+  if (task.draftIsMock && !(task.error ?? '').includes('pretend')) {
+    task.error = `${task.error ? `${task.error} ` : ''}Note: this draft is pretend (demo); approving again writes a real draft first instead of executing the pretend one.`;
+  }
   task.updatedAt = new Date().toISOString();
   store.state.approvals.unshift({
     id: newId('approval'),
@@ -442,6 +590,60 @@ export function retryApproval(store: Store, taskId: string): Task {
   const employee = store.state.employees.find((e) => e.id === task.employeeId);
   if (employee && employee.currentTaskId === null) employee.status = 'waiting';
   store.audit('approval.retry', `Fresh approval created for "${task.title}" (same draft, approve again)`);
+  store.save();
+  return task;
+}
+
+/**
+ * Close a needs_verification task by the boss's own check (#28):
+ * - 'done': the action already happened; mark done without another
+ *   attempt, so it is never sent/commented/merged twice.
+ * - 'closed': do not do it (again); close with no further attempt.
+ * Each outcome writes its own audit entry naming the boss's decision.
+ */
+export function resolveNeedsVerification(store: Store, taskId: string, outcome: 'done' | 'closed'): Task {
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  if (task.status !== 'needs_verification') {
+    throw new Error(`This task is ${task.status}, not needs_verification; nothing to resolve.`);
+  }
+  const now = new Date().toISOString();
+  for (const approval of store.state.approvals) {
+    if (approval.taskId === task.id && approval.status === 'pending') {
+      approval.status = 'rejected';
+      approval.decidedAt = now;
+    }
+  }
+  task.executeAttempted = true;
+  task.updatedAt = now;
+  const employee = store.state.employees.find((e) => e.id === task.employeeId);
+  if (employee && employee.currentTaskId === null) {
+    employee.status = store.state.tasks.some(
+      (t) => t.employeeId === employee.id && t.id !== task.id && t.status === 'awaiting_approval',
+    )
+      ? 'waiting'
+      : 'idle';
+  }
+  if (outcome === 'done') {
+    task.status = 'done';
+    task.error = null;
+    if (!task.result) {
+      task.result = 'Marked done by you: you confirmed the outward action already happened.';
+      task.resultIsMock = false;
+    }
+    store.audit(
+      'task.verified_done',
+      `You confirmed "${task.title}" already happened; marked done without another attempt`,
+    );
+  } else {
+    task.status = 'closed';
+    task.error =
+      'Closed by you without another attempt. The earlier execute attempt may already have performed the outward action, so check before doing it another way.';
+    store.audit(
+      'task.closed_without_doing',
+      `You closed "${task.title}" without another attempt (the earlier attempt may already have performed the action)`,
+    );
+  }
   store.save();
   return task;
 }

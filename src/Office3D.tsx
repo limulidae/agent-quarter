@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { Department, Employee, OfficeState } from '../shared/types';
+import { themeFromState, type OfficeTheme } from '../shared/theme';
 
 interface Props {
   state: OfficeState;
@@ -47,6 +48,29 @@ const BOOK_COLORS = [
   '#b56576',
 ];
 const LEAF_COLORS = ['#4f772d', '#5a8a3f', '#6b9e4f', '#3e6b34', '#7fb069', '#588157'];
+
+/** Active scenery theme, set from state before each world rebuild. */
+let THEME: OfficeTheme = themeFromState(undefined);
+const leafColor = (i: number) =>
+  THEME.treeColor === '#4f772d' ? LEAF_COLORS[i % LEAF_COLORS.length] : mixLeaf(i);
+function mixLeaf(i: number): string {
+  const c = new THREE.Color(THEME.treeColor);
+  c.offsetHSL(((i % 5) - 2) * 0.012, 0, ((i % 3) - 1) * 0.045);
+  return `#${c.getHexString()}`;
+}
+const LIGHTING = {
+  day: { hemi: 0.95, sun: 2.0, sunColor: '#ffedd0', fill: 0.4, fog: '#f6e8d2', exposure: 1.12, lamp: 7 },
+  sunset: {
+    hemi: 0.62,
+    sun: 1.35,
+    sunColor: '#ffb37a',
+    fill: 0.22,
+    fog: '#f2c9a4',
+    exposure: 1.05,
+    lamp: 11,
+  },
+  night: { hemi: 0.3, sun: 0.45, sunColor: '#8fb4e8', fill: 0.14, fog: '#1d2440', exposure: 1.0, lamp: 16 },
+} as const;
 
 /* ------------------------------------------------------------------ */
 /* Deterministic hashing + colour helpers                              */
@@ -143,9 +167,44 @@ function canvasTexture(
   return texture;
 }
 
-function woodTexture(): THREE.CanvasTexture {
-  return canvasTexture('wood-floor', 512, 512, (ctx, w, h) => {
-    const tones = ['#cfa878', '#c69f6b', '#d8b384', '#c29a66', '#d2ab76'];
+function woodTexture(base = '#cfa878', material: OfficeTheme['floorMaterial'] = 'wood'): THREE.CanvasTexture {
+  return canvasTexture(`floor-${material}-${base}`, 512, 512, (ctx, w, h) => {
+    if (material !== 'wood') {
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, w, h);
+      // concrete: large soft slabs; carpet: fine speckle weave
+      if (material === 'concrete') {
+        ctx.strokeStyle = 'rgba(0,0,0,0.14)';
+        ctx.lineWidth = 3;
+        for (let i = 0; i <= 2; i++) {
+          ctx.beginPath();
+          ctx.moveTo((w / 2) * i, 0);
+          ctx.lineTo((w / 2) * i, h);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(0, (h / 2) * i);
+          ctx.lineTo(w, (h / 2) * i);
+          ctx.stroke();
+        }
+        for (let i = 0; i < 500; i++) {
+          ctx.fillStyle = `rgba(${i % 2 ? '255,255,255' : '0,0,0'},0.045)`;
+          ctx.fillRect((i * 173) % w, (i * 311) % h, 22, 14);
+        }
+      } else {
+        for (let i = 0; i < 2600; i++) {
+          ctx.fillStyle = i % 2 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.09)';
+          ctx.fillRect((i * 137) % w, (i * 271) % h, 3, 3);
+        }
+      }
+      return;
+    }
+    const tones = [
+      base,
+      mixColor(base, '#8a5a33', 0.16),
+      mixColor(base, '#ffffff', 0.14),
+      mixColor(base, '#6b4a2f', 0.2),
+      mixColor(base, '#ffffff', 0.06),
+    ];
     const rows = 8;
     const rowH = h / rows;
     for (let r = 0; r < rows; r++) {
@@ -207,13 +266,19 @@ function rugTexture(color: string): THREE.CanvasTexture {
   });
 }
 
-function windowTexture(): THREE.CanvasTexture {
-  return canvasTexture('window-sky', 1024, 256, (ctx, w, h) => {
+function windowTexture(mood: OfficeTheme['lighting'] = 'day'): THREE.CanvasTexture {
+  return canvasTexture(`window-sky-${mood}`, 1024, 256, (ctx, w, h) => {
+    const stops: Record<string, [string, string, string, string]> = {
+      day: ['#a8d4ee', '#cfe8f4', '#fdf0d2', '#fbe3bb'],
+      sunset: ['#7a6bb5', '#e88ca0', '#ffb37a', '#ffd9a0'],
+      night: ['#101736', '#1d2440', '#2a3560', '#3a4470'],
+    };
     const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, '#a8d4ee');
-    grad.addColorStop(0.45, '#cfe8f4');
-    grad.addColorStop(0.78, '#fdf0d2');
-    grad.addColorStop(1, '#fbe3bb');
+    const [s0, s1, s2, s3] = stops[mood];
+    grad.addColorStop(0, s0);
+    grad.addColorStop(0.45, s1);
+    grad.addColorStop(0.78, s2);
+    grad.addColorStop(1, s3);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
     // sun glow
@@ -762,7 +827,7 @@ function makePlant(scale = 1, rawSeed = 0, potColor = '#b5654d'): THREE.Group {
     plant.add(stem);
     const leaf = sphere(
       0.17,
-      LEAF_COLORS[(i + seed) % LEAF_COLORS.length],
+      leafColor(i + seed),
       Math.cos(angle) * len * 0.48,
       0.42 + len * 0.88,
       Math.sin(angle) * len * 0.48,
@@ -784,14 +849,14 @@ function makePlant(scale = 1, rawSeed = 0, potColor = '#b5654d'): THREE.Group {
   for (let i = 0; i < 2; i++) {
     const angle = seed + i * 2.1;
     plant.add(
-      sphere(
-        0.16,
-        LEAF_COLORS[(i + 2 + seed) % LEAF_COLORS.length],
-        Math.cos(angle) * 0.07,
-        0.92 + i * 0.07,
-        Math.sin(angle) * 0.07,
-        { sx: 0.66, sy: 1.5, sz: 0.3, flat: true, rx: Math.sin(angle) * 0.35, rz: -Math.cos(angle) * 0.35 },
-      ),
+      sphere(0.16, leafColor(i + 2 + seed), Math.cos(angle) * 0.07, 0.92 + i * 0.07, Math.sin(angle) * 0.07, {
+        sx: 0.66,
+        sy: 1.5,
+        sz: 0.3,
+        flat: true,
+        rx: Math.sin(angle) * 0.35,
+        rz: -Math.cos(angle) * 0.35,
+      }),
     );
   }
   plant.scale.setScalar(scale);
@@ -820,7 +885,7 @@ function makeTree(scale = 1, rawSeed = 0): THREE.Group {
   ];
   blobs.forEach(([x, y, z, r], i) => {
     tree.add(
-      sphere(r, LEAF_COLORS[(i + seed) % LEAF_COLORS.length], x, y, z, {
+      sphere(r, leafColor(i + seed), x, y, z, {
         sy: 0.88,
         flat: true,
         roughness: 1,
@@ -856,7 +921,7 @@ function makeBush(scale = 1, rawSeed = 0): THREE.Group {
   ];
   blobs.forEach(([x, y, z, r], i) => {
     bush.add(
-      sphere(r, LEAF_COLORS[(i + seed + 1) % LEAF_COLORS.length], x, y, z, {
+      sphere(r, leafColor(i + seed + 1), x, y, z, {
         sy: 0.82,
         flat: true,
         roughness: 1,
@@ -1109,14 +1174,23 @@ function buildEmployee(employee: Employee, selected: boolean): THREE.Group {
   const hairStyle = (seed >> 5) % 6;
   const shirt = employee.color;
   const pants = PANTS_COLORS[(seed >> 7) % PANTS_COLORS.length];
-  const chairColor = CHAIR_COLORS[(seed >> 9) % CHAIR_COLORS.length];
+  const chairColor =
+    THEME.furniture === 'minimal'
+      ? '#d8d8d2'
+      : THEME.furniture === 'modern'
+        ? ['#3c4650', '#5f6b7a', '#2e6f8e', '#7c5cff'][(seed >> 9) % 4]
+        : CHAIR_COLORS[(seed >> 9) % CHAIR_COLORS.length];
+  const deskTop =
+    THEME.furniture === 'minimal' ? '#f2f0ea' : THEME.furniture === 'modern' ? '#4a5568' : '#c49a68';
+  const deskSide =
+    THEME.furniture === 'minimal' ? '#d8d4c8' : THEME.furniture === 'modern' ? '#2f3742' : '#8a6f4d';
   const mugColor = BOOK_COLORS[(seed >> 11) % BOOK_COLORS.length];
 
   /* Desk */
-  group.add(box(1.74, 0.09, 0.8, '#c49a68', 0, 0.645, 0, { roughness: 0.65 }));
+  group.add(box(1.74, 0.09, 0.8, deskTop, 0, 0.645, 0, { roughness: 0.65 }));
   group.add(box(1.74, 0.035, 0.8, '#a87f52', 0, 0.585, 0));
   for (const side of [-1, 1]) {
-    group.add(box(0.07, 0.58, 0.68, '#8a6f4d', side * 0.8, 0.29, 0));
+    group.add(box(0.07, 0.58, 0.68, deskSide, side * 0.8, 0.29, 0));
   }
   group.add(box(1.5, 0.16, 0.04, '#9a7a54', 0, 0.46, -0.34, { cast: false }));
   // drawer unit on one side
@@ -1419,7 +1493,7 @@ function buildPod(
 
   /* Glass partitions with frames (back + partial sides, front open) */
   const glassMat = new THREE.MeshStandardMaterial({
-    color: '#c4dde8',
+    color: THEME.glassTint,
     transparent: true,
     opacity: 0.17,
     roughness: 0.12,
@@ -1427,7 +1501,7 @@ function buildPod(
     depthWrite: false,
   });
   glassMat.userData.shared = false;
-  const frameColor = '#f4efe2';
+  const frameColor = THEME.furniture === 'modern' ? '#3c4650' : '#f4efe2';
   const railColor = mixColor(department.color, '#2f3a2e', 0.2);
   const glassH = 1.78;
   const addGlassWall = (length: number, x: number, z: number, ry: number) => {
@@ -1487,12 +1561,19 @@ function buildPod(
   }
 
   /* Plants + sofa */
-  const plant = makePlant(1.05, seed, '#b5654d');
-  plant.position.set(w / 2 - 0.42, 0.05, d / 2 - 0.45);
-  pod.add(plant);
-  const plant2 = makePlant(0.8, seed + 5, '#7d8f74');
-  plant2.position.set(-w / 2 + 0.4, 0.05, d / 2 - 0.42);
-  pod.add(plant2);
+  if (THEME.plantDensity > 0) {
+    const plant = makePlant(1.05, seed, '#b5654d');
+    plant.position.set(w / 2 - 0.42, 0.05, d / 2 - 0.45);
+    pod.add(plant);
+  }
+  if (THEME.plantDensity > 1) {
+    const plant2 = makePlant(0.8, seed + 5, '#7d8f74');
+    plant2.position.set(-w / 2 + 0.4, 0.05, d / 2 - 0.42);
+    pod.add(plant2);
+    const plant3 = makePlant(0.65, seed + 9, '#c9a86a');
+    plant3.position.set(w / 2 - 0.45, 0.05, -d / 2 + 0.5);
+    pod.add(plant3);
+  }
   if (rows === 1 && employees.length >= 2) {
     const sofa = makeSofa(1.55, mixColor(department.color, '#8a9a7d', 0.45));
     sofa.position.set(-w / 2 + 1.25, 0.05, d / 2 - 0.48);
@@ -1536,6 +1617,11 @@ interface SceneRefs {
   framedFloor: number | 'all' | null;
   aspect: number;
   elevatorCabin: THREE.Object3D | null;
+  scene: THREE.Scene;
+  renderer: THREE.WebGLRenderer;
+  hemi: THREE.HemisphereLight;
+  sun: THREE.DirectionalLight;
+  fill: THREE.DirectionalLight;
   elevatorTop: number;
   clouds: THREE.Object3D[];
 }
@@ -1584,7 +1670,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     const scene = new THREE.Scene();
     scene.fog = new THREE.Fog('#f6e8d2', 48, 115);
     const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 220);
-    scene.add(new THREE.HemisphereLight('#fff6e6', '#b7a284', 0.95));
+    const hemi = new THREE.HemisphereLight('#fff6e6', '#b7a284', 0.95);
+    scene.add(hemi);
     const sun = new THREE.DirectionalLight('#ffedd0', 2.0);
     sun.position.set(13, 21, 10);
     sun.castShadow = true;
@@ -1620,6 +1707,11 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       framedFloor: null,
       aspect: 1.8,
       elevatorCabin: null,
+      scene,
+      renderer,
+      hemi,
+      sun,
+      fill,
       elevatorTop: 0,
       clouds: [],
     };
@@ -1794,6 +1886,14 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
   useEffect(() => {
     const refs = sceneRef.current;
     if (!refs) return;
+    THEME = themeFromState(state.theme);
+    const mood = LIGHTING[THEME.lighting];
+    refs.hemi.intensity = mood.hemi;
+    refs.sun.intensity = mood.sun;
+    refs.sun.color.set(mood.sunColor);
+    refs.fill.intensity = mood.fill;
+    refs.renderer.toneMappingExposure = mood.exposure;
+    if (refs.scene.fog) refs.scene.fog.color.set(mood.fog);
     const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
     const shownFloors = floor === 'all' ? floors : floors.filter((f) => f === floor);
     if (refs.framedFloor !== floor) {
@@ -1825,8 +1925,11 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       floorGroup.position.y = floor === 'all' ? floorIndex * FLOOR_HEIGHT : 0;
 
       /* Slab + wood floor */
-      floorGroup.add(box(16.6, 0.3, 10.6, '#b08a5e', 0, -0.15, 0));
-      const woodTex = woodTexture().clone();
+      floorGroup.add(box(16.6, 0.3, 10.6, mixColor(THEME.floorColor, '#5a4632', 0.35), 0, -0.15, 0));
+      const woodTex = woodTexture(
+        THEME.floorOverrides[String(floorNo)] ?? THEME.floorColor,
+        THEME.floorMaterial,
+      ).clone();
       woodTex.wrapS = THREE.RepeatWrapping;
       woodTex.wrapT = THREE.RepeatWrapping;
       woodTex.repeat.set(5, 4.2);
@@ -1834,16 +1937,16 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       const floorTop = texturedPlane(16.34, 10.34, woodTex, 0, 0.012, 0, { rx: -Math.PI / 2 });
       floorTop.receiveShadow = true;
       floorGroup.add(floorTop);
-      floorGroup.add(box(16.7, 0.13, 0.16, '#7d5f38', 0, -0.04, 5.32));
-      floorGroup.add(box(0.16, 0.13, 10.7, '#7d5f38', -8.32, -0.04, 0));
-      floorGroup.add(box(0.16, 0.13, 10.7, '#7d5f38', 8.32, -0.04, 0));
+      floorGroup.add(box(16.7, 0.13, 0.16, THEME.frameColor, 0, -0.04, 5.32));
+      floorGroup.add(box(0.16, 0.13, 10.7, THEME.frameColor, -8.32, -0.04, 0));
+      floorGroup.add(box(0.16, 0.13, 10.7, THEME.frameColor, 8.32, -0.04, 0));
 
       /* Back window wall: daylight gradient + mullions */
-      const windowWall = texturedPlane(16.34, 3.24, windowTexture(), 0, 1.74, -5.18, {
+      const windowWall = texturedPlane(16.34, 3.24, windowTexture(THEME.lighting), 0, 1.74, -5.18, {
         basic: true,
       });
       floorGroup.add(windowWall);
-      const mullion = '#4f6152';
+      const mullion = THEME.frameColor;
       for (let m = -4; m <= 4; m++) {
         floorGroup.add(box(0.1, 3.3, 0.12, mullion, m * 2.04, 1.74, -5.1));
       }
@@ -1861,7 +1964,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         const sideGlass = new THREE.Mesh(
           new THREE.BoxGeometry(0.04, 3.1, 5.4),
           new THREE.MeshStandardMaterial({
-            color: '#c4dde8',
+            color: THEME.glassTint,
             transparent: true,
             opacity: 0.15,
             roughness: 0.12,
@@ -1878,7 +1981,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
 
       /* Warm interior light */
       for (const lx of [-4.2, 4.2]) {
-        const warm = new THREE.PointLight('#ffd9a0', 7, 11, 2);
+        const warm = new THREE.PointLight('#ffd9a0', LIGHTING[THEME.lighting].lamp, 11, 2);
         warm.position.set(lx, 2.7, 0.4);
         floorGroup.add(warm);
       }
@@ -1921,7 +2024,10 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       const ceilingY = floor === 'all' ? FLOOR_HEIGHT - 0.34 : 3.42;
       departments.slice(0, 8).forEach((department, i) => {
         const employees = state.employees.filter((e) => e.departmentId === department.id);
-        const pod = buildPod(department, employees, selectedId, ceilingY);
+        const accent = THEME.accentPalette.length
+          ? THEME.accentPalette[state.departments.indexOf(department) % THEME.accentPalette.length]
+          : department.color;
+        const pod = buildPod({ ...department, color: accent }, employees, selectedId, ceilingY);
         const cell = cells[i] ?? { x: 0, z: 0, w: 5.25, d: 6.55 };
         const size = pod.userData.size as { w: number; d: number };
         const fit = Math.min(cell.w / size.w, cell.d / size.d, 1.16);
@@ -2033,8 +2139,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     const buildingHeight = floor === 'all' ? (shownFloors.length - 1) * FLOOR_HEIGHT + 3.62 : 3.62;
 
     const plinth = new THREE.Group();
-    plinth.add(box(22.4, 0.55, 14.2, '#cbb693', 0, -0.62, 0.4));
-    plinth.add(box(22.0, 0.12, 13.8, '#b9cfa4', 0, -0.3, 0.4, { cast: false }));
+    plinth.add(box(22.4, 0.55, 14.2, mixColor(THEME.groundColor, '#8a7648', 0.35), 0, -0.62, 0.4));
+    plinth.add(box(22.0, 0.12, 13.8, THEME.groundColor, 0, -0.3, 0.4, { cast: false }));
     // garden path to the front door
     plinth.add(box(1.7, 0.05, 2.6, '#e8dcc2', 0, -0.22, 6.1, { cast: false }));
     for (let i = 0; i < 3; i++) {
@@ -2082,7 +2188,17 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       [-8.25, 5.2],
       [8.25, 5.2],
     ] as [number, number][]) {
-      world.add(box(0.3, buildingHeight, 0.3, '#9a7648', px, buildingHeight / 2 - 0.3, pz));
+      world.add(
+        box(
+          0.3,
+          buildingHeight,
+          0.3,
+          mixColor(THEME.frameColor, '#9a7648', 0.35),
+          px,
+          buildingHeight / 2 - 0.3,
+          pz,
+        ),
+      );
       world.add(box(0.46, 0.18, 0.46, '#7d5f38', px, buildingHeight - 0.36, pz));
       world.add(box(0.46, 0.22, 0.46, '#7d5f38', px, -0.2, pz));
     }
@@ -2118,7 +2234,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       floorDot.position.set(0, y + 2.6, 1.02);
       elevator.add(floorDot);
     }
-    elevator.add(box(2.05, 0.26, 2.05, '#31572c', 0, buildingHeight - 0.18, 0));
+    elevator.add(box(2.05, 0.26, 2.05, THEME.frameColor, 0, buildingHeight - 0.18, 0));
     elevator.add(box(1.7, 0.1, 1.7, '#c9a86a', 0, buildingHeight - 0.36, 0));
     const cabin = new THREE.Group();
     cabin.add(box(1.42, 2.05, 1.42, '#f6ecd4', 0, 0, 0, { roughness: 0.55 }));
@@ -2153,10 +2269,10 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     /* Roof frame + pergola + string lights (whole building) */
     if (floor === 'all') {
       const beamY = buildingHeight - 0.12;
-      world.add(box(16.9, 0.24, 0.32, '#31572c', 0, beamY, -5.2));
-      world.add(box(16.9, 0.24, 0.32, '#31572c', 0, beamY, 5.2));
-      world.add(box(0.32, 0.24, 10.7, '#31572c', -8.25, beamY, 0));
-      world.add(box(0.32, 0.24, 10.7, '#31572c', 8.25, beamY, 0));
+      world.add(box(16.9, 0.24, 0.32, THEME.frameColor, 0, beamY, -5.2));
+      world.add(box(16.9, 0.24, 0.32, THEME.frameColor, 0, beamY, 5.2));
+      world.add(box(0.32, 0.24, 10.7, THEME.frameColor, -8.25, beamY, 0));
+      world.add(box(0.32, 0.24, 10.7, THEME.frameColor, 8.25, beamY, 0));
       for (let i = 0; i < 7; i++) {
         world.add(box(0.18, 0.12, 3.4, '#9a7648', -6.6 + i * 2.2, beamY + 0.16, -3.6));
       }
@@ -2172,7 +2288,12 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
           }),
         );
       }
-      const roofSign = labelSprite('Agent Quarter', 2.0, 'rgba(49,87,44,0.96)', '#ffffff');
+      const roofSign = labelSprite(
+        THEME.roofSignText || 'Agent Quarter',
+        2.0,
+        THEME.roofSignColor,
+        '#ffffff',
+      );
       roofSign.position.set(0, buildingHeight + 0.72, -4.7);
       world.add(roofSign);
       // rooftop planters
@@ -2193,7 +2314,10 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       [6.6, 6.4, 0.85, 5],
       [10.3, -4.8, 1.2, 9],
     ];
-    for (const [tx, tz, ts, tSeed] of treeSpots) {
+    for (const [tx, tz, ts, tSeed] of treeSpots.slice(
+      0,
+      THEME.plantDensity === 0 ? 2 : THEME.plantDensity === 2 ? 6 : 4,
+    )) {
       const tree = makeTree(ts, tSeed);
       tree.position.set(tx, -0.24, tz);
       world.add(tree);
@@ -2207,7 +2331,10 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       [10.45, 2.6, 8],
       [-10.2, -1.8, 4],
     ];
-    for (const [bx, bz, bSeed] of bushSpots) {
+    for (const [bx, bz, bSeed] of bushSpots.slice(
+      0,
+      THEME.plantDensity === 0 ? 0 : THEME.plantDensity === 2 ? 7 : 4,
+    )) {
       const bush = makeBush(1, bSeed);
       bush.position.set(bx, -0.24, bz);
       world.add(bush);
@@ -2237,7 +2364,12 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       className="office3d"
       aria-label="3D office"
       style={{
-        background: 'linear-gradient(180deg, #bfe0f0 0%, #e8f2ec 38%, #fdf3dc 72%, #f6e3c2 100%)',
+        background:
+          themeFromState(state.theme).lighting === 'night'
+            ? 'linear-gradient(180deg, #101736 0%, #1d2440 45%, #2a3560 75%, #3a4470 100%)'
+            : themeFromState(state.theme).lighting === 'sunset'
+              ? 'linear-gradient(180deg, #7a6bb5 0%, #e88ca0 40%, #ffb37a 72%, #ffd9a0 100%)'
+              : 'linear-gradient(180deg, #bfe0f0 0%, #e8f2ec 38%, #fdf3dc 72%, #f6e3c2 100%)',
       }}
     />
   );

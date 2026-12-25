@@ -4,10 +4,16 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 process.env.AQ_MOCK_DELAY_MS = '5';
-import { createTask, decideApproval, retryApproval } from '../server/dispatch.js';
+import {
+  createTask,
+  decideApproval,
+  resolveNeedsVerification,
+  retryApproval,
+  runTask,
+} from '../server/dispatch.js';
 import { runCli } from '../server/adapters.js';
 import { findAppRoot, type AppConfig } from '../server/config.js';
-import { validateReportingLines } from '../server/org.js';
+import { deleteDepartmentCascade, validateReportingLines } from '../server/org.js';
 import { applyTemplate, resolveSetupInput, saveSetup, setupStatus } from '../server/setup.js';
 import { hasExistingData, seedState } from '../server/seed.js';
 import { normalizeLoadedState, Store } from '../server/store.js';
@@ -61,6 +67,9 @@ test('#7 outward execute failure does not fall back to another model', async () 
     outward: true,
   });
   await waitFor(task, ['awaiting_approval']);
+  // Real draft (#26: a mock draft would be re-drafted, not executed).
+  task.draft = 'Real draft written by a real AI';
+  task.draftIsMock = false;
   employee.defaultModelId = 'claude-sonnet';
   employee.allowedModelIds = store.state.models.map((m) => m.id);
   employee.fallbackModelIds = ['cursor-auto'];
@@ -81,6 +90,8 @@ test('#8 tool-less openai-compatible outward execute is never done', async () =>
     outward: true,
   });
   await waitFor(task, ['awaiting_approval']);
+  task.draft = 'Real draft written by a real AI';
+  task.draftIsMock = false;
   const apiModel = store.state.models.find((m) => m.adapter === 'openai-compatible')!;
   apiModel.model = 'some-model';
   apiModel.endpoint = 'http://127.0.0.1:9/v1';
@@ -230,6 +241,8 @@ test('#20 chat-only default with CLI fallback executes via the CLI (nothing atte
     outward: true,
   });
   await waitFor(task, ['awaiting_approval']);
+  task.draft = 'Real draft written by a real AI';
+  task.draftIsMock = false;
   const apiModel = store.state.models.find((m) => m.adapter === 'openai-compatible')!;
   apiModel.model = 'some-model';
   apiModel.endpoint = 'http://127.0.0.1:9/v1';
@@ -343,4 +356,402 @@ test('#24 start.bat uses delayed expansion and CRLF; .gitattributes pins endings
   assert.ok(attrs.includes('*.bat text eol=crlf'));
   assert.ok(attrs.includes('*.sh text eol=lf'));
   assert.ok(attrs.includes('*.command text eol=lf'));
+});
+
+// --- Delete department together with its employees (Santino 2026-12-25) ---
+
+test('deleting a department deletes its employees and cleans up tasks, approvals, routines', () => {
+  const { store } = makeWorld();
+  const support = store.state.departments.find((d) => d.name === 'Support')!;
+  const members = store.state.employees.filter((e) => e.departmentId === support.id);
+  assert.equal(members.length, 2, 'seed Support has Cara and Sue');
+  const [cara, sue] = members;
+  const now = new Date().toISOString();
+  const base = {
+    prompt: 'p',
+    departmentId: support.id,
+    outward: true,
+    confidential: false,
+    modelOverrideId: null,
+    modelUsedId: null,
+    phase: 'draft' as const,
+    draft: 'd',
+    draftModelUsedId: null,
+    draftIsMock: false,
+    result: null,
+    resultIsMock: false,
+    error: null,
+    source: 'manual' as const,
+    routineId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  store.state.tasks.push(
+    { ...base, id: 't-queued', title: 'Queued one', employeeId: cara.id, status: 'queued' },
+    { ...base, id: 't-awaiting', title: 'Awaiting one', employeeId: sue.id, status: 'awaiting_approval' },
+    { ...base, id: 't-done', title: 'Done one', employeeId: cara.id, status: 'done' },
+  );
+  store.state.approvals.push({
+    id: 'ap-1',
+    taskId: 't-awaiting',
+    status: 'pending',
+    createdAt: now,
+    decidedAt: null,
+  });
+  store.state.routines.push({
+    id: 'r-1',
+    name: 'Support patrol',
+    cron: '0 9 * * *',
+    employeeId: cara.id,
+    title: 'Patrol',
+    prompt: 'p',
+    outward: false,
+    confidential: false,
+    enabled: true,
+    lastRunMinute: null,
+    lastRunAt: null,
+  });
+  // An employee elsewhere reporting to Cara moves up to Cara's manager.
+  const outsider = store.state.employees.find((e) => e.departmentId !== support.id && e.managerId)!;
+  outsider.managerId = cara.id;
+
+  const result = deleteDepartmentCascade(store.state, support.id, (a, d) => store.audit(a, d));
+  assert.ok('summary' in result, JSON.stringify(result));
+  assert.deepEqual(result.summary.deletedEmployees.sort(), ['Cara', 'Sue']);
+  assert.ok(!store.state.departments.some((d) => d.id === support.id), 'department gone');
+  assert.ok(!store.state.employees.some((e) => e.departmentId === support.id), 'employees gone');
+  const queued = store.state.tasks.find((t) => t.id === 't-queued')!;
+  const awaiting = store.state.tasks.find((t) => t.id === 't-awaiting')!;
+  assert.equal(queued.status, 'failed');
+  assert.match(queued.error ?? '', /Cancelled/);
+  assert.equal(awaiting.status, 'failed');
+  assert.equal(store.state.approvals.find((a) => a.id === 'ap-1')!.status, 'rejected', 'approval closed');
+  assert.equal(store.state.tasks.find((t) => t.id === 't-done')!.status, 'done', 'history untouched');
+  assert.equal(store.state.routines.find((r) => r.id === 'r-1')!.enabled, false, 'routine disabled');
+  assert.equal(outsider.managerId, cara.managerId, 'report moved up to surviving manager');
+  assert.ok(store.state.audit.some((a) => a.action === 'department.deleted'));
+});
+
+test('deleting a department is blocked while a member task is running', () => {
+  const { store } = makeWorld();
+  const support = store.state.departments.find((d) => d.name === 'Support')!;
+  const cara = store.state.employees.find((e) => e.departmentId === support.id)!;
+  const now = new Date().toISOString();
+  store.state.tasks.push({
+    id: 't-run',
+    title: 'Sending mail',
+    prompt: 'p',
+    employeeId: cara.id,
+    departmentId: support.id,
+    status: 'running',
+    outward: true,
+    confidential: false,
+    modelOverrideId: null,
+    modelUsedId: null,
+    phase: 'execute',
+    draft: 'd',
+    draftModelUsedId: null,
+    draftIsMock: false,
+    result: null,
+    resultIsMock: false,
+    error: null,
+    source: 'manual',
+    routineId: null,
+    createdAt: now,
+    updatedAt: now,
+  });
+  const result = deleteDepartmentCascade(store.state, support.id, (a, d) => store.audit(a, d));
+  assert.ok('error' in result && /running/.test(result.error), JSON.stringify(result));
+  assert.ok(
+    store.state.departments.some((d) => d.id === support.id),
+    'nothing deleted',
+  );
+  assert.ok(
+    store.state.employees.some((e) => e.id === cara.id),
+    'employee kept',
+  );
+});
+
+// --- Issues #26-#29 round ---
+
+function outwardTaskLiteral(store: Store, overrides: Partial<Task> & { id: string; title: string }): Task {
+  const employee = store.state.employees[0];
+  const now = new Date().toISOString();
+  return {
+    prompt: 'p',
+    employeeId: employee.id,
+    departmentId: employee.departmentId,
+    status: 'needs_verification',
+    outward: true,
+    confidential: false,
+    modelOverrideId: null,
+    modelUsedId: null,
+    phase: 'execute',
+    draft: 'Real draft written by a real AI',
+    draftModelUsedId: null,
+    draftIsMock: false,
+    executeAttempted: true,
+    result: null,
+    resultIsMock: false,
+    error: 'check first',
+    source: 'manual',
+    routineId: null,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+async function waitForDraft(task: Task, timeoutMs = 8000): Promise<Task> {
+  const start = Date.now();
+  while (!(task.status === 'awaiting_approval' && !task.draftIsMock && task.draft)) {
+    if (Date.now() - start > timeoutMs) {
+      throw new Error(`real draft never arrived: ${task.status} ${task.error}`);
+    }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  return task;
+}
+
+test('#26 pretend demo draft is never executed; approving writes a real draft first', async () => {
+  const { store, config } = makeWorld({ provider: 'demo', demo: true });
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval']);
+  assert.equal(task.draftIsMock, true);
+  assert.ok(String(task.draft).includes('[Mock draft]'));
+  // Approving in demo mode: nothing sent, fresh approval, message says a
+  // real draft will be written first.
+  decideApproval(store, config, task.id, true);
+  assert.equal(task.status, 'awaiting_approval');
+  assert.ok(String(task.error).includes('real draft will be written first'));
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
+  // Leave demo mode and give the employee a stand-in CLI.
+  config.setup = null;
+  employee.defaultModelId = 'claude-sonnet';
+  employee.allowedModelIds = store.state.models.map((m) => m.id);
+  employee.fallbackModelIds = [];
+  config.draftAdapters = {
+    'claude-code': {
+      command: process.execPath,
+      args: ['-e', 'console.log("REAL DRAFT TEXT")'],
+      timeoutMs: 5000,
+    },
+  };
+  config.adapters['claude-code'] = {
+    command: process.execPath,
+    args: [
+      '-e',
+      'console.log(process.argv.slice(1).join(" ")); console.log(\'AQ_RESULT: {"performed": true, "evidence": "test"}\')',
+      '{prompt}',
+    ],
+    timeoutMs: 5000,
+  };
+  // Approving again must write a real draft, not execute the mock one.
+  decideApproval(store, config, task.id, true);
+  await waitForDraft(task);
+  assert.ok(String(task.draft).includes('REAL DRAFT TEXT'));
+  assert.ok(!String(task.draft).includes('[Mock draft]'));
+  assert.equal(task.executeAttempted, false, 'execute phase never ran on the mock draft');
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
+  // Approving the real draft executes exactly that draft.
+  decideApproval(store, config, task.id, true);
+  await waitFor(task, ['done', 'failed', 'needs_verification']);
+  assert.equal(task.status, 'done');
+  assert.ok(String(task.result).includes('REAL DRAFT TEXT'));
+  assert.ok(!String(task.result).includes('[Mock draft]'), 'mock draft never reached the runtime');
+  assert.equal(task.executeAttempted, true);
+});
+
+test('#26 queued execute with a mock draft is converted to a real draft phase', async () => {
+  const { store, config } = makeWorld();
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval']);
+  assert.equal(task.draftIsMock, true);
+  // Legacy/restart state: approved and queued for execute with the mock
+  // draft, employee now on a real CLI. The dispatch guard must convert
+  // it to a draft phase instead of executing the pretend text.
+  employee.defaultModelId = 'claude-sonnet';
+  employee.allowedModelIds = store.state.models.map((m) => m.id);
+  employee.fallbackModelIds = [];
+  config.draftAdapters = {
+    'claude-code': {
+      command: process.execPath,
+      args: ['-e', 'console.log("REAL DRAFT TEXT")'],
+      timeoutMs: 5000,
+    },
+  };
+  for (const a of store.state.approvals) if (a.taskId === task.id) a.status = 'approved';
+  task.phase = 'execute';
+  task.status = 'queued';
+  await runTask(store, config, task.id);
+  assert.equal(task.status, 'awaiting_approval');
+  assert.equal(task.draftIsMock, false);
+  assert.ok(String(task.draft).includes('REAL DRAFT TEXT'));
+  assert.equal(task.executeAttempted, false);
+});
+
+test('#27 restart during execute needs verification; queued approved waits again', () => {
+  const { store, config } = makeWorld();
+  const running = outwardTaskLiteral(store, {
+    id: 't-exec-running',
+    title: 'was executing',
+    status: 'running',
+  });
+  const queued = outwardTaskLiteral(store, {
+    id: 't-exec-queued',
+    title: 'approved not started',
+    status: 'queued',
+    executeAttempted: false,
+  });
+  const drafting = outwardTaskLiteral(store, {
+    id: 't-draft-running',
+    title: 'was drafting',
+    status: 'running',
+    phase: 'draft',
+    executeAttempted: false,
+  });
+  store.state.tasks.push(running, queued, drafting);
+  normalizeLoadedState(store.state);
+  // Running execute: may already have happened, check first.
+  assert.equal(running.status, 'needs_verification');
+  assert.equal(running.executeAttempted, true);
+  assert.ok(String(running.error).includes('may already have happened'));
+  assert.ok(!String(running.error).includes('dispatch again'));
+  // Approve again is offered for it now.
+  retryApproval(store, running.id);
+  assert.equal(running.status, 'awaiting_approval');
+  assert.ok(store.state.approvals.some((a) => a.taskId === running.id && a.status === 'pending'));
+  // Queued execute: nothing started, back to awaiting with fresh approval.
+  assert.equal(queued.status, 'awaiting_approval');
+  assert.ok(String(queued.error).includes('nothing was sent yet'));
+  assert.ok(store.state.approvals.some((a) => a.taskId === queued.id && a.status === 'pending'));
+  // Draft phase cannot act, so interrupted/dispatch-again is still right.
+  assert.equal(drafting.status, 'interrupted');
+  void config;
+});
+
+test('#28 needs_verification can be marked done or closed, each audited', () => {
+  const { store } = makeWorld();
+  const done = outwardTaskLiteral(store, { id: 't-verify-done', title: 'already sent' });
+  const closed = outwardTaskLiteral(store, { id: 't-verify-closed', title: 'do not send' });
+  store.state.tasks.push(done, closed);
+  resolveNeedsVerification(store, done.id, 'done');
+  assert.equal(done.status, 'done');
+  assert.equal(done.error, null);
+  assert.ok(store.state.audit.some((a) => a.action === 'task.verified_done'));
+  resolveNeedsVerification(store, closed.id, 'closed');
+  assert.equal(closed.status, 'closed');
+  assert.ok(String(closed.error).includes('without another attempt'));
+  assert.ok(store.state.audit.some((a) => a.action === 'task.closed_without_doing'));
+  assert.throws(() => resolveNeedsVerification(store, done.id, 'done'), /not needs_verification/);
+});
+
+test('#28 rejecting after an execute attempt does not claim nothing happened', async () => {
+  const { store, config } = makeWorld();
+  const task = outwardTaskLiteral(store, { id: 't-reject-after', title: 'maybe sent' });
+  store.state.tasks.push(task);
+  retryApproval(store, task.id);
+  decideApproval(store, config, task.id, false);
+  assert.equal(task.status, 'rejected');
+  const entry = store.state.audit.find((a) => a.action === 'approval.rejected')!;
+  assert.ok(entry.detail.includes('no further attempt will be made'));
+  assert.ok(!entry.detail.includes('no outward action taken'));
+  assert.ok(String(task.error).includes('may already have performed'));
+  // Rejecting a fresh draft still truthfully says no action was taken.
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const fresh = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  await waitFor(fresh, ['awaiting_approval']);
+  decideApproval(store, config, fresh.id, false);
+  const freshEntry = store.state.audit.find(
+    (a) => a.action === 'approval.rejected' && a.detail.includes('send mail'),
+  )!;
+  assert.ok(freshEntry.detail.includes('no outward action taken'));
+});
+
+test('#29 outward task warns at creation when only draft-blocked runtimes exist', async () => {
+  const { store, config } = makeWorld();
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  employee.defaultModelId = 'antigravity';
+  employee.allowedModelIds = store.state.models.map((m) => m.id);
+  employee.fallbackModelIds = [];
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  // Warning is present immediately at creation, before the draft fails.
+  assert.ok(String(task.error).includes('drafts blocked by default'), String(task.error));
+  assert.ok(String(task.error).includes('Antigravity'));
+  assert.ok(String(task.error).includes('Claude Code or Cursor'));
+  await waitFor(task, ['failed', 'awaiting_approval']);
+  assert.equal(task.status, 'failed');
+  assert.ok(String(task.error).includes('Draft phase blocked for antigravity'));
+});
+
+test('#29 chat-only warning no longer suggests Antigravity; CLI fallback clears blocked warning', async () => {
+  const { store, config } = makeWorld();
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const apiModel = store.state.models.find((m) => m.adapter === 'openai-compatible')!;
+  apiModel.model = 'some-model';
+  apiModel.endpoint = 'http://127.0.0.1:9/v1';
+  apiModel.internal = false;
+  employee.defaultModelId = apiModel.id;
+  employee.allowedModelIds = store.state.models.map((m) => m.id);
+  employee.fallbackModelIds = [];
+  const chatTask = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  assert.ok(String(chatTask.error).includes('Claude Code or Cursor'), String(chatTask.error));
+  assert.ok(!String(chatTask.error).includes('Antigravity'));
+  await waitFor(chatTask, ['failed', 'awaiting_approval']);
+  // Antigravity default with a Cursor fallback can draft via Cursor, so
+  // no blocked warning at creation.
+  employee.defaultModelId = 'antigravity';
+  employee.fallbackModelIds = ['cursor-auto'];
+  config.draftAdapters = {
+    cursor: { command: process.execPath, args: ['-e', 'console.log("REAL DRAFT")'], timeoutMs: 5000 },
+  };
+  const okTask = createTask(store, config, {
+    title: 'comment on PR',
+    prompt: 'comment',
+    employeeId: employee.id,
+    outward: true,
+  });
+  assert.equal(okTask.error, null);
+  await waitFor(okTask, ['awaiting_approval', 'failed']);
+  assert.equal(okTask.status, 'awaiting_approval');
+  assert.equal(okTask.draftIsMock, false);
+});
+
+test('#29 wizard notes outward tasks need extra settings for blocked CLIs', () => {
+  const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
+  for (const name of ['Antigravity', 'Gemini CLI', 'OpenCode']) {
+    assert.ok(app.includes(`${name} — {t.wizCliOutwardTag}`), `${name} option carries the note tag`);
+  }
+  assert.ok(app.includes('{t.wizCliOutwardNote}'));
+  const i18n = readFileSync(join(process.cwd(), 'src/i18n.ts'), 'utf8');
+  assert.ok(i18n.includes('wizCliOutwardTag'));
+  assert.ok(i18n.includes('outward tasks need extra settings'));
+  assert.ok(i18n.includes('對外任務需額外設定'));
 });

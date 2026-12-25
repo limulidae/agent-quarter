@@ -1,34 +1,9 @@
 import type { AppConfig } from './config.js';
 import { createTask } from './dispatch.js';
 import type { Store } from './store.js';
+import { cronMatches } from '../shared/schedule.js';
 
-/** Match one cron field (supports *, numbers, ranges a-b, steps *\/n, lists a,b). */
-export function cronFieldMatches(field: string, value: number): boolean {
-  return field.split(',').some((part) => {
-    const [range, stepRaw] = part.split('/');
-    const step = stepRaw ? Number(stepRaw) : 1;
-    if (range === '*') return value % step === 0;
-    if (range.includes('-')) {
-      const [lo, hi] = range.split('-').map(Number);
-      return value >= lo && value <= hi && (value - lo) % step === 0;
-    }
-    return Number(range) === value;
-  });
-}
-
-/** Standard 5-field cron: minute hour day-of-month month day-of-week (0=Sunday). */
-export function cronMatches(expr: string, date: Date): boolean {
-  const fields = expr.trim().split(/\s+/);
-  if (fields.length !== 5) return false;
-  const [minute, hour, dom, month, dow] = fields;
-  return (
-    cronFieldMatches(minute, date.getMinutes()) &&
-    cronFieldMatches(hour, date.getHours()) &&
-    cronFieldMatches(dom, date.getDate()) &&
-    cronFieldMatches(month, date.getMonth() + 1) &&
-    cronFieldMatches(dow, date.getDay())
-  );
-}
+export { cronFieldMatches, cronMatches } from '../shared/schedule.js';
 
 /**
  * Proactive routines: check every 20 seconds; an enabled routine whose cron

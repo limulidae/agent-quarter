@@ -12,7 +12,26 @@ import {
   type ReactElement,
   type ReactNode,
 } from 'react';
-import type { Department, Employee, OfficeState, Task } from '../shared/types';
+import type {
+  AdapterKind,
+  Approval,
+  Department,
+  Employee,
+  ModelConfig,
+  OfficeState,
+  Routine,
+  Task,
+} from '../shared/types';
+import {
+  cronToPicker,
+  describeCron,
+  isValidCron,
+  nextRunAt,
+  pickerToCron,
+  type ScheduleFrequency,
+  type SchedulePicker,
+} from '../shared/schedule';
+import { ancestorsOf, buildOrgChildren, focusedSubtreeIds, reportCount, BOSS_ID } from '../shared/orgFocus';
 import {
   deleteJson,
   fetchExport,
@@ -25,6 +44,13 @@ import {
 } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 import Office3D from './Office3D';
+import {
+  DEFAULT_THEME,
+  THEME_PRESETS,
+  themeFromState,
+  validateTheme,
+  type OfficeTheme,
+} from '../shared/theme';
 
 type Tab = 'office' | 'org' | 'tasks' | 'routines' | 'approvals' | 'models' | 'settings';
 
@@ -48,6 +74,7 @@ function taskLabel(t: Messages, status: Task['status']): string {
     done: t.taskDone,
     failed: t.taskFailed,
     rejected: t.taskRejected,
+    closed: t.taskClosed,
     interrupted: t.taskInterrupted,
     needs_verification: t.taskNeedsVerification,
   }[status];
@@ -64,6 +91,8 @@ export default function App() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [notice, setNotice] = useState('');
   const refreshSetup = useCallback(async () => {
     try {
       const status = await fetchSetupStatus();
@@ -190,7 +219,22 @@ export default function App() {
             </select>
           </nav>
         </header>
-        {error && <p className="error banner">{error}</p>}
+        {error && (
+          <p className="error banner" role="alert">
+            {error}{' '}
+            <button type="button" className="ghost small" onClick={() => setError('')}>
+              ✕
+            </button>
+          </p>
+        )}
+        {notice && (
+          <p className="notice banner" role="status">
+            {notice}{' '}
+            <button type="button" className="ghost small" onClick={() => setNotice('')}>
+              ✕
+            </button>
+          </p>
+        )}
         {setup?.demo && (
           <div className="demo-banner">
             <span>🎭 {t.demoBanner}</span>
@@ -267,33 +311,37 @@ export default function App() {
               </div>
               <div className="office-tools">
                 <EmployeeSearch state={state} onPick={jumpToEmployee} />
+                <button type="button" className="ghost theme-open" onClick={() => setThemeOpen(true)}>
+                  {t.themeStudio}
+                </button>
                 <span className="hint">{t.officeHint}</span>
               </div>
               <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
-              <div className="dept-cards">
+              <div className="dept-strip" aria-label={t.departments(state.departments.length, floors.length)}>
                 {state.departments
                   .filter((d) => floor === 'all' || d.floor === floor)
-                  .map((d) => (
-                    <article key={d.id} className="card" style={{ borderTopColor: d.color }}>
-                      <h3>
-                        {d.name} <small>{d.floor}F</small>
-                      </h3>
-                      <p>{d.description}</p>
-                      <ul>
-                        {state.employees
-                          .filter((e) => e.departmentId === d.id)
-                          .map((e) => (
-                            <li key={e.id}>
-                              <button className="link" onClick={() => setSelectedId(e.id)}>
-                                <span className={`dot ${e.status}`} />
-                                {e.name} · {e.title}
-                              </button>
-                              <small>{modelName(e.defaultModelId)}</small>
-                            </li>
-                          ))}
-                      </ul>
-                    </article>
-                  ))}
+                  .map((d) => {
+                    const members = state.employees.filter((e) => e.departmentId === d.id);
+                    const working = members.filter((e) => e.status === 'working').length;
+                    return (
+                      <button
+                        key={d.id}
+                        className="dept-chip"
+                        style={{ borderTopColor: d.color }}
+                        title={d.description}
+                        onClick={() => setFloor(d.floor)}
+                      >
+                        <span className="dept-chip-name">
+                          <span className="dept-dot" style={{ background: d.color }} /> {d.name}
+                          <span className="floor-badge">{d.floor}F</span>
+                        </span>
+                        <span className="dept-chip-meta">
+                          {members.map((m) => m.name).join(' · ') || t.none}
+                          {working > 0 ? ` · ${t.floorWorking(working)}` : ''}
+                        </span>
+                      </button>
+                    );
+                  })}
               </div>
             </section>
             <aside className="side">
@@ -321,135 +369,27 @@ export default function App() {
           </main>
         )}
 
+        {themeOpen && (
+          <ThemeStudio
+            state={state}
+            locale={locale}
+            onClose={() => setThemeOpen(false)}
+            onError={setError}
+            onNotice={setNotice}
+          />
+        )}
         {tab === 'org' && (
-          <main className="panel org-panel">
+          <main className="panel wide-panel">
             <h2>{t.orgChart}</h2>
             <OrgChart state={state} onPick={jumpToEmployee} modelName={modelName} />
           </main>
         )}
 
-        {tab === 'tasks' && (
-          <main className="panel">
-            <h2>{t.taskBoard}</h2>
-            <TaskForm state={state} onChanged={refresh} />
-            <TaskList state={state} modelName={modelName} />
-          </main>
-        )}
+        {tab === 'tasks' && <TasksPanel state={state} modelName={modelName} onChanged={refresh} />}
 
-        {tab === 'routines' && (
-          <main className="panel">
-            <h2>{t.routines}</h2>
-            <p className="hint">{t.routinesHint}</p>
-            {state.routines.map((r) => {
-              const employee = state.employees.find((e) => e.id === r.employeeId);
-              return (
-                <article key={r.id} className="card row">
-                  <div>
-                    <h3>{r.name}</h3>
-                    <p>
-                      {employee?.name} · cron <code>{r.cron}</code>
-                      {r.outward ? ` · ${t.outwardApproval}` : ''}
-                    </p>
-                    <p>{r.prompt}</p>
-                    {r.lastRunAt && (
-                      <small>
-                        {t.lastRun}：{new Date(r.lastRunAt).toLocaleString()}
-                      </small>
-                    )}
-                  </div>
-                  <div className="actions">
-                    <button onClick={() => void postJson(`/api/routines/${r.id}/toggle`, {}).then(refresh)}>
-                      {r.enabled ? t.disable : t.enable}
-                    </button>
-                    <button onClick={() => void postJson(`/api/routines/${r.id}/run`, {}).then(refresh)}>
-                      {t.runNow}
-                    </button>
-                  </div>
-                </article>
-              );
-            })}
-          </main>
-        )}
+        {tab === 'routines' && <RoutinesPanel state={state} onChanged={refresh} />}
 
-        {tab === 'approvals' && (
-          <main className="panel">
-            <h2>{t.approvalQueue}</h2>
-            <p className="hint">{t.approvalHint}</p>
-            {state.approvals.filter((a) => a.status === 'pending').length === 0 && <p>{t.noApprovals}</p>}
-            {state.approvals
-              .filter((a) => a.status === 'pending')
-              .map((a) => {
-                const task = state.tasks.find((x) => x.id === a.taskId);
-                if (!task) return null;
-                const employee = state.employees.find((e) => e.id === task.employeeId);
-                return (
-                  <article key={a.id} className="card">
-                    <div className="row">
-                      <h3>{task.title}</h3>
-                      {task.draftIsMock && <span className="pill failed">{t.mockTag}</span>}
-                    </div>
-                    <p>
-                      {t.draftBy}：{employee?.name} · {modelName(task.draftModelUsedId)}
-                    </p>
-                    <p className="hint">{task.prompt}</p>
-                    {task.error && <p className="error">{task.error}</p>}
-                    <h4>{t.draft}</h4>
-                    {task.draft ? <pre>{task.draft}</pre> : <p className="error">{t.taskRunning}…</p>}
-                    <div className="actions">
-                      <button
-                        className="primary"
-                        disabled={!task.draft}
-                        onClick={() => void postJson(`/api/tasks/${task.id}/approve`, {}).then(refresh)}
-                      >
-                        {t.approveDraft}
-                      </button>
-                      <button onClick={() => void postJson(`/api/tasks/${task.id}/reject`, {}).then(refresh)}>
-                        {t.reject}
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            {state.tasks.filter((x) => x.status === 'needs_verification' && x.outward && x.draft).length >
-              0 && (
-              <>
-                <h3>{t.needsVerificationQueue}</h3>
-                <p className="hint">{t.approveAgainHint}</p>
-                {state.tasks
-                  .filter((x) => x.status === 'needs_verification' && x.outward && x.draft)
-                  .map((task) => (
-                    <article key={task.id} className="card">
-                      <div className="row">
-                        <h3>{task.title}</h3>
-                        <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
-                      </div>
-                      {task.error && <p className="error">{task.error}</p>}
-                      <h4>{t.draft}</h4>
-                      <pre>{task.draft}</pre>
-                      <div className="actions">
-                        <button
-                          className="primary"
-                          onClick={() =>
-                            void postJson(`/api/tasks/${task.id}/retry-approval`, {}).then(refresh)
-                          }
-                        >
-                          {t.approveAgain}
-                        </button>
-                      </div>
-                    </article>
-                  ))}
-              </>
-            )}
-            <h3>{t.recentLog}</h3>
-            <ul className="audit">
-              {state.audit.slice(0, 30).map((entry) => (
-                <li key={entry.id}>
-                  <small>{new Date(entry.at).toLocaleString()}</small> {entry.detail}
-                </li>
-              ))}
-            </ul>
-          </main>
-        )}
+        {tab === 'approvals' && <ApprovalsPanel state={state} modelName={modelName} onChanged={refresh} />}
 
         {tab === 'models' && (
           <AiServicePanel
@@ -587,7 +527,15 @@ function EmployeeCard({
   );
 }
 
-function TaskForm({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
+function TaskForm({
+  state,
+  onChanged,
+  hideTitle,
+}: {
+  state: OfficeState;
+  onChanged: () => Promise<void>;
+  hideTitle?: boolean;
+}) {
   const t = useT();
   const [title, setTitle] = useState('');
   const [employeeId, setEmployeeId] = useState(state.employees[0]?.id ?? '');
@@ -615,7 +563,7 @@ function TaskForm({ state, onChanged }: { state: OfficeState; onChanged: () => P
   };
   return (
     <div className="card">
-      <h3>{t.dispatch}</h3>
+      {!hideTitle && <h3>{t.dispatch}</h3>}
       <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t.taskPlaceholder} />
       <label>
         {t.employee}
@@ -627,25 +575,42 @@ function TaskForm({ state, onChanged }: { state: OfficeState; onChanged: () => P
           ))}
         </select>
       </label>
-      <label>
-        {t.modelOverride}
-        <select value={modelOverrideId} onChange={(e) => setModelOverrideId(e.target.value)}>
-          <option value="">{t.defaultModel}</option>
-          {state.models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name}
-              {m.internal ? ` (${t.internal})` : ''}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={outward} onChange={(e) => setOutward(e.target.checked)} /> {t.outward}
-      </label>
-      <label className="check">
-        <input type="checkbox" checked={confidential} onChange={(e) => setConfidential(e.target.checked)} />{' '}
-        {t.confidential}
-      </label>
+      <details className="more-options">
+        <summary>
+          {t.moreOptions}
+          {(outward || confidential || modelOverrideId) && <span className="badge">•</span>}
+        </summary>
+        <label>
+          {t.modelOverride}
+          <select value={modelOverrideId} onChange={(e) => setModelOverrideId(e.target.value)}>
+            <option value="">{t.defaultModel}</option>
+            {state.models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+                {m.internal ? ` (${t.internal})` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="chip-toggles">
+          <button
+            type="button"
+            className={outward ? 'segment active' : 'segment'}
+            aria-pressed={outward}
+            onClick={() => setOutward(!outward)}
+          >
+            📤 {t.outward}
+          </button>
+          <button
+            type="button"
+            className={confidential ? 'segment active' : 'segment'}
+            aria-pressed={confidential}
+            onClick={() => setConfidential(!confidential)}
+          >
+            🔒 {t.confidential}
+          </button>
+        </div>
+      </details>
       <button className="primary" onClick={() => void submit()}>
         {t.dispatch}
       </button>
@@ -654,62 +619,10 @@ function TaskForm({ state, onChanged }: { state: OfficeState; onChanged: () => P
   );
 }
 
-function TaskList({ state, modelName }: { state: OfficeState; modelName: (id: string | null) => string }) {
-  const t = useT();
-  if (state.tasks.length === 0) return <p>{t.noTasks}</p>;
-  return (
-    <div>
-      {state.tasks.slice(0, 50).map((task) => {
-        const employee = state.employees.find((e) => e.id === task.employeeId);
-        return (
-          <article key={task.id} className="card">
-            <div className="row">
-              <h3>{task.title}</h3>
-              <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
-            </div>
-            <p>
-              {employee?.name} · {modelName(task.modelUsedId ?? task.modelOverrideId)}
-              {task.outward ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}` : ''}
-              {task.source === 'routine' ? ` · ${t.routineDispatch}` : ''}
-              {task.confidential ? ` · ${t.confidentialTag}` : ''}
-              {task.resultIsMock || task.draftIsMock ? ` · ${t.mockTag}` : ''}
-            </p>
-            {task.draft && (
-              <>
-                <h4>{t.draft}</h4>
-                <pre>{task.draft}</pre>
-              </>
-            )}
-            {task.result && (
-              <>
-                <h4>{t.result}</h4>
-                <pre>{task.result}</pre>
-              </>
-            )}
-            {task.error && <p className="error">{task.error}</p>}
-            {task.status === 'needs_verification' && task.outward && task.draft && (
-              <div className="actions">
-                <button
-                  className="primary"
-                  onClick={() => void postJson(`/api/tasks/${task.id}/retry-approval`, {})}
-                >
-                  {t.approveAgain}
-                </button>
-                <span className="hint">{t.approveAgainHint}</span>
-              </div>
-            )}
-          </article>
-        );
-      })}
-    </div>
-  );
-}
-
 const ORG_NODE_W = 232;
 const ORG_NODE_H = 100;
 const ORG_H_GAP = 26;
 const ORG_V_GAP = 56;
-const BOSS_ID = '__boss__';
 
 interface OrgNodeLayout {
   id: string;
@@ -738,6 +651,7 @@ function OrgChart({
 }) {
   const t = useT();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const [focusId, setFocusId] = useState<string>(BOSS_ID);
   const [query, setQuery] = useState('');
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -750,59 +664,28 @@ function OrgChart({
   } | null>(null);
   const fittedRef = useRef(false);
 
-  const { nodes, edges, width, height } = useMemo(() => {
-    const byId = new Map(state.employees.map((e) => [e.id, e]));
-    const children = new Map<string, Employee[]>();
-    for (const e of state.employees) {
-      const parent = e.managerId && byId.has(e.managerId) && e.managerId !== e.id ? e.managerId : BOSS_ID;
-      const list = children.get(parent) ?? [];
-      list.push(e);
-      children.set(parent, list);
-    }
-    for (const list of children.values()) {
-      list.sort((a, b) => Number(b.isLead) - Number(a.isLead) || a.name.localeCompare(b.name));
-    }
-    // Anyone unreachable from the boss (reporting loop in old/imported
-    // data) is re-attached under the boss so nobody disappears.
-    const reachable = new Set<string>([BOSS_ID]);
-    const walk = (id: string) => {
-      for (const c of children.get(id) ?? []) {
-        if (!reachable.has(c.id)) {
-          reachable.add(c.id);
-          walk(c.id);
-        }
-      }
-    };
-    walk(BOSS_ID);
-    for (const e of state.employees) {
-      if (!reachable.has(e.id)) {
-        const old = children.get(e.managerId ?? '');
-        if (old)
-          children.set(
-            e.managerId ?? '',
-            old.filter((x) => x.id !== e.id),
-          );
-        const list = children.get(BOSS_ID) ?? [];
-        list.push(e);
-        children.set(BOSS_ID, list);
-        reachable.add(e.id);
-        walk(e.id);
-      }
-    }
-    const reportCount = (id: string, seen = new Set<string>()): number =>
-      (children.get(id) ?? []).reduce(
-        (sum, c) => (seen.has(c.id) ? sum : (seen.add(c.id), sum + 1 + reportCount(c.id, seen))),
-        0,
-      );
+  const children = useMemo(() => buildOrgChildren(state.employees), [state.employees]);
+  const effectiveFocus =
+    focusId === BOSS_ID || state.employees.some((e) => e.id === focusId) ? focusId : BOSS_ID;
+  const breadcrumb = useMemo(
+    () => (effectiveFocus === BOSS_ID ? [BOSS_ID] : ancestorsOf(state.employees, children, effectiveFocus)),
+    [state.employees, children, effectiveFocus],
+  );
+  const focusOn = useCallback((id: string) => {
+    setFocusId(id);
+    setCollapsed(new Set());
+    fittedRef.current = false;
+  }, []);
 
+  const { nodes, edges, width, height } = useMemo(() => {
+    const visible = focusedSubtreeIds(children, effectiveFocus, 2);
     const layout = new Map<string, OrgNodeLayout>();
     const edgeList: { from: string; to: string }[] = [];
     const depthTracker = { max: 0 };
-
-    // Returns subtree width in px; positions node centered over children.
     const place = (id: string, employee: Employee | null, left: number, depth: number): number => {
       depthTracker.max = Math.max(depthTracker.max, depth);
-      const kids = collapsed.has(id) ? [] : (children.get(id) ?? []);
+      const allKids = children.get(id) ?? [];
+      const kids = collapsed.has(id) || depth >= 2 ? [] : allKids.filter((k) => visible.has(k.id));
       let subtreeWidth = ORG_NODE_W;
       const childCenters: number[] = [];
       if (kids.length > 0) {
@@ -825,20 +708,21 @@ function OrgChart({
         employee,
         x: center - ORG_NODE_W / 2,
         y: depth * (ORG_NODE_H + ORG_V_GAP),
-        childIds: (children.get(id) ?? []).map((c) => c.id),
-        subtreeReports: reportCount(id),
+        childIds: allKids.map((c) => c.id),
+        subtreeReports: reportCount(children, id),
       });
       return subtreeWidth;
     };
-
-    const totalWidth = place(BOSS_ID, null, 0, 0);
+    const focusEmployee =
+      effectiveFocus === BOSS_ID ? null : (state.employees.find((e) => e.id === effectiveFocus) ?? null);
+    const totalWidth = place(effectiveFocus, focusEmployee, 0, 0);
     return {
       nodes: [...layout.values()],
       edges: edgeList,
       width: totalWidth,
       height: (depthTracker.max + 1) * ORG_NODE_H + depthTracker.max * ORG_V_GAP,
     };
-  }, [state.employees, collapsed]);
+  }, [state.employees, children, collapsed, effectiveFocus]);
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
@@ -870,7 +754,7 @@ function OrgChart({
         (vp.clientWidth - 32) / Math.max(width, 1),
         (vp.clientHeight - 32) / Math.max(height, 1),
       );
-      const scale = Math.max(fitScale, 0.72);
+      const scale = Math.max(Math.min(fitScale, 1), 0.72);
       setTransform({
         scale,
         x: (vp.clientWidth - width * scale) / 2,
@@ -894,16 +778,6 @@ function OrgChart({
     });
   };
 
-  const centerOn = useCallback((node: OrgNodeLayout) => {
-    const vp = viewportRef.current;
-    if (!vp) return;
-    setTransform((prev) => ({
-      ...prev,
-      x: vp.clientWidth / 2 - (node.x + ORG_NODE_W / 2) * prev.scale,
-      y: vp.clientHeight / 2 - (node.y + ORG_NODE_H / 2) * prev.scale,
-    }));
-  }, []);
-
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => {
     if (!q) return null;
@@ -917,8 +791,8 @@ function OrgChart({
 
   const onSearchEnter = () => {
     if (!matches || matches.size === 0) return;
-    const first = nodes.find((n) => matches.has(n.id));
-    if (first) centerOn(first);
+    const first = state.employees.find((e) => matches.has(e.id));
+    if (first) focusOn(first.id);
   };
 
   const toggleCollapse = (id: string) =>
@@ -931,6 +805,35 @@ function OrgChart({
 
   return (
     <div className="org-chart-wrap">
+      <div className="org-breadcrumb" aria-label={t.orgChart}>
+        {breadcrumb.map((id, i) => {
+          const person = id === BOSS_ID ? null : state.employees.find((e) => e.id === id);
+          const label = id === BOSS_ID ? `🏢 ${t.boss}` : (person?.name ?? id);
+          const isLast = i === breadcrumb.length - 1;
+          return (
+            <span key={id} className="crumb-wrap">
+              {i > 0 && <span className="crumb-sep">›</span>}
+              <button
+                className={`crumb${isLast ? ' crumb-current' : ''}`}
+                disabled={isLast}
+                onClick={() => focusOn(id)}
+              >
+                {label}
+              </button>
+            </span>
+          );
+        })}
+        <span className="toolbar-spacer" />
+        {effectiveFocus !== BOSS_ID && (
+          <>
+            <button onClick={() => focusOn(breadcrumb[breadcrumb.length - 2] ?? BOSS_ID)}>
+              {t.orgUpLevel}
+            </button>
+            <button onClick={() => focusOn(BOSS_ID)}>{t.orgBackToBoss}</button>
+          </>
+        )}
+        <span className="hint">{t.orgFocusHint}</span>
+      </div>
       <div className="org-toolbar">
         <input
           className="search-input"
@@ -1082,12 +985,12 @@ function OrgChart({
                 role="button"
                 tabIndex={0}
                 onClick={() => {
-                  if (!dragRef.current?.moved) onPick(employee);
+                  if (!dragRef.current?.moved) focusOn(employee.id);
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    onPick(employee);
+                    focusOn(employee.id);
                   }
                 }}
               >
@@ -1109,6 +1012,23 @@ function OrgChart({
                     {dept?.name ?? '—'} {dept ? `${dept.floor}F` : ''} · {modelName(employee.defaultModelId)}
                   </small>
                 </div>
+                <button
+                  className="seat-btn"
+                  aria-label={t.orgGoToSeat}
+                  title={t.orgGoToSeat}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onPick(employee);
+                  }}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  🪑
+                </button>
+                {node.subtreeReports > node.childIds.length && (
+                  <span className="hidden-reports">
+                    {t.orgHiddenReports(node.subtreeReports - node.childIds.length)}
+                  </span>
+                )}
                 {node.childIds.length > 0 && (
                   <button
                     className="collapse-btn"
@@ -1132,36 +1052,273 @@ function OrgChart({
   );
 }
 
-/**
- * Text field with a local draft: live state pushes never overwrite what the
- * user is typing. Saves on blur when changed.
- */
-function DraftInput({
-  initial,
-  placeholder,
-  onSave,
+/* ------------------------------------------------------------------ */
+/* Designed panels: kanban tasks, routine cards, approval queue,       */
+/* model catalog grid. No endless expanded-form scroll lists: compact  */
+/* cards on the page, full forms in drawers.                           */
+/* ------------------------------------------------------------------ */
+
+function EmptyState({
+  icon,
+  title,
+  body,
+  action,
 }: {
-  initial: string;
-  placeholder?: string;
-  onSave: (value: string) => void;
+  icon: string;
+  title: string;
+  body: string;
+  action?: ReactNode;
 }) {
-  const [value, setValue] = useState(initial);
   return (
-    <input
-      value={value}
-      placeholder={placeholder}
-      onChange={(e) => setValue(e.target.value)}
-      onBlur={() => {
-        if (value !== initial) onSave(value);
-      }}
-    />
+    <div className="empty-state">
+      <div className="empty-icon" aria-hidden="true">
+        {icon}
+      </div>
+      <h3>{title}</h3>
+      <p>{body}</p>
+      {action}
+    </div>
   );
 }
 
-function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
+function Avatar({ employee, size = 30 }: { employee?: Employee; size?: number }) {
+  if (!employee)
+    return (
+      <span className="avatar" style={{ width: size, height: size }}>
+        ?
+      </span>
+    );
+  return (
+    <span
+      className="avatar"
+      style={{ width: size, height: size, background: employee.color }}
+      title={employee.name}
+    >
+      {employee.name.slice(0, 1)}
+      <span className={`dot avatar-status ${employee.status}`} />
+    </span>
+  );
+}
+
+function scheduleWords(t: Messages) {
+  return {
+    everyHour: t.schedEveryHour,
+    everyHourAt: t.schedEveryHourAt,
+    dailyAt: t.schedDailyAt,
+    weekdaysAt: t.schedWeekdaysAt,
+    weeklyAt: t.schedWeeklyAt,
+    timesDaily: t.schedTimesDaily,
+    custom: t.schedCustom,
+    dayNames: t.dayNames,
+  };
+}
+
+const TASK_COLUMNS: {
+  key: string;
+  statuses: Task['status'][];
+  label: (t: Messages) => string;
+  icon: string;
+}[] = [
+  { key: 'queued', statuses: ['queued'], label: (t) => t.colQueued, icon: '🕐' },
+  { key: 'running', statuses: ['running'], label: (t) => t.colRunning, icon: '⚙️' },
+  { key: 'awaiting', statuses: ['awaiting_approval'], label: (t) => t.colAwaiting, icon: '✋' },
+  { key: 'check', statuses: ['needs_verification'], label: (t) => t.colNeedsCheck, icon: '🔍' },
+  { key: 'done', statuses: ['done'], label: (t) => t.colDone, icon: '✅' },
+  {
+    key: 'failed',
+    statuses: ['failed', 'rejected', 'closed', 'interrupted'],
+    label: (t) => t.colFailed,
+    icon: '⚠️',
+  },
+];
+
+function TasksPanel({
+  state,
+  modelName,
+  onChanged,
+}: {
+  state: OfficeState;
+  modelName: (id: string | null) => string;
+  onChanged: () => Promise<void>;
+}) {
   const t = useT();
+  const [query, setQuery] = useState('');
+  const [employeeId, setEmployeeId] = useState('all');
+  const [composing, setComposing] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const detail = state.tasks.find((x) => x.id === detailId) ?? null;
+  const filtered = state.tasks.filter((task) => {
+    if (employeeId !== 'all' && task.employeeId !== employeeId) return false;
+    if (!query.trim()) return true;
+    const employee = state.employees.find((e) => e.id === task.employeeId);
+    return `${task.title} ${employee?.name ?? ''}`.toLowerCase().includes(query.trim().toLowerCase());
+  });
+  return (
+    <main className="panel board-panel">
+      <div className="panel-head">
+        <h2>{t.taskBoard}</h2>
+        <span className="toolbar-spacer" />
+        <input
+          className="search-input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t.searchTasks}
+        />
+        <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} aria-label={t.employee}>
+          <option value="all">{t.allEmployees}</option>
+          {state.employees.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </select>
+        <button className="primary" onClick={() => setComposing(true)}>
+          {t.newTask}
+        </button>
+      </div>
+      {state.tasks.length === 0 ? (
+        <EmptyState
+          icon="📋"
+          title={t.emptyTasksTitle}
+          body={t.emptyTasksBody}
+          action={
+            <button className="primary" onClick={() => setComposing(true)}>
+              {t.newTask}
+            </button>
+          }
+        />
+      ) : (
+        <div className="kanban">
+          {TASK_COLUMNS.map((col) => {
+            const tasks = filtered.filter((x) => col.statuses.includes(x.status)).slice(0, 30);
+            return (
+              <section key={col.key} className={`kanban-col col-${col.key}`}>
+                <header>
+                  <span aria-hidden="true">{col.icon}</span> {col.label(t)}
+                  <span className="col-count">{tasks.length}</span>
+                </header>
+                <div className="kanban-cards">
+                  {tasks.length === 0 && <p className="col-empty">{t.noTasksInColumn}</p>}
+                  {tasks.map((task) => {
+                    const employee = state.employees.find((e) => e.id === task.employeeId);
+                    const dept = state.departments.find((d) => d.id === task.departmentId);
+                    return (
+                      <button
+                        key={task.id}
+                        className="task-card"
+                        style={{ borderLeftColor: dept?.color ?? 'var(--line)' }}
+                        onClick={() => setDetailId(task.id)}
+                      >
+                        <span className="task-card-title">{task.title}</span>
+                        <span className="task-card-meta">
+                          <Avatar employee={employee} size={20} /> {employee?.name ?? t.deletedEmployee}
+                          {task.outward ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}` : ''}
+                          {task.confidential ? ` · 🔒` : ''}
+                          {task.resultIsMock || task.draftIsMock ? ` · 🎭` : ''}
+                        </span>
+                        <span className="task-card-meta dim">
+                          {modelName(task.modelUsedId ?? task.modelOverrideId)} ·{' '}
+                          {new Date(task.updatedAt).toLocaleString()}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      )}
+      {composing && (
+        <Drawer title={t.dispatch} onClose={() => setComposing(false)}>
+          <TaskForm
+            hideTitle
+            state={state}
+            onChanged={async () => {
+              await onChanged();
+              setComposing(false);
+            }}
+          />
+        </Drawer>
+      )}
+      {detail && (
+        <Drawer title={t.taskDetail} onClose={() => setDetailId(null)}>
+          <TaskDetail state={state} task={detail} modelName={modelName} onChanged={onChanged} />
+        </Drawer>
+      )}
+    </main>
+  );
+}
+
+function TaskDetail({
+  state,
+  task,
+  modelName,
+  onChanged,
+}: {
+  state: OfficeState;
+  task: Task;
+  modelName: (id: string | null) => string;
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const employee = state.employees.find((e) => e.id === task.employeeId);
+  return (
+    <div className="drawer-body detail-body">
+      <div className="row">
+        <h3>{task.title}</h3>
+        <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
+      </div>
+      <p className="task-card-meta">
+        <Avatar employee={employee} size={22} /> {employee?.name ?? t.deletedEmployee} ·{' '}
+        {modelName(task.modelUsedId ?? task.modelOverrideId)}
+        {task.outward ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}` : ''}
+        {task.source === 'routine' ? ` · ${t.routineDispatch}` : ''}
+        {task.confidential ? ` · ${t.confidentialTag}` : ''}
+        {task.resultIsMock || task.draftIsMock ? ` · ${t.mockTag}` : ''}
+      </p>
+      <p className="hint">{task.prompt}</p>
+      {task.draft && (
+        <>
+          <h4>{t.draft}</h4>
+          <pre>{task.draft}</pre>
+        </>
+      )}
+      {task.result && (
+        <>
+          <h4>{t.result}</h4>
+          <pre>{task.result}</pre>
+        </>
+      )}
+      {task.error && <p className="error">{task.error}</p>}
+      {task.status === 'needs_verification' && task.outward && task.draft && (
+        <div className="actions">
+          <button
+            className="primary"
+            onClick={() => void postJson(`/api/tasks/${task.id}/verified-done`, {}).then(onChanged)}
+          >
+            {t.verifiedDone}
+          </button>
+          <button onClick={() => void postJson(`/api/tasks/${task.id}/retry-approval`, {}).then(onChanged)}>
+            {t.approveAgain}
+          </button>
+          <button
+            onClick={() => void postJson(`/api/tasks/${task.id}/close-without-doing`, {}).then(onChanged)}
+          >
+            {t.closeWithoutDoing}
+          </button>
+          <span className="hint">{t.approveAgainHint}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
+  const t = useT();
+  const [editing, setEditing] = useState<Routine | 'new' | null>(null);
   const [message, setMessage] = useState('');
-  const save = async (fn: () => Promise<unknown>) => {
+  const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
       setMessage('');
@@ -1171,55 +1328,674 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
     }
   };
   return (
-    <main className="panel">
-      <h2>{t.modelCatalog}</h2>
-      <p className="hint">{t.modelHint}</p>
+    <main className="panel wide-panel">
+      <div className="panel-head">
+        <div>
+          <h2>{t.routines}</h2>
+          <p className="hint">{t.routinesHint}</p>
+        </div>
+        <span className="toolbar-spacer" />
+        <button className="primary" onClick={() => setEditing('new')}>
+          {t.addRoutine}
+        </button>
+      </div>
       {message && <p className="error banner">{message}</p>}
-      {state.models.map((model) => (
-        <article key={model.id} className="card">
-          <div className="row">
-            <h3>{model.name}</h3>
-            <span className="pill">
-              {model.adapter}
-              {model.internal ? ` · ${t.internal}` : ''}
-            </span>
+      {state.routines.length === 0 ? (
+        <EmptyState
+          icon="🔭"
+          title={t.emptyRoutinesTitle}
+          body={t.emptyRoutinesBody}
+          action={
+            <button className="primary" onClick={() => setEditing('new')}>
+              {t.addRoutine}
+            </button>
+          }
+        />
+      ) : (
+        <div className="card-grid">
+          {state.routines.map((routine) => {
+            const employee = state.employees.find((e) => e.id === routine.employeeId);
+            const dept = state.departments.find((d) => d.id === employee?.departmentId);
+            const next = routine.enabled ? nextRunAt(routine.cron) : null;
+            const lastTask = state.tasks.find((x) => x.routineId === routine.id);
+            return (
+              <article
+                key={routine.id}
+                className={`tile routine-tile${routine.enabled ? '' : ' tile-off'}`}
+                style={{ borderTopColor: dept?.color ?? 'var(--line)' }}
+              >
+                <div className="row">
+                  <h3>{routine.name}</h3>
+                  <label className="switch" title={routine.enabled ? t.routineOn : t.routineOff}>
+                    <input
+                      type="checkbox"
+                      checked={routine.enabled}
+                      onChange={() => void act(() => postJson(`/api/routines/${routine.id}/toggle`, {}))}
+                    />
+                    <span className="switch-track" />
+                    <span className="switch-label">{routine.enabled ? t.routineOn : t.routineOff}</span>
+                  </label>
+                </div>
+                <p className="schedule-line">🕐 {describeCron(routine.cron, scheduleWords(t))}</p>
+                <p className="task-card-meta">
+                  <Avatar employee={employee} size={22} /> {employee?.name ?? t.deletedEmployee}
+                  {dept ? ` · ${dept.name}` : ''}
+                  {routine.outward ? ` · ✋ ${t.outwardApproval}` : ''}
+                </p>
+                <p className="tile-desc">{routine.prompt}</p>
+                <p className="tile-meta">
+                  {routine.enabled && next ? `${t.nextRun}: ${next.toLocaleString()}` : `${t.nextRun}: —`}
+                  {' · '}
+                  {routine.lastRunAt
+                    ? `${t.lastRun}: ${new Date(routine.lastRunAt).toLocaleString()}`
+                    : t.neverRun}
+                  {lastTask ? ` · ${t.lastResult}: ${taskLabel(t, lastTask.status)}` : ''}
+                </p>
+                <div className="tile-actions">
+                  <button onClick={() => void act(() => postJson(`/api/routines/${routine.id}/run`, {}))}>
+                    ▶ {t.runNow}
+                  </button>
+                  <button className="tile-edit" onClick={() => setEditing(routine)}>
+                    {t.edit}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {editing && (
+        <Drawer title={editing === 'new' ? t.newRoutine : t.editRoutine} onClose={() => setEditing(null)}>
+          <RoutineForm
+            state={state}
+            routine={editing === 'new' ? null : editing}
+            onDone={async () => {
+              setEditing(null);
+              await onChanged();
+            }}
+          />
+        </Drawer>
+      )}
+    </main>
+  );
+}
+
+function RoutineForm({
+  state,
+  routine,
+  onDone,
+  onCancel,
+}: {
+  state: OfficeState;
+  routine: Routine | null;
+  onDone: () => void;
+  onCancel?: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(routine?.name ?? '');
+  const [employeeId, setEmployeeId] = useState(routine?.employeeId ?? state.employees[0]?.id ?? '');
+  const [title, setTitle] = useState(routine?.title ?? '');
+  const [prompt, setPrompt] = useState(routine?.prompt ?? '');
+  const [picker, setPicker] = useState<SchedulePicker>(() => cronToPicker(routine?.cron ?? '0 9 * * 1-5'));
+  const [outward, setOutward] = useState(routine?.outward ?? false);
+  const [confidential, setConfidential] = useState(routine?.confidential ?? false);
+  const [enabled, setEnabled] = useState(routine?.enabled ?? false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const cron = pickerToCron(picker);
+  const save = async () => {
+    if (busy) return;
+    if (picker.frequency === 'custom' && !isValidCron(picker.cron)) {
+      setError(t.schedCustom(picker.cron));
+      return;
+    }
+    setBusy(true);
+    try {
+      const payload = {
+        name,
+        employeeId,
+        title: title || name,
+        prompt,
+        cron,
+        outward,
+        confidential,
+        enabled,
+      };
+      if (routine) await patchJson(`/api/routines/${routine.id}`, payload);
+      else await postJson('/api/routines', payload);
+      onDone();
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!routine || busy) return;
+    setBusy(true);
+    try {
+      await deleteJson(`/api/routines/${routine.id}`);
+      onDone();
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+      setBusy(false);
+    }
+  };
+  const frequencies: { key: ScheduleFrequency; label: string }[] = [
+    { key: 'hourly', label: t.freqHourly },
+    { key: 'daily', label: t.freqDaily },
+    { key: 'weekdays', label: t.freqWeekdays },
+    { key: 'weekly', label: t.freqWeekly },
+    { key: 'custom', label: t.freqCustom },
+  ];
+  return (
+    <form
+      className="drawer-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="drawer-body">
+        {error && (
+          <p className="error banner" role="alert">
+            {error}
+          </p>
+        )}
+        <label>
+          {t.routineName}
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          {t.routineRuns}
+          <select value={employeeId} onChange={(e) => setEmployeeId(e.target.value)}>
+            {state.employees.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name} · {e.title}
+              </option>
+            ))}
+          </select>
+        </label>
+        <fieldset className="schedule-picker">
+          <legend>{t.scheduleWhen}</legend>
+          <div className="chip-row" role="radiogroup" aria-label={t.scheduleWhen}>
+            {frequencies.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                role="radio"
+                aria-checked={picker.frequency === f.key}
+                className={`chip${picker.frequency === f.key ? ' chip-active' : ''}`}
+                onClick={() => setPicker({ ...picker, frequency: f.key })}
+              >
+                {f.label}
+              </button>
+            ))}
           </div>
-          {model.internal && model.adapter !== 'mock' && !model.model.trim() && (
-            <p className="error">{t.internalUnconfigured}</p>
-          )}
-          <div className="grid2">
+          {picker.frequency === 'hourly' && (
             <label>
-              {t.modelName}
-              <DraftInput
-                initial={model.model}
-                placeholder={t.modelNamePlaceholder}
-                onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { model: v }))}
+              {t.scheduleMinute}
+              <input
+                type="number"
+                min={0}
+                max={59}
+                value={picker.minute}
+                onChange={(e) => setPicker({ ...picker, minute: Number(e.target.value) })}
               />
             </label>
-            {model.adapter === 'openai-compatible' && (
-              <>
-                <label>
-                  {t.endpoint}
-                  <DraftInput
-                    initial={model.endpoint ?? ''}
-                    placeholder="http://localhost:11434/v1"
-                    onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { endpoint: v }))}
-                  />
-                </label>
-                <label>
-                  {t.keyEnv}
-                  <DraftInput
-                    initial={model.apiKeyEnv ?? ''}
-                    placeholder="INTERNAL_MODEL_API_KEY"
-                    onSave={(v) => void save(() => patchJson(`/api/models/${model.id}`, { apiKeyEnv: v }))}
-                  />
-                </label>
-              </>
-            )}
-          </div>
-        </article>
-      ))}
+          )}
+          {(picker.frequency === 'daily' ||
+            picker.frequency === 'weekdays' ||
+            picker.frequency === 'weekly') && (
+            <label>
+              {t.scheduleTime}
+              <input
+                type="time"
+                value={picker.time}
+                onChange={(e) => setPicker({ ...picker, time: e.target.value || '09:00' })}
+              />
+            </label>
+          )}
+          {picker.frequency === 'weekly' && (
+            <div className="chip-row" aria-label={t.freqWeekly}>
+              {t.dayNames.map((day, i) => (
+                <button
+                  key={day}
+                  type="button"
+                  aria-pressed={picker.weekdays.includes(i)}
+                  className={`chip chip-day${picker.weekdays.includes(i) ? ' chip-active' : ''}`}
+                  onClick={() =>
+                    setPicker({
+                      ...picker,
+                      weekdays: picker.weekdays.includes(i)
+                        ? picker.weekdays.filter((d) => d !== i)
+                        : [...picker.weekdays, i],
+                    })
+                  }
+                >
+                  {day}
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="schedule-preview">🕐 {describeCron(cron, scheduleWords(t))}</p>
+          <details className="advanced-inline">
+            <summary>{t.advancedCron}</summary>
+            <input
+              value={picker.frequency === 'custom' ? picker.cron : cron}
+              onChange={(e) => setPicker({ ...cronToPicker(e.target.value), cron: e.target.value })}
+              aria-label={t.advancedCron}
+            />
+          </details>
+        </fieldset>
+        <label>
+          {t.routineTaskTitle}
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={name} />
+        </label>
+        <label>
+          {t.routinePrompt}
+          <textarea rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={outward} onChange={(e) => setOutward(e.target.checked)} />{' '}
+          {t.outward}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={confidential} onChange={(e) => setConfidential(e.target.checked)} />{' '}
+          {t.confidential}
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />{' '}
+          {t.routineOn}
+        </label>
+      </div>
+      <div className="drawer-foot">
+        {routine && (
+          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+            {t.deleteRoutine}
+          </button>
+        )}
+        <span className="toolbar-spacer" />
+        <button type="button" disabled={busy} onClick={onCancel}>
+          {t.cancel}
+        </button>
+        <button type="submit" className="primary" disabled={!name.trim() || busy}>
+          {t.save}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+function ApprovalsPanel({
+  state,
+  modelName,
+  onChanged,
+}: {
+  state: OfficeState;
+  modelName: (id: string | null) => string;
+  onChanged: () => Promise<void>;
+}) {
+  const t = useT();
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const pending = state.approvals.filter((a) => a.status === 'pending');
+  const needsCheck = state.tasks.filter((x) => x.status === 'needs_verification' && x.outward && x.draft);
+  const detail = state.tasks.find((x) => x.id === detailId) ?? null;
+  const act = async (fn: () => Promise<unknown>) => {
+    await fn();
+    await onChanged();
+  };
+  const approvalCard = (approval: Approval) => {
+    const task = state.tasks.find((x) => x.id === approval.taskId);
+    if (!task) return null;
+    const employee = state.employees.find((e) => e.id === task.employeeId);
+    const dept = state.departments.find((d) => d.id === task.departmentId);
+    return (
+      <article key={approval.id} className="tile approval-tile" style={{ borderTopColor: dept?.color }}>
+        <div className="row">
+          <h3>{task.title}</h3>
+          {task.draftIsMock && <span className="pill failed">{t.mockTag}</span>}
+        </div>
+        <p className="task-card-meta">
+          <Avatar employee={employee} size={22} /> {t.draftBy}：{employee?.name ?? t.deletedEmployee} ·{' '}
+          {modelName(task.draftModelUsedId)}
+        </p>
+        {task.error && <p className="error">{task.error}</p>}
+        <p className="draft-preview">{task.draft ?? `${t.taskRunning}…`}</p>
+        <div className="tile-actions">
+          <button
+            className="primary"
+            disabled={!task.draft}
+            onClick={() => void act(() => postJson(`/api/tasks/${task.id}/approve`, {}))}
+          >
+            {t.approveDraft}
+          </button>
+          <button onClick={() => void act(() => postJson(`/api/tasks/${task.id}/reject`, {}))}>
+            {t.reject}
+          </button>
+          <button className="link" onClick={() => setDetailId(task.id)}>
+            {t.viewDraft}
+          </button>
+        </div>
+      </article>
+    );
+  };
+  return (
+    <main className="panel wide-panel">
+      <div className="panel-head">
+        <div>
+          <h2>{t.approvalQueue}</h2>
+          <p className="hint">{t.approvalHint}</p>
+        </div>
+      </div>
+      {pending.length === 0 && needsCheck.length === 0 ? (
+        <EmptyState icon="🎉" title={t.approvalsEmptyTitle} body={t.approvalsEmptyBody} />
+      ) : (
+        <>
+          {pending.length > 0 && <div className="card-grid">{pending.map(approvalCard)}</div>}
+          {needsCheck.length > 0 && (
+            <>
+              <h3 className="section-title">🔍 {t.needsVerificationQueue}</h3>
+              <p className="hint">{t.approveAgainHint}</p>
+              <div className="card-grid">
+                {needsCheck.map((task) => (
+                  <article key={task.id} className="tile approval-tile">
+                    <div className="row">
+                      <h3>{task.title}</h3>
+                      <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
+                    </div>
+                    {task.error && <p className="error">{task.error}</p>}
+                    <p className="draft-preview">{task.draft}</p>
+                    <div className="tile-actions">
+                      <button
+                        className="primary"
+                        onClick={() => void act(() => postJson(`/api/tasks/${task.id}/verified-done`, {}))}
+                      >
+                        {t.verifiedDone}
+                      </button>
+                      <button
+                        onClick={() => void act(() => postJson(`/api/tasks/${task.id}/retry-approval`, {}))}
+                      >
+                        {t.approveAgain}
+                      </button>
+                      <button
+                        onClick={() =>
+                          void act(() => postJson(`/api/tasks/${task.id}/close-without-doing`, {}))
+                        }
+                      >
+                        {t.closeWithoutDoing}
+                      </button>
+                      <button className="link" onClick={() => setDetailId(task.id)}>
+                        {t.viewDraft}
+                      </button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
+        </>
+      )}
+      <details className="advanced">
+        <summary>{t.recentLog}</summary>
+        <ul className="audit">
+          {state.audit.slice(0, 30).map((entry) => (
+            <li key={entry.id}>
+              <small>{new Date(entry.at).toLocaleString()}</small> {entry.detail}
+            </li>
+          ))}
+        </ul>
+      </details>
+      {detail && (
+        <Drawer title={t.taskDetail} onClose={() => setDetailId(null)}>
+          <TaskDetail state={state} task={detail} modelName={modelName} onChanged={onChanged} />
+        </Drawer>
+      )}
     </main>
+  );
+}
+
+const ADAPTERS: AdapterKind[] = [
+  'mock',
+  'claude-code',
+  'cursor',
+  'antigravity',
+  'gemini',
+  'opencode',
+  'openai-compatible',
+];
+
+function modelConfigured(model: ModelConfig): boolean {
+  if (model.adapter === 'mock') return true;
+  if (model.internal && !model.model.trim()) return false;
+  if (model.adapter === 'openai-compatible' && (!model.model.trim() || !(model.endpoint ?? '').trim()))
+    return false;
+  return true;
+}
+
+function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () => Promise<void> }) {
+  const t = useT();
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<'all' | 'internal' | 'external' | 'unconfigured'>('all');
+  const [editing, setEditing] = useState<ModelConfig | 'new' | null>(null);
+  const usedBy = (id: string) => state.employees.filter((e) => e.defaultModelId === id).length;
+  const models = state.models.filter((model) => {
+    if (filter === 'internal' && !model.internal) return false;
+    if (filter === 'external' && model.internal) return false;
+    if (filter === 'unconfigured' && modelConfigured(model)) return false;
+    if (!query.trim()) return true;
+    return `${model.name} ${model.adapter} ${model.model}`.toLowerCase().includes(query.trim().toLowerCase());
+  });
+  const filters: { key: typeof filter; label: string }[] = [
+    { key: 'all', label: t.filterAll },
+    { key: 'internal', label: t.filterInternal },
+    { key: 'external', label: t.filterExternal },
+    { key: 'unconfigured', label: t.filterUnconfigured },
+  ];
+  return (
+    <section className="models-panel">
+      <div className="panel-head">
+        <div>
+          <h3>{t.modelCatalog}</h3>
+          <p className="hint">{t.modelHint}</p>
+        </div>
+        <span className="toolbar-spacer" />
+        <input
+          className="search-input"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={t.searchModels}
+        />
+        <button className="primary" onClick={() => setEditing('new')}>
+          {t.addModel}
+        </button>
+      </div>
+      <div className="chip-row" role="radiogroup" aria-label={t.modelCatalog}>
+        {filters.map((f) => (
+          <button
+            key={f.key}
+            role="radio"
+            aria-checked={filter === f.key}
+            className={`chip${filter === f.key ? ' chip-active' : ''}`}
+            onClick={() => setFilter(f.key)}
+          >
+            {f.label}
+          </button>
+        ))}
+      </div>
+      {models.length === 0 ? (
+        <EmptyState icon="🧠" title={t.emptyModelsTitle} body={t.emptyModelsBody} />
+      ) : (
+        <div className="card-grid">
+          {models.map((model) => {
+            const configured = modelConfigured(model);
+            return (
+              <article key={model.id} className="tile model-tile">
+                <div className="row">
+                  <h3>{model.name}</h3>
+                  <span className={`pill ${configured ? 'done' : 'failed'}`}>
+                    {configured ? `✅ ${t.modelConfigured}` : `⚠️ ${t.modelNeedsSetup}`}
+                  </span>
+                </div>
+                <p className="tile-meta">
+                  <span className="runtime-badge">{model.adapter}</span>
+                  {model.internal ? ` 🏠 ${t.filterInternal}` : ` ☁️ ${t.filterExternal}`}
+                  {model.model ? ` · ${model.model}` : ''}
+                </p>
+                {!configured && <p className="error">{t.internalUnconfigured}</p>}
+                <p className="tile-meta">{t.modelUsedBy(usedBy(model.id))}</p>
+                <div className="tile-actions">
+                  <button className="tile-edit" onClick={() => setEditing(model)}>
+                    {t.edit}
+                  </button>
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+      {editing && (
+        <Drawer title={editing === 'new' ? t.newModel : t.editModel} onClose={() => setEditing(null)}>
+          <ModelForm
+            model={editing === 'new' ? null : editing}
+            onDone={async () => {
+              setEditing(null);
+              await onChanged();
+            }}
+          />
+        </Drawer>
+      )}
+    </section>
+  );
+}
+
+function ModelForm({
+  model,
+  onDone,
+  onCancel,
+}: {
+  model: ModelConfig | null;
+  onDone: () => void;
+  onCancel?: () => void;
+}) {
+  const t = useT();
+  const [name, setName] = useState(model?.name ?? '');
+  const [adapter, setAdapter] = useState<AdapterKind>(model?.adapter ?? 'openai-compatible');
+  const [modelName, setModelName] = useState(model?.model ?? '');
+  const [internal, setInternal] = useState(model?.internal ?? false);
+  const [endpoint, setEndpoint] = useState(model?.endpoint ?? '');
+  const [apiKeyEnv, setApiKeyEnv] = useState(model?.apiKeyEnv ?? '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const payload = {
+        name,
+        adapter,
+        model: modelName,
+        internal,
+        endpoint,
+        apiKeyEnv: apiKeyEnv || undefined,
+      };
+      if (model) await patchJson(`/api/models/${model.id}`, payload);
+      else await postJson('/api/models', payload);
+      onDone();
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!model || busy) return;
+    setBusy(true);
+    try {
+      await deleteJson(`/api/models/${model.id}`);
+      onDone();
+    } catch (err) {
+      setError(String(err instanceof Error ? err.message : err));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="drawer-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <div className="drawer-body">
+        {error && (
+          <p className="error banner" role="alert">
+            {error}
+          </p>
+        )}
+        <label>
+          {t.modelDisplayName}
+          <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
+        </label>
+        <label>
+          {t.modelRuntime}
+          <select value={adapter} onChange={(e) => setAdapter(e.target.value as AdapterKind)}>
+            {ADAPTERS.map((a) => (
+              <option key={a} value={a}>
+                {a}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          {t.modelName}
+          <input
+            value={modelName}
+            onChange={(e) => setModelName(e.target.value)}
+            placeholder={t.modelNamePlaceholder}
+          />
+        </label>
+        {adapter === 'openai-compatible' && (
+          <>
+            <label>
+              {t.endpoint}
+              <input
+                value={endpoint}
+                onChange={(e) => setEndpoint(e.target.value)}
+                placeholder="http://localhost:11434/v1"
+              />
+            </label>
+            <label>
+              {t.keyEnv}
+              <input
+                value={apiKeyEnv}
+                onChange={(e) => setApiKeyEnv(e.target.value)}
+                placeholder="INTERNAL_MODEL_API_KEY"
+              />
+            </label>
+          </>
+        )}
+        <label className="check">
+          <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />{' '}
+          {t.modelInternal}
+        </label>
+        {internal && adapter !== 'mock' && !modelName.trim() && (
+          <p className="error">{t.internalUnconfigured}</p>
+        )}
+      </div>
+      <div className="drawer-foot">
+        {model && (
+          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+            {t.deleteModel}
+          </button>
+        )}
+        <span className="toolbar-spacer" />
+        <button type="button" disabled={busy} onClick={onCancel}>
+          {t.cancel}
+        </button>
+        <button type="submit" className="primary" disabled={!name.trim() || busy}>
+          {t.save}
+        </button>
+      </div>
+    </form>
   );
 }
 
@@ -1338,7 +2114,7 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
   const drawerEmployee = drawer?.kind === 'employee' && drawer.id ? (empById.get(drawer.id) ?? null) : null;
 
   return (
-    <main className="panel settings-panel">
+    <main className="panel wide-panel settings-panel">
       <div className="settings-head">
         <div>
           <h2>{t.orgSettings}</h2>
@@ -1689,6 +2465,7 @@ function DepartmentForm({
   const [description, setDescription] = useState(dept?.description ?? '');
   const [confidential, setConfidential] = useState(dept?.confidentialOnlyInternal ?? false);
   const [busy, setBusy] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const save = async () => {
     if (!name.trim() || busy) return;
@@ -1767,9 +2544,23 @@ function DepartmentForm({
           </p>
         )}
       </div>
+      {dept && confirmingDelete && (
+        <div className="confirm-danger" role="alertdialog" aria-label={t.deleteDeptConfirmTitle(dept.name)}>
+          <h4>{t.deleteDeptConfirmTitle(dept.name)}</h4>
+          <p>{t.deleteDeptConfirmBody(dept.name, members.length, members.map((m) => m.name).join(', '))}</p>
+          <div className="confirm-actions">
+            <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>
+              {t.keepDept}
+            </button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void remove()}>
+              {t.deleteDeptConfirmButton}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="drawer-foot">
-        {dept && (
-          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+        {dept && !confirmingDelete && (
+          <button type="button" className="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
             {t.deleteDept}
           </button>
         )}
@@ -2346,11 +3137,12 @@ function SetupWizard({
                   <select value={cliKind} onChange={(e) => setCliKind(e.target.value)}>
                     <option value="claude-code">Claude Code</option>
                     <option value="cursor">Cursor</option>
-                    <option value="antigravity">Antigravity</option>
-                    <option value="gemini">Gemini CLI</option>
-                    <option value="opencode">OpenCode</option>
+                    <option value="antigravity">Antigravity — {t.wizCliOutwardTag}</option>
+                    <option value="gemini">Gemini CLI — {t.wizCliOutwardTag}</option>
+                    <option value="opencode">OpenCode — {t.wizCliOutwardTag}</option>
                   </select>
                 </label>
+                <p className="hint">{t.wizCliOutwardNote}</p>
               </>
             )}
             {provider === 'demo' && <p className="hint">{t.wizDemoBody}</p>}
@@ -2468,7 +3260,7 @@ function AiServicePanel({
     }
   };
   return (
-    <main className="panel">
+    <main className="panel wide-panel">
       <h2>{t.aiService}</h2>
       <p className="hint">{t.aiServiceHint}</p>
       <article className="card ai-card">
@@ -2497,3 +3289,295 @@ function AiServicePanel({
     </main>
   );
 }
+
+/* ------------------------------------------------------------------ */
+/* Theme / scenery studio                                              */
+/* ------------------------------------------------------------------ */
+
+function Swatches({
+  value,
+  options,
+  onPick,
+}: {
+  value: string;
+  options: string[];
+  onPick: (color: string) => void;
+}) {
+  return (
+    <span className="swatches">
+      {options.map((color) => (
+        <button
+          key={color}
+          type="button"
+          className={value.toLowerCase() === color.toLowerCase() ? 'swatch active' : 'swatch'}
+          style={{ background: color }}
+          title={color}
+          aria-label={color}
+          onClick={() => onPick(color)}
+        />
+      ))}
+      <input
+        type="color"
+        className="swatch-input"
+        value={value}
+        title="Custom color"
+        onChange={(event) => onPick(event.target.value)}
+      />
+    </span>
+  );
+}
+
+function ThemeStudio({
+  state,
+  locale,
+  onClose,
+  onError,
+  onNotice,
+}: {
+  state: OfficeState;
+  locale: Locale;
+  onClose: () => void;
+  onError: (message: string) => void;
+  onNotice: (message: string) => void;
+}) {
+  const t = useT();
+  const theme = themeFromState(state.theme);
+  const [pasteText, setPasteText] = useState('');
+  const [signText, setSignText] = useState(theme.roofSignText);
+  const save = async (next: OfficeTheme) => {
+    try {
+      await patchJson('/api/theme', next);
+    } catch (error) {
+      onError((error as Error).message);
+    }
+  };
+  const patch = (partial: Partial<OfficeTheme>) => void save({ ...theme, ...partial, presetId: 'custom' });
+  const colorRow = (label: string, value: string, options: string[], apply: (color: string) => void) => (
+    <div className="theme-row">
+      <span>{label}</span>
+      <Swatches value={value} options={options} onPick={apply} />
+    </div>
+  );
+  const segment = <T extends string>(
+    label: string,
+    value: T,
+    options: { value: T; label: string }[],
+    apply: (next: T) => void,
+  ) => (
+    <div className="theme-row">
+      <span>{label}</span>
+      <span className="segmented">
+        {options.map((option) => (
+          <button
+            key={option.value}
+            type="button"
+            className={value === option.value ? 'segment active' : 'segment'}
+            onClick={() => apply(option.value)}
+          >
+            {option.label}
+          </button>
+        ))}
+      </span>
+    </div>
+  );
+  return (
+    <aside className="drawer theme-studio" aria-label={t.themeTitle}>
+      <div className="drawer-head">
+        <div>
+          <h3>🎨 {t.themeTitle}</h3>
+          <p className="muted">{t.themeHint}</p>
+        </div>
+        <button type="button" className="ghost" onClick={onClose}>
+          ✕
+        </button>
+      </div>
+      <h4>{t.themePresets}</h4>
+      <div className="preset-grid">
+        {THEME_PRESETS.map((preset) => (
+          <button
+            key={preset.id}
+            type="button"
+            className={theme.presetId === preset.id ? 'preset-card active' : 'preset-card'}
+            onClick={() => void save({ ...preset.theme, roofSignText: theme.roofSignText })}
+          >
+            <span className="preset-swatches">
+              {[
+                preset.theme.frameColor,
+                preset.theme.floorColor,
+                preset.theme.glassTint,
+                preset.theme.groundColor,
+              ].map((color) => (
+                <i key={color} style={{ background: color }} />
+              ))}
+            </span>
+            <strong>{locale === 'zh-TW' ? preset.nameZh : preset.nameEn}</strong>
+          </button>
+        ))}
+      </div>
+      <h4>{t.themeCustom}</h4>
+      {segment(
+        t.themeLighting,
+        theme.lighting,
+        [
+          { value: 'day', label: t.lightDay },
+          { value: 'sunset', label: t.lightSunset },
+          { value: 'night', label: t.lightNight },
+        ],
+        (lighting) => patch({ lighting }),
+      )}
+      {colorRow(
+        t.themeFrame,
+        theme.frameColor,
+        ['#31572c', '#2f3742', '#8a6f4d', '#e8e2d4', '#7c5cff', '#b5654d', '#1f6f8b'],
+        (frameColor) => patch({ frameColor }),
+      )}
+      {segment(
+        t.themeFloor,
+        theme.floorMaterial,
+        [
+          { value: 'wood', label: t.floorWood },
+          { value: 'concrete', label: t.floorConcrete },
+          { value: 'carpet', label: t.floorCarpet },
+        ],
+        (floorMaterial) => patch({ floorMaterial }),
+      )}
+      {colorRow(
+        '↳',
+        theme.floorColor,
+        ['#cfa878', '#a87f52', '#e8e2d4', '#9aa0a6', '#5b7a6b', '#3a4470', '#e8b4c8'],
+        (floorColor) => patch({ floorColor, floorOverrides: {} }),
+      )}
+      {colorRow(
+        t.themeGlass,
+        theme.glassTint,
+        ['#c4dde8', '#ffd9ec', '#b8e6ff', '#2a3560', '#d8f3dc', '#ffe5b4'],
+        (glassTint) => patch({ glassTint }),
+      )}
+      {colorRow(
+        t.themeGround,
+        theme.groundColor,
+        ['#b9cfa4', '#e8e6df', '#2a3560', '#f3d9e2', '#a8d8ea', '#8a8d8f'],
+        (groundColor) => patch({ groundColor }),
+      )}
+      {colorRow(
+        t.themeTrees,
+        theme.treeColor,
+        ['#4f772d', '#e88ca0', '#2e8b7a', '#7fb069', '#b5654d', '#5a8a3f'],
+        (treeColor) => patch({ treeColor }),
+      )}
+      {segment(
+        t.themeFurniture,
+        theme.furniture,
+        [
+          { value: 'cozy', label: t.furnCozy },
+          { value: 'modern', label: t.furnModern },
+          { value: 'minimal', label: t.furnMinimal },
+        ],
+        (furniture) => patch({ furniture }),
+      )}
+      <div className="theme-row">
+        <span>{t.themePlants}</span>
+        <span className="segmented">
+          {([0, 1, 2] as const).map((density) => (
+            <button
+              key={density}
+              type="button"
+              className={theme.plantDensity === density ? 'segment active' : 'segment'}
+              onClick={() => patch({ plantDensity: density })}
+            >
+              {density === 0 ? t.plantsNone : density === 1 ? t.plantsNormal : t.plantsLush}
+            </button>
+          ))}
+        </span>
+      </div>
+      <div className="theme-row">
+        <span>{t.themePalette}</span>
+        <span className="segmented">
+          <button
+            type="button"
+            className={theme.accentPalette.length === 0 ? 'segment active' : 'segment'}
+            onClick={() => patch({ accentPalette: [] })}
+          >
+            {t.paletteKeep}
+          </button>
+          {PALETTE_CHOICES.map((choice) => (
+            <button
+              key={choice.name}
+              type="button"
+              className={
+                JSON.stringify(theme.accentPalette) === JSON.stringify(choice.colors)
+                  ? 'segment palette-seg active'
+                  : 'segment palette-seg'
+              }
+              title={choice.name}
+              onClick={() => patch({ accentPalette: choice.colors })}
+            >
+              {choice.colors.slice(0, 4).map((color) => (
+                <i key={color} style={{ background: color }} />
+              ))}
+            </button>
+          ))}
+        </span>
+      </div>
+      <h4>{t.themeRoofSign}</h4>
+      <div className="theme-row">
+        <span>{t.themeRoofText}</span>
+        <input
+          value={signText}
+          maxLength={40}
+          onChange={(event) => setSignText(event.target.value)}
+          onBlur={() => signText !== theme.roofSignText && patch({ roofSignText: signText })}
+        />
+      </div>
+      {colorRow(
+        '↳',
+        theme.roofSignColor,
+        ['#31572c', '#2f3742', '#7c5cff', '#e88ca0', '#1f6f8b', '#b5654d'],
+        (roofSignColor) => patch({ roofSignColor }),
+      )}
+      <div className="drawer-actions wrap">
+        <button type="button" className="ghost" onClick={() => void save({ ...DEFAULT_THEME })}>
+          {t.themeReset}
+        </button>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            void navigator.clipboard?.writeText(JSON.stringify(theme, null, 2));
+            onNotice(t.themeCopied);
+          }}
+        >
+          {t.themeExport}
+        </button>
+      </div>
+      <label>
+        {t.themeImport}
+        <textarea rows={3} value={pasteText} onChange={(event) => setPasteText(event.target.value)} />
+      </label>
+      <button
+        type="button"
+        className="ghost"
+        disabled={!pasteText.trim()}
+        onClick={() => {
+          try {
+            const parsed: unknown = JSON.parse(pasteText);
+            const valid = validateTheme(parsed);
+            if ('error' in valid) throw new Error(valid.error);
+            void save(valid.theme);
+            onNotice(t.themeApplied);
+          } catch (error) {
+            onError((error as Error).message);
+          }
+        }}
+      >
+        {t.themeImportApply}
+      </button>
+    </aside>
+  );
+}
+
+const PALETTE_CHOICES = [
+  { name: 'Pastel', colors: ['#e8b4c8', '#a8d8ea', '#b8e6b8', '#ffe5b4', '#d5c6e8', '#ffc8a8'] },
+  { name: 'Neon', colors: ['#7c5cff', '#00d4ff', '#ff5ca8', '#5cff8a', '#ffd166', '#ff7a59'] },
+  { name: 'Earth', colors: ['#b5654d', '#8a6f4d', '#5b7a6b', '#c9a86a', '#7d8f74', '#a26769'] },
+];

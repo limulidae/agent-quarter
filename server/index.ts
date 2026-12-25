@@ -6,11 +6,11 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { findAppRoot, loadConfig } from './config.js';
 import { Store } from './store.js';
-import { createTask, decideApproval, newId, retryApproval } from './dispatch.js';
+import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { validateOriginHost } from './security.js';
 import { internalModelConfigError } from './routing.js';
-import { validateReportingLines } from './org.js';
+import { deleteDepartmentCascade, validateReportingLines } from './org.js';
 import {
   applyTemplate,
   buildConfigExport,
@@ -20,7 +20,16 @@ import {
   testSetupConnection,
   type SetupInput,
 } from './setup.js';
-import type { Department, Employee, ModelConfig, OfficeState } from '../shared/types.js';
+import type {
+  AdapterKind,
+  Department,
+  Employee,
+  ModelConfig,
+  OfficeState,
+  Routine,
+} from '../shared/types.js';
+import { isValidCron } from '../shared/schedule.js';
+import { validateTheme } from '../shared/theme.js';
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
@@ -127,6 +136,15 @@ app.get('/api/ws', { websocket: true }, (socket, req) => {
   socket.on('error', () => sockets.delete(socket));
 });
 
+app.patch('/api/theme', async (req, reply) => {
+  const result = validateTheme(req.body ?? {});
+  if ('error' in result) return reply.code(400).send({ error: result.error });
+  store.state.theme = result.theme;
+  store.audit('theme.updated', `Office scenery changed (${result.theme.presetId})`);
+  store.save();
+  return result.theme;
+});
+
 app.post('/api/tasks', async (req, reply) => {
   const body = req.body as {
     title?: string;
@@ -173,6 +191,22 @@ app.post('/api/tasks/:id/reject', async (req, reply) => {
 app.post('/api/tasks/:id/retry-approval', async (req, reply) => {
   try {
     return retryApproval(store, (req.params as { id: string }).id);
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/tasks/:id/verified-done', async (req, reply) => {
+  try {
+    return resolveNeedsVerification(store, (req.params as { id: string }).id, 'done');
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/tasks/:id/close-without-doing', async (req, reply) => {
+  try {
+    return resolveNeedsVerification(store, (req.params as { id: string }).id, 'closed');
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }
@@ -279,29 +313,18 @@ app.patch('/api/departments/:id', async (req, reply) => {
 });
 
 app.delete('/api/departments/:id', async (req, reply) => {
-  const id = (req.params as { id: string }).id;
-  const department = store.state.departments.find((d) => d.id === id);
-  if (!department) return reply.code(404).send({ error: 'Department not found' });
-  const members = store.state.employees.filter((e) => e.departmentId === id);
-  const activeTasks = store.state.tasks.filter(
-    (t) =>
-      t.departmentId === id &&
-      (t.status === 'queued' || t.status === 'running' || t.status === 'awaiting_approval'),
+  // Deleting a department deletes its employees too (explicitly confirmed
+  // in the UI with everyone named). Running tasks block it; queued and
+  // awaiting-approval tasks are cancelled and their approvals closed.
+  const result = deleteDepartmentCascade(store.state, (req.params as { id: string }).id, (a, d) =>
+    store.audit(a, d),
   );
-  if (activeTasks.length > 0) {
-    return reply.code(400).send({
-      error: `Department has ${activeTasks.length} active task(s) (queued/running/awaiting approval); resolve them before deleting`,
-    });
+  if ('error' in result) {
+    const code = result.error === 'Department not found' ? 404 : 400;
+    return reply.code(code).send({ error: result.error });
   }
-  if (members.length > 0) {
-    return reply.code(400).send({
-      error: `Department still has ${members.length} employees; move them elsewhere before deleting`,
-    });
-  }
-  store.state.departments = store.state.departments.filter((d) => d.id !== id);
-  store.audit('department.deleted', `Deleted department ${department.name}`);
   store.save();
-  return { ok: true };
+  return { ok: true, ...result.summary };
 });
 
 app.delete('/api/employees/:id', async (req, reply) => {
@@ -340,6 +363,7 @@ app.post('/api/config/import', async (req, reply) => {
     employees?: Employee[];
     models?: ModelConfig[];
     routines?: OfficeState['routines'];
+    theme?: unknown;
   };
   if (!Array.isArray(body.departments) || !Array.isArray(body.employees) || !Array.isArray(body.models)) {
     return reply
@@ -391,6 +415,12 @@ app.post('/api/config/import', async (req, reply) => {
     endpoint: existingModels.get(m.id)?.endpoint ?? '',
     apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
   }));
+  if (body.theme !== undefined) {
+    const themeResult = validateTheme(body.theme);
+    if ('error' in themeResult)
+      return reply.code(400).send({ error: `Invalid import: ${themeResult.error}` });
+    store.state.theme = themeResult.theme;
+  }
   if (Array.isArray(body.routines)) {
     store.state.routines = body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }));
   }
@@ -414,8 +444,8 @@ app.patch('/api/models/:id', async (req, reply) => {
     if (body[key] !== undefined) Object.assign(next, { [key]: body[key] });
   }
   if (body.internal !== undefined) next.internal = body.internal;
-  const clearingInternal =
-    model.internal && next.internal && body.model !== undefined && !String(body.model).trim();
+  if (body.adapter !== undefined) next.adapter = body.adapter;
+  const clearingInternal = model.internal && next.internal && !String(next.model).trim();
   const markingInternal = body.internal === true && !model.internal;
   if (clearingInternal || markingInternal) {
     const configError = internalModelConfigError(next);
@@ -426,6 +456,114 @@ app.patch('/api/models/:id', async (req, reply) => {
   store.audit('model.updated', `Model "${model.name}" settings updated`);
   store.save();
   return model;
+});
+
+const ADAPTER_KINDS: AdapterKind[] = [
+  'mock',
+  'claude-code',
+  'cursor',
+  'antigravity',
+  'gemini',
+  'opencode',
+  'openai-compatible',
+];
+
+app.post('/api/models', async (req, reply) => {
+  const body = req.body as Partial<ModelConfig>;
+  if (!body.name?.trim()) return reply.code(400).send({ error: 'name is required' });
+  if (!body.adapter || !ADAPTER_KINDS.includes(body.adapter)) {
+    return reply.code(400).send({ error: 'Choose a valid runtime for the model.' });
+  }
+  const model: ModelConfig = {
+    id: newId('model'),
+    name: body.name.trim(),
+    adapter: body.adapter,
+    model: body.model ?? '',
+    internal: body.internal ?? false,
+    endpoint: body.endpoint ?? '',
+    apiKeyEnv: body.apiKeyEnv,
+  };
+  const configError = internalModelConfigError(model);
+  if (configError) return reply.code(400).send({ error: configError });
+  store.state.models.push(model);
+  store.audit('model.created', `Model "${model.name}" added (${model.adapter})`);
+  store.save();
+  return model;
+});
+
+app.delete('/api/models/:id', async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const model = store.state.models.find((m) => m.id === id);
+  if (!model) return reply.code(404).send({ error: 'Model not found' });
+  const users = store.state.employees.filter((e) => e.defaultModelId === id);
+  if (users.length > 0) {
+    return reply.code(400).send({
+      error: `"${model.name}" is the default AI brain for ${users.map((e) => e.name).join(', ')}; give them another one before deleting it.`,
+    });
+  }
+  for (const e of store.state.employees) {
+    e.allowedModelIds = e.allowedModelIds.filter((m) => m !== id);
+    e.fallbackModelIds = e.fallbackModelIds.filter((m) => m !== id);
+  }
+  store.state.models = store.state.models.filter((m) => m.id !== id);
+  store.audit('model.deleted', `Model "${model.name}" deleted`);
+  store.save();
+  return { ok: true };
+});
+
+function validateRoutine(body: Partial<Routine>): string | null {
+  if (!body.name?.trim()) return 'Give the routine a name.';
+  if (!body.employeeId || !store.state.employees.some((e) => e.id === body.employeeId)) {
+    return 'Choose who runs this routine.';
+  }
+  if (!body.cron || !isValidCron(body.cron)) return 'That schedule is not valid.';
+  return null;
+}
+
+app.post('/api/routines', async (req, reply) => {
+  const body = req.body as Partial<Routine>;
+  const error = validateRoutine(body);
+  if (error) return reply.code(400).send({ error });
+  const routine: Routine = {
+    id: newId('routine'),
+    name: body.name!.trim(),
+    cron: body.cron!,
+    employeeId: body.employeeId!,
+    title: body.title?.trim() || body.name!.trim(),
+    prompt: body.prompt ?? '',
+    outward: body.outward ?? false,
+    confidential: body.confidential ?? false,
+    enabled: body.enabled ?? false,
+    lastRunMinute: null,
+    lastRunAt: null,
+  };
+  store.state.routines.push(routine);
+  store.audit('routine.created', `Routine "${routine.name}" created`);
+  store.save();
+  return routine;
+});
+
+app.patch('/api/routines/:id', async (req, reply) => {
+  const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
+  if (!routine) return reply.code(404).send({ error: 'Routine not found' });
+  const body = req.body as Partial<Routine>;
+  const next = { ...routine, ...body, id: routine.id };
+  const error = validateRoutine(next);
+  if (error) return reply.code(400).send({ error });
+  Object.assign(routine, next);
+  store.audit('routine.updated', `Routine "${routine.name}" updated`);
+  store.save();
+  return routine;
+});
+
+app.delete('/api/routines/:id', async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const routine = store.state.routines.find((r) => r.id === id);
+  if (!routine) return reply.code(404).send({ error: 'Routine not found' });
+  store.state.routines = store.state.routines.filter((r) => r.id !== id);
+  store.audit('routine.deleted', `Routine "${routine.name}" deleted`);
+  store.save();
+  return { ok: true };
 });
 
 app.post('/api/routines/:id/toggle', async (req, reply) => {
