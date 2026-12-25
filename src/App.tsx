@@ -203,6 +203,7 @@ export default function App() {
           <SetupWizard
             setup={setup}
             hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
+            existingInstall={Boolean(setup?.existingInstall)}
             onClose={() => setWizardOpen(false)}
             onDone={async () => {
               localStorage.removeItem('aq-setup-skipped');
@@ -391,6 +392,7 @@ export default function App() {
                       {t.draftBy}：{employee?.name} · {modelName(task.draftModelUsedId)}
                     </p>
                     <p className="hint">{task.prompt}</p>
+                    {task.error && <p className="error">{task.error}</p>}
                     <h4>{t.draft}</h4>
                     {task.draft ? <pre>{task.draft}</pre> : <p className="error">{t.taskRunning}…</p>}
                     <div className="actions">
@@ -408,6 +410,36 @@ export default function App() {
                   </article>
                 );
               })}
+            {state.tasks.filter((x) => x.status === 'needs_verification' && x.outward && x.draft).length >
+              0 && (
+              <>
+                <h3>{t.needsVerificationQueue}</h3>
+                <p className="hint">{t.approveAgainHint}</p>
+                {state.tasks
+                  .filter((x) => x.status === 'needs_verification' && x.outward && x.draft)
+                  .map((task) => (
+                    <article key={task.id} className="card">
+                      <div className="row">
+                        <h3>{task.title}</h3>
+                        <span className={`pill ${task.status}`}>{taskLabel(t, task.status)}</span>
+                      </div>
+                      {task.error && <p className="error">{task.error}</p>}
+                      <h4>{t.draft}</h4>
+                      <pre>{task.draft}</pre>
+                      <div className="actions">
+                        <button
+                          className="primary"
+                          onClick={() =>
+                            void postJson(`/api/tasks/${task.id}/retry-approval`, {}).then(refresh)
+                          }
+                        >
+                          {t.approveAgain}
+                        </button>
+                      </div>
+                    </article>
+                  ))}
+              </>
+            )}
             <h3>{t.recentLog}</h3>
             <ul className="audit">
               {state.audit.slice(0, 30).map((entry) => (
@@ -655,6 +687,17 @@ function TaskList({ state, modelName }: { state: OfficeState; modelName: (id: st
               </>
             )}
             {task.error && <p className="error">{task.error}</p>}
+            {task.status === 'needs_verification' && task.outward && task.draft && (
+              <div className="actions">
+                <button
+                  className="primary"
+                  onClick={() => void postJson(`/api/tasks/${task.id}/retry-approval`, {})}
+                >
+                  {t.approveAgain}
+                </button>
+                <span className="hint">{t.approveAgainHint}</span>
+              </div>
+            )}
           </article>
         );
       })}
@@ -1851,9 +1894,14 @@ function EmployeeForm({
                 .filter((e) => {
                   if (e.id === employee?.id) return false;
                   // Exclude own descendants: choosing one creates a loop.
+                  // The seen set guards against loops already in saved data
+                  // from older versions, which would otherwise hang the
+                  // form forever (#21).
                   const byId = new Map(state.employees.map((x) => [x.id, x]));
+                  const seen = new Set<string>();
                   let cur: Employee | undefined = e;
-                  while (cur?.managerId) {
+                  while (cur?.managerId && !seen.has(cur.id)) {
+                    seen.add(cur.id);
                     if (cur.managerId === employee?.id) return false;
                     cur = byId.get(cur.managerId);
                   }
@@ -2027,11 +2075,13 @@ function OfficeIllustration() {
 function SetupWizard({
   setup,
   hasCompany,
+  existingInstall,
   onClose,
   onDone,
 }: {
   setup: SetupStatus | null;
   hasCompany: boolean;
+  existingInstall: boolean;
   onClose: () => void;
   onDone: () => Promise<void>;
 }) {
@@ -2159,11 +2209,14 @@ function SetupWizard({
     onClose();
   };
   const skip = async () => {
-    if (!setup?.configured) {
-      // Skipping enables real demo mode server-side (mock-only dispatch),
-      // it does not leave seed employees running real agents.
+    if (!setup?.configured && !existingInstall) {
+      // True first run only: skipping enables real demo mode server-side
+      // (mock-only dispatch), so seed employees never run real agents.
+      // On an existing install (including pre-wizard legacy data) closing
+      // or skipping changes nothing — demo requires an explicit choice,
+      // and the server refuses demo-via-skip there too (#22).
       try {
-        await postJson('/api/setup/save', { provider: 'demo' });
+        await postJson('/api/setup/save', { provider: 'demo', fromSkip: true });
         await onDone();
       } catch {
         /* offline: still close */
@@ -2211,7 +2264,7 @@ function SetupWizard({
               {t.wizStart}
             </button>
             <button className="link" onClick={() => void skip()}>
-              {t.wizSkip}
+              {existingInstall ? t.wizSkipExisting : t.wizSkip}
             </button>
           </div>
         )}

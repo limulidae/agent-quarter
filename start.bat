@@ -2,7 +2,7 @@
 rem Agent Quarter - double-click start (Windows).
 rem Checks Node, installs and builds on first run, starts the local server,
 rem and opens your browser. Your data and API key stay on this computer.
-setlocal
+setlocal enabledelayedexpansion
 cd /d "%~dp0"
 title Agent Quarter
 
@@ -17,17 +17,28 @@ where npm >nul 2>nul
 if errorlevel 1 goto :no_npm
 
 rem Rebuild when the source changed since the last successful build (e.g.
-rem after git pull / downloading a newer ZIP), and repair a half-finished
+rem after git pull / downloading a newer ZIP), reinstall when dependencies
+rem changed since the last successful install, and repair a half-finished
 rem install (node_modules exists but npm never completed).
+rem Delayed expansion (!VAR!) is required: %VAR% inside a parenthesized
+rem block expands when cmd parses the block, before the block runs.
 set STAMP_FILE=.aq-build-stamp
+set DEPS_STAMP_FILE=.aq-deps-stamp
+for /f %%h in ('node -e "const fs=require('fs'),crypto=require('crypto');const h=crypto.createHash('sha256');for(const f of ['package.json','package-lock.json'])if(fs.existsSync(f)){h.update(f);h.update(fs.readFileSync(f));}console.log(h.digest('hex'));"') do set DEPS_HASH=%%h
 for /f %%h in ('node -e "const fs=require('fs'),crypto=require('crypto'),path=require('path');const h=crypto.createHash('sha256');const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.isFile()){h.update(p);h.update(fs.readFileSync(p));}}};for(const f of ['package.json','package-lock.json','index.html','vite.config.ts','tsconfig.json','tsconfig.server.json'])if(fs.existsSync(f)){h.update(f);h.update(fs.readFileSync(f));}for(const d of ['src','server','shared'])if(fs.existsSync(d))walk(d);console.log(h.digest('hex'));"') do set SOURCE_HASH=%%h
 set NEED_INSTALL=0
 if not exist node_modules set NEED_INSTALL=1
 if not exist node_modules\.package-lock.json set NEED_INSTALL=1
-if "%NEED_INSTALL%"=="1" (
+if not exist %DEPS_STAMP_FILE% set NEED_INSTALL=1
+if exist %DEPS_STAMP_FILE% (
+  set /p DEPS_STAMP_HASH=<%DEPS_STAMP_FILE%
+  if not "!DEPS_STAMP_HASH!"=="%DEPS_HASH%" set NEED_INSTALL=1
+)
+if "!NEED_INSTALL!"=="1" (
   echo Installing dependencies ^(this can take a minute^)...
   call npm install
   if errorlevel 1 goto :install_failed
+  <nul set /p "=%DEPS_HASH%" >%DEPS_STAMP_FILE%
 )
 set NEED_BUILD=0
 if not exist dist\index.html set NEED_BUILD=1
@@ -35,9 +46,9 @@ if not exist dist-server\server\index.js set NEED_BUILD=1
 if not exist %STAMP_FILE% set NEED_BUILD=1
 if exist %STAMP_FILE% (
   set /p STAMP_HASH=<%STAMP_FILE%
-  if not "%STAMP_HASH%"=="%SOURCE_HASH%" set NEED_BUILD=1
+  if not "!STAMP_HASH!"=="%SOURCE_HASH%" set NEED_BUILD=1
 )
-if "%NEED_BUILD%"=="1" (
+if "!NEED_BUILD!"=="1" (
   echo Building Agent Quarter...
   call npm run build
   if errorlevel 1 goto :build_failed

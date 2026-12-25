@@ -8,6 +8,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Issues #20–#24 round**: an approved outward draft that cannot run
+  (chat-only/mock runtime) is no longer a dead end — tool-less candidates
+  are skipped before anything runs so a CLI fallback can execute, and if
+  no runtime can execute, the task returns to awaiting approval with a
+  fresh pending approval and the draft preserved; `needs_verification`
+  tasks get an explicit "Approve again" action (Approvals tab and task
+  list), and outward tasks warn at creation when the employee has no
+  tool-capable runtime. Legacy reporting loops in saved data are repaired
+  on load (one member moves to report to the boss, audit entry written)
+  and the employee form guards its manager walk, so it can no longer
+  freeze. On an existing install — including pre-wizard legacy data,
+  detected from the data itself — closing/skipping the auto-opened setup
+  wizard changes nothing instead of switching the company to demo mode
+  (demo requires an explicit choice, enforced server-side), and template
+  replacement over legacy data requires confirmation plus backup like any
+  existing company. Start files hash `package.json`/`package-lock.json`
+  separately and reinstall when dependencies change; `start.bat` uses
+  delayed expansion (no rebuild on every launch), ships with CRLF line
+  endings, and `.gitattributes` pins line endings for all start files.
+
 - **Issues #7–#19 hardening round**: outward execute phase never falls
   back to another model (ambiguous failure → `needs_verification`, no
   double-send); tool-less runtimes (chat-only API, mock/demo) can no

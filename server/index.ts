@@ -6,7 +6,7 @@ import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
 import { findAppRoot, loadConfig } from './config.js';
 import { Store } from './store.js';
-import { createTask, decideApproval, newId } from './dispatch.js';
+import { createTask, decideApproval, newId, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { validateOriginHost } from './security.js';
 import { internalModelConfigError } from './routing.js';
@@ -165,6 +165,14 @@ app.post('/api/tasks/:id/approve', async (req, reply) => {
 app.post('/api/tasks/:id/reject', async (req, reply) => {
   try {
     return decideApproval(store, config, (req.params as { id: string }).id, false);
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
+
+app.post('/api/tasks/:id/retry-approval', async (req, reply) => {
+  try {
+    return retryApproval(store, (req.params as { id: string }).id);
   } catch (err) {
     return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
   }

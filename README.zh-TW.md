@@ -64,7 +64,8 @@ npm start
 ```
 
 `start.bat`／`start.command`／`start.sh` 做的就是這件事（檢查 Node ≥ 20、
-缺 `node_modules` 就安裝、缺 `dist` 就建置），並在 server 回應後自動打開瀏覽器。
+相依套件自上次安裝後有變更就重新安裝、原始碼自上次建置後有變更就重新建置），
+並在 server 回應後自動打開瀏覽器。
 
 開發模式（前端熱更新，API 與 WebSocket 代理到 4600；`npm run dev` 會用 cross-env 設定 `AQ_DEV=1`，讓 Origin 檢查放行 Vite 來源——正式 `npm start` 不會）：
 
@@ -135,7 +136,7 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 - **Routines**：cron 排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。在「主動巡邏」分頁啟用或立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
 - **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
 - **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿唯讀執行：`--tools Read,Grep,Glob,Bash`、`--allowedTools` 只放唯讀工具與唯讀 `gh` 指令（`gh pr view/diff/list/checks`、`gh issue view/list`），讓 code review 草稿看得到 PR，另加 `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`、`--strict-mcp-config --permission-mode plan`（allowlist 可用本機設定 `draftReadOnlyTools` 覆寫）；Cursor 用 `--mode ask --sandbox enabled`；Antigravity 用 `--mode plan --sandbox`。Gemini 與 OpenCode 無法保證工具限制（Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。草稿預設在員工工作目錄跑（有 allowlist 檢查），唯讀工具才有 repo context；設 `draftUseEmployeeWorkspace: false` 可改到 `data/draft-workspaces/` 隔離目錄。
-- **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。
+- **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence，再到批准分頁按「重新批准」重新批准同一份保留的草稿。如果根本沒有 runtime 能執行（純聊天 API 或示範模式），什麼都不會被嘗試：無工具的候選會被跳過、改用 CLI 備援；否則任務會回到等待批准並產生新的批准，讓你修好設定後重新批准。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。
 - **同一員工一次一件**：派給同一員工的任務（手動、routine、批准執行階段）以 FIFO 排隊，狀態顯示 `queued`，不會同時共用一個資料夾跑兩件。不同員工仍平行。
 - **即時更新**：狀態變化經 WebSocket（`/api/ws`，遵守 `AQ_TOKEN`）推送；斷線自動重連，僅在斷線時以 15 秒輪詢備援。更新不會重置 3D 視角或洗掉表單草稿。
 

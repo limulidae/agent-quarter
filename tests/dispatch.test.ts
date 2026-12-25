@@ -88,11 +88,14 @@ test('outward task: draft first, approval shows draft, then execute', async () =
   assert.ok(store.state.audit.some((a) => a.action === 'task.draft_ready'));
 
   decideApproval(store, config, task.id, true);
-  await waitFor(task, ['done', 'failed', 'needs_verification']);
-  // Mock is tool-less: an outward action can never be marked done (#8).
-  assert.equal(task.status, 'needs_verification');
+  await waitFor(task, ['done', 'failed', 'needs_verification', 'awaiting_approval']);
+  // Mock is tool-less: an outward action can never be marked done (#8),
+  // and since nothing was attempted the task returns to awaiting_approval
+  // with a fresh pending approval instead of a dead end (#20).
+  assert.equal(task.status, 'awaiting_approval');
   assert.equal(task.phase, 'execute');
   assert.ok(String(task.error).includes('nothing was actually sent'));
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
   assert.ok(store.state.audit.some((a) => a.action === 'approval.approved'));
 });
 

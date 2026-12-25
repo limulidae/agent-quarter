@@ -1,0 +1,5 @@
+# Windows batch files need CRLF or cmd can fail to find goto labels.
+*.bat text eol=crlf
+# Unix start scripts need LF.
+*.sh text eol=lf
+*.command text eol=lf

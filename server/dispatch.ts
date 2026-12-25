@@ -55,6 +55,21 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     createdAt: now,
     updatedAt: now,
   };
+  if (outward) {
+    // Warn up front when this employee could never execute the outward
+    // action (chat-only/mock only), instead of after approval (#20).
+    const department = store.state.departments.find((d) => d.id === employee.departmentId);
+    const demoMode = config.setup?.provider === 'demo';
+    const { candidates } = department
+      ? resolveCandidates(employee, department, task, store.state.models)
+      : { candidates: [] };
+    const toolCapable = candidates.some((m) => m.adapter !== 'mock' && m.adapter !== 'openai-compatible');
+    if (demoMode || !toolCapable) {
+      task.error = demoMode
+        ? 'Heads-up: demo mode cannot perform outward actions. The draft will wait for approval until a real AI service with tools is connected.'
+        : `Heads-up: ${employee.name} runs on a chat-only AI service with no tools, so this outward action cannot be executed yet. The draft will wait until the employee gets a CLI runtime (Claude Code, Cursor, Antigravity).`;
+    }
+  }
   store.state.tasks.unshift(task);
   store.audit(
     'task.created',
@@ -174,7 +189,54 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   // If the first runtime fails or times out, the action may already have
   // happened; retrying on another model could send/comment/merge twice.
   const outwardExecute = task.outward && phase === 'execute';
-  if (outwardExecute) candidates = candidates.slice(0, 1);
+  if (outwardExecute) {
+    // Tool-less runtimes (chat API, mock/demo) cannot perform an outward
+    // action at all. Skipping them BEFORE anything runs is safe — nothing
+    // has been attempted yet — so an employee whose default is chat-only
+    // but whose fallback is a CLI still executes via the CLI (#20).
+    const toolCapable = candidates.filter((m) => m.adapter !== 'mock' && m.adapter !== 'openai-compatible');
+    if (toolCapable.length === 0) {
+      // Nothing was attempted and nothing was sent. Do not spend the
+      // approval into a dead end: return the task to awaiting_approval
+      // with a fresh pending approval so the user can fix the setup
+      // (connect a CLI runtime / leave demo mode) and approve the same
+      // draft again. The draft is preserved verbatim.
+      const first = candidates[0];
+      const realDraft = task.draft !== null && !task.draftIsMock;
+      task.status = 'awaiting_approval';
+      task.error =
+        first?.adapter === 'mock'
+          ? realDraft
+            ? 'This approved draft was written by a real AI, but only demo mode is available now, so nothing was sent. Your draft is preserved: reconnect your AI service, then approve again.'
+            : 'Demo mode: nothing was actually sent, commented, merged, or printed. Connect a real AI service with tools, then approve again.'
+          : `"${first?.name ?? 'This AI service'}" is a chat-only AI service with no tools, so it cannot actually send, comment, merge, or print. Nothing was performed. Give this employee a CLI runtime (Claude Code, Cursor, Antigravity), then approve again.`;
+      task.updatedAt = new Date().toISOString();
+      employee.status = 'waiting';
+      employee.currentTaskId = null;
+      if (!store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
+        store.state.approvals.unshift({
+          id: newId('approval'),
+          taskId: task.id,
+          status: 'pending',
+          createdAt: task.updatedAt,
+          decidedAt: null,
+        });
+      }
+      store.audit(
+        'task.awaiting_approval',
+        `"${task.title}" cannot execute yet (no tool-capable runtime); draft preserved, awaiting a fresh approval`,
+      );
+      store.save();
+      return;
+    }
+    if (toolCapable[0].id !== candidates[0].id) {
+      store.audit(
+        'task.execute_model_skipped',
+        `"${task.title}": skipped tool-less "${candidates[0].name}" for execute phase, using "${toolCapable[0].name}" (nothing had been attempted yet)`,
+      );
+    }
+    candidates = toolCapable.slice(0, 1);
+  }
 
   // Draft phase runs in the employee workspace by default (allowlist-checked,
   // read-only tools) so it can see the repo/PR context it must draft about.
@@ -200,24 +262,6 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   for (const model of candidates) {
     task.modelUsedId = model.id;
     store.save();
-    if (outwardExecute && (model.adapter === 'mock' || model.adapter === 'openai-compatible')) {
-      // Tool-less runtimes cannot perform an outward action: a chat API has
-      // no tools, and mock/demo performs nothing. Their self-reported
-      // performed:true is not proof, so never mark done. This also covers a
-      // real approved draft whose key was removed / demo switched on, which
-      // would otherwise become a fake mock "done"; the draft is preserved.
-      const realDraft = task.draft !== null && !task.draftIsMock;
-      needsVerification(
-        model.adapter === 'mock'
-          ? realDraft
-            ? 'This approved draft was written by a real AI, but only demo mode is available now, so nothing was sent. Your draft is preserved: reconnect your AI service, then approve again.'
-            : 'Demo mode: nothing was actually sent, commented, merged, or printed. Connect a real AI service with tools to perform outward actions.'
-          : `"${model.name}" is a chat-only AI service with no tools, so it cannot actually send, comment, merge, or print. Nothing was performed. Use an employee on a CLI runtime (Claude Code, Cursor, Antigravity) for outward actions.`,
-        null,
-        model.adapter === 'mock',
-      );
-      return;
-    }
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
       const isMock = model.adapter === 'mock';
@@ -356,8 +400,48 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
 
   task.phase = 'execute';
   task.status = 'queued';
+  task.error = null;
   store.audit('approval.approved', `Approved draft of "${task.title}"; executing`);
   store.save();
   void runTask(store, config, task.id);
+  return task;
+}
+
+/**
+ * "Approve again" for an outward task stuck in needs_verification (#20):
+ * creates a fresh pending approval for the same preserved draft so the
+ * user can fix the setup and re-approve, instead of copying the draft
+ * into a new task by hand. The previous error stays visible until the
+ * new decision, and the UI warns to check whether the action already
+ * happened before approving again (ambiguous execute outcomes).
+ */
+export function retryApproval(store: Store, taskId: string): Task {
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  if (!task.outward || !task.draft) {
+    throw new Error('Only an outward task with a preserved draft can be approved again.');
+  }
+  if (task.status !== 'needs_verification') {
+    throw new Error(`This task is ${task.status}, not needs_verification; nothing to approve again.`);
+  }
+  if (store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
+    task.status = 'awaiting_approval';
+    store.save();
+    return task;
+  }
+  task.phase = 'execute';
+  task.status = 'awaiting_approval';
+  task.updatedAt = new Date().toISOString();
+  store.state.approvals.unshift({
+    id: newId('approval'),
+    taskId: task.id,
+    status: 'pending',
+    createdAt: task.updatedAt,
+    decidedAt: null,
+  });
+  const employee = store.state.employees.find((e) => e.id === task.employeeId);
+  if (employee && employee.currentTaskId === null) employee.status = 'waiting';
+  store.audit('approval.retry', `Fresh approval created for "${task.title}" (same draft, approve again)`);
+  store.save();
   return task;
 }

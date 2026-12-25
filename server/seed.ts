@@ -445,3 +445,41 @@ function routine(
     lastRunAt: null,
   };
 }
+
+/**
+ * True when the persisted state holds a real company rather than the
+ * untouched fresh seed. Installs from before the setup wizard have no
+ * `meta.companyCreated` and may still carry the default company name, so
+ * existence is judged by the data itself: any task/approval, any audit
+ * entry beyond one-time migrations, or an organization / routine set /
+ * model catalog that differs from the seed (either locale). Used to make
+ * sure closing the wizard or applying a template can never silently
+ * switch or replace a company the user already built (#22).
+ */
+export function hasExistingData(state: OfficeState): boolean {
+  if (state.meta?.companyCreated === true) return true;
+  if (state.companyName && !['My Company', '我的公司'].includes(state.companyName)) return true;
+  if (state.tasks.length > 0 || state.approvals.length > 0) return true;
+  // Migration and wizard key-save entries alone do not make a company:
+  // during a true first run the key is saved before the template step.
+  if (state.audit.some((a) => a.action !== 'config.migrated' && a.action !== 'setup.saved')) return true;
+  const fingerprint = (s: OfficeState) =>
+    JSON.stringify({
+      departments: s.departments.map((d) => [d.id, d.name, d.floor, d.confidentialOnlyInternal]),
+      employees: s.employees.map((e) => [
+        e.id,
+        e.name,
+        e.title,
+        e.departmentId,
+        e.managerId,
+        // The wizard moves mock-default employees onto the setup model when
+        // a key is saved; that alone is still the untouched seed company.
+        e.defaultModelId === 'setup-model' ? 'mock' : e.defaultModelId,
+        e.workspace,
+      ]),
+      routines: s.routines.map((r) => [r.id, r.name, r.cron, r.employeeId, r.enabled]),
+      models: s.models.filter((m) => m.id !== 'setup-model').map((m) => [m.id, m.adapter, m.model]),
+    });
+  const current = fingerprint(state);
+  return current !== fingerprint(seedState('en')) && current !== fingerprint(seedState('zh-TW'));
+}

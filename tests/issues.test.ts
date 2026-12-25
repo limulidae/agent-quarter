@@ -4,12 +4,13 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 process.env.AQ_MOCK_DELAY_MS = '5';
-import { createTask, decideApproval } from '../server/dispatch.js';
+import { createTask, decideApproval, retryApproval } from '../server/dispatch.js';
 import { runCli } from '../server/adapters.js';
 import { findAppRoot, type AppConfig } from '../server/config.js';
 import { validateReportingLines } from '../server/org.js';
-import { applyTemplate, resolveSetupInput, saveSetup } from '../server/setup.js';
-import { Store } from '../server/store.js';
+import { applyTemplate, resolveSetupInput, saveSetup, setupStatus } from '../server/setup.js';
+import { hasExistingData, seedState } from '../server/seed.js';
+import { normalizeLoadedState, Store } from '../server/store.js';
 import type { Task } from '../shared/types.js';
 
 function makeWorld(setup: AppConfig['setup'] = null): { store: Store; config: AppConfig } {
@@ -87,9 +88,13 @@ test('#8 tool-less openai-compatible outward execute is never done', async () =>
   employee.defaultModelId = apiModel.id;
   employee.allowedModelIds = store.state.models.map((m) => m.id);
   decideApproval(store, config, task.id, true);
-  await waitFor(task, ['needs_verification', 'done', 'failed']);
-  assert.equal(task.status, 'needs_verification');
+  // #20: nothing was attempted, so the approval is not spent into a dead
+  // end — the task returns to awaiting_approval with a fresh pending
+  // approval and a clear message. Never done.
+  await waitFor(task, ['awaiting_approval', 'needs_verification', 'done', 'failed']);
+  assert.equal(task.status, 'awaiting_approval');
   assert.ok(String(task.error).includes('no tools'));
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
 });
 
 test('#9 findAppRoot works from dev (server/) and built (dist-server/server/) layouts', () => {
@@ -174,10 +179,13 @@ test('#16 real draft + demo/mock execute is not fake done, draft preserved', asy
   task.draftIsMock = false;
   config.setup = { provider: 'demo', demo: true };
   decideApproval(store, config, task.id, true);
-  await waitFor(task, ['needs_verification', 'done', 'failed']);
-  assert.equal(task.status, 'needs_verification');
+  // #20: back to awaiting_approval with a fresh approval, not fake done
+  // and not stuck in needs_verification.
+  await waitFor(task, ['awaiting_approval', 'needs_verification', 'done', 'failed']);
+  assert.equal(task.status, 'awaiting_approval');
   assert.equal(task.draft, 'Real draft written by a real AI');
   assert.ok(String(task.error).includes('nothing was sent'));
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
 });
 
 test('#17 keyless custom endpoint saves; saved key kept when changing model', () => {
@@ -210,4 +218,129 @@ test('#19 start scripts rebuild on source change and repair partial installs', (
     assert.ok(text.includes('.aq-build-stamp'), `${f} checks build stamp`);
     assert.ok(text.includes('.package-lock.json'), `${f} repairs partial install`);
   }
+});
+
+test('#20 chat-only default with CLI fallback executes via the CLI (nothing attempted yet)', async () => {
+  const { store, config } = makeWorld();
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval']);
+  const apiModel = store.state.models.find((m) => m.adapter === 'openai-compatible')!;
+  apiModel.model = 'some-model';
+  apiModel.endpoint = 'http://127.0.0.1:9/v1';
+  apiModel.internal = false;
+  employee.defaultModelId = apiModel.id;
+  employee.allowedModelIds = store.state.models.map((m) => m.id);
+  // Cursor adapter in makeWorld prints "second model ran" (exit 0, no
+  // AQ_RESULT marker) — reaching it proves the tool-less default was
+  // skipped before anything ran.
+  employee.fallbackModelIds = ['cursor-auto'];
+  decideApproval(store, config, task.id, true);
+  await waitFor(task, ['needs_verification', 'done', 'failed', 'awaiting_approval']);
+  assert.equal(task.status, 'needs_verification');
+  assert.ok(String(task.result ?? '').includes('second model ran'));
+});
+
+test('#20 approve again: needs_verification task gets a fresh pending approval', async () => {
+  const { store, config } = makeWorld();
+  const employee = store.state.employees.find((e) => e.defaultModelId === 'mock')!;
+  const task = createTask(store, config, {
+    title: 'send mail',
+    prompt: 'mail',
+    employeeId: employee.id,
+    outward: true,
+  });
+  await waitFor(task, ['awaiting_approval']);
+  // Simulate a stuck task from before the fix.
+  task.status = 'needs_verification';
+  task.error = 'stuck';
+  for (const a of store.state.approvals) if (a.taskId === task.id) a.status = 'approved';
+  retryApproval(store, task.id);
+  assert.equal(task.status, 'awaiting_approval');
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
+  // Approving the fresh approval runs the execute phase (mock-only here,
+  // so it returns to awaiting with another fresh approval, never done).
+  decideApproval(store, config, task.id, true);
+  await waitFor(task, ['awaiting_approval', 'done', 'failed']);
+  assert.equal(task.status, 'awaiting_approval');
+  assert.ok(store.state.approvals.some((a) => a.taskId === task.id && a.status === 'pending'));
+});
+
+test('#21 legacy reporting loop is repaired on load, unrelated data kept', () => {
+  const state = seedState('en');
+  const [a, b] = state.employees;
+  a.managerId = b.id;
+  b.managerId = a.id;
+  const changed = normalizeLoadedState(state);
+  assert.equal(changed, true);
+  assert.equal(validateReportingLines(state.employees), null);
+  assert.ok(state.audit.some((entry) => entry.detail.includes('reporting loop')));
+  // Self-manager and missing manager are repaired too.
+  const state2 = seedState('en');
+  state2.employees[0].managerId = state2.employees[0].id;
+  state2.employees[1].managerId = 'no-such-person';
+  normalizeLoadedState(state2);
+  assert.equal(state2.employees[0].managerId, null);
+  assert.equal(state2.employees[1].managerId, null);
+});
+
+test('#22 closing/skipping wizard on existing install does not switch to demo', () => {
+  const { store, config } = makeWorld();
+  // Legacy install: modified org, default company name, no setup section.
+  store.state.departments.push({
+    id: 'legacy-dept',
+    name: 'Legacy Department',
+    floor: 1,
+    color: '#123456',
+    description: 'added before the wizard existed',
+    confidentialOnlyInternal: false,
+    allowedAdapters: [],
+  });
+  assert.equal(hasExistingData(store.state), true);
+  assert.equal(setupStatus(config, store.state).existingInstall, true);
+  const status = saveSetup(store, config, { provider: 'demo', fromSkip: true });
+  assert.equal(status.demo, false);
+  assert.equal(config.setup, null, 'skip must not save demo mode on an existing install');
+  // Template replace over legacy data needs explicit confirmation.
+  assert.throws(() => applyTemplate(store, config, { template: 'blank' }), /already have a company/);
+  // Explicit demo choice is still allowed.
+  const explicit = saveSetup(store, config, { provider: 'demo' });
+  assert.equal(explicit.demo, true);
+});
+
+test('#22 fresh seed is not an existing install; skip enables demo there', () => {
+  const { store, config } = makeWorld();
+  assert.equal(hasExistingData(store.state), false);
+  assert.equal(setupStatus(config, store.state).existingInstall, false);
+  const status = saveSetup(store, config, { provider: 'demo', fromSkip: true });
+  assert.equal(status.demo, true);
+});
+
+test('#23 start files reinstall when dependencies change', () => {
+  for (const f of ['start.sh', 'start.command', 'start.bat']) {
+    const text = readFileSync(join(process.cwd(), f), 'utf8');
+    assert.ok(text.includes('.aq-deps-stamp'), `${f} tracks dependency hash`);
+    assert.ok(text.includes('DEPS_HASH'), `${f} hashes package files`);
+  }
+});
+
+test('#24 start.bat uses delayed expansion and CRLF; .gitattributes pins endings', () => {
+  const bat = readFileSync(join(process.cwd(), 'start.bat'));
+  const text = bat.toString('utf8');
+  assert.ok(text.includes('enabledelayedexpansion'), 'delayed expansion enabled');
+  assert.ok(text.includes('!STAMP_HASH!'), 'stamp compared with delayed expansion');
+  assert.ok(!text.includes('"%STAMP_HASH%"'), 'no parse-time stamp expansion left');
+  const crlf = text.split('\r\n').length - 1;
+  const bareLf = text.split('\n').length - 1 - crlf;
+  assert.ok(crlf > 50, `start.bat has CRLF endings (${crlf})`);
+  assert.equal(bareLf, 0, 'start.bat has no bare LF endings');
+  const attrs = readFileSync(join(process.cwd(), '.gitattributes'), 'utf8');
+  assert.ok(attrs.includes('*.bat text eol=crlf'));
+  assert.ok(attrs.includes('*.sh text eol=lf'));
+  assert.ok(attrs.includes('*.command text eol=lf'));
 });

@@ -105,6 +105,7 @@ export interface SetupStatus {
   keyMasked?: string;
   companyName?: string;
   companyCreated?: boolean;
+  existingInstall?: boolean;
 }
 
 export async function fetchSetupStatus(): Promise<SetupStatus> {

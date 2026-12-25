@@ -30,15 +30,20 @@ if ! command -v npm >/dev/null 2>&1; then
 fi
 
 # Rebuild when the source changed since the last successful build (e.g.
-# after git pull / downloading a newer ZIP), and repair a half-finished
+# after git pull / downloading a newer ZIP), reinstall when dependencies
+# changed since the last successful install, and repair a half-finished
 # install (node_modules exists but npm never completed).
 STAMP_FILE=".aq-build-stamp"
+DEPS_STAMP_FILE=".aq-deps-stamp"
+DEPS_HASH="$(node -e "const fs=require('fs'),crypto=require('crypto');const h=crypto.createHash('sha256');for(const f of ['package.json','package-lock.json'])if(fs.existsSync(f)){h.update(f);h.update(fs.readFileSync(f));}console.log(h.digest('hex'));" 2>/dev/null || echo unknown)"
 SOURCE_HASH="$(node -e "const fs=require('fs'),crypto=require('crypto'),path=require('path');const h=crypto.createHash('sha256');const walk=d=>{for(const e of fs.readdirSync(d,{withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name))){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(e.isFile()){h.update(p);h.update(fs.readFileSync(p));}}};for(const f of ['package.json','package-lock.json','index.html','vite.config.ts','tsconfig.json','tsconfig.server.json'])if(fs.existsSync(f)){h.update(f);h.update(fs.readFileSync(f));}for(const d of ['src','server','shared'])if(fs.existsSync(d))walk(d);console.log(h.digest('hex'));" 2>/dev/null || echo unknown)"
 NEED_INSTALL=0
 if [ ! -d node_modules ] || [ ! -f node_modules/.package-lock.json ]; then NEED_INSTALL=1; fi
+if [ ! -f "${DEPS_STAMP_FILE}" ] || [ "$(cat "${DEPS_STAMP_FILE}" 2>/dev/null)" != "${DEPS_HASH}" ]; then NEED_INSTALL=1; fi
 if [ "${NEED_INSTALL}" = "1" ]; then
   echo "Installing dependencies (this can take a minute)..."
   npm install || fail "Installing dependencies failed. Check your internet connection and run this again."
+  printf '%s' "${DEPS_HASH}" > "${DEPS_STAMP_FILE}"
 fi
 NEED_BUILD=0
 if [ ! -f dist/index.html ] || [ ! -f dist-server/server/index.js ]; then NEED_BUILD=1; fi

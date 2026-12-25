@@ -9,6 +9,7 @@ import {
   type SetupConfig,
   type SetupProvider,
 } from './config.js';
+import { hasExistingData } from './seed.js';
 import type { Store } from './store.js';
 
 /**
@@ -70,6 +71,8 @@ export interface SetupInput {
   baseUrl?: string;
   model?: string;
   cliKind?: string;
+  /** True when demo mode comes from closing/skipping the wizard, not an explicit choice. */
+  fromSkip?: boolean;
 }
 
 export interface SetupStatus {
@@ -84,6 +87,12 @@ export interface SetupStatus {
   keyMasked?: string;
   companyName?: string;
   companyCreated?: boolean;
+  /**
+   * True when saved data already holds a real company (including legacy
+   * installs from before the wizard). Closing/skipping the wizard must
+   * then change nothing; demo mode requires an explicit choice (#22).
+   */
+  existingInstall?: boolean;
 }
 
 export function maskKey(key: string): string {
@@ -96,9 +105,8 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
     configured: setup !== null,
     demo: setup?.provider === 'demo',
     companyName: state.companyName,
-    companyCreated:
-      state.meta?.companyCreated === true ||
-      (state.companyName !== undefined && !['My Company', '我的公司'].includes(state.companyName)),
+    companyCreated: hasExistingData(state),
+    existingInstall: hasExistingData(state),
   };
   if (setup) {
     status.provider = setup.provider;
@@ -245,6 +253,12 @@ export function applySetupToState(state: OfficeState, setup: SetupConfig | null)
 }
 
 export function saveSetup(store: Store, config: AppConfig, input: SetupInput): SetupStatus & { ok: true } {
+  // Closing/skipping the auto-opened wizard on an existing install must
+  // never switch the whole company to demo mode (#22). Demo via skip is
+  // only for a true first run; an explicit demo choice still works.
+  if (input.provider === 'demo' && input.fromSkip && hasExistingData(store.state)) {
+    return { ok: true, ...setupStatus(config, store.state) };
+  }
   const setup = resolveSetupInput(input, config.setup ?? null);
   writeSetupToConfigFile(config.configPath ?? 'config.local.json', setup);
   config.setup = setup;
@@ -823,9 +837,9 @@ export function applyTemplate(
   // an existing company. Once a company exists (name set by a previous
   // setup), replacing it requires explicit confirmation, and a backup
   // export is written first either way.
-  const existingCompany =
-    store.state.meta?.companyCreated === true ||
-    (store.state.companyName !== undefined && !['My Company', '我的公司'].includes(store.state.companyName));
+  // Legacy installs may lack companyCreated and keep the default name;
+  // judge by the data itself so they get the same protection (#22).
+  const existingCompany = hasExistingData(store.state);
   if (existingCompany && store.state.employees.length > 0 && !input.confirmReplace) {
     throw new Error(
       'You already have a company set up. Replacing it with a starter template would remove your departments, employees, and routines. Confirm the replacement explicitly if that is really what you want.',

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { OfficeState } from '../shared/types.js';
-import { seedState } from './seed.js';
+import { hasExistingData, seedState } from './seed.js';
 
 /**
  * JSON file store under data/ (gitignored). The interface is deliberately small so it
@@ -109,6 +109,50 @@ export function normalizeLoadedState(state: OfficeState): boolean {
       employee.currentTaskId = null;
       changed = true;
     }
+  }
+
+  // Repair reporting loops saved by older versions (#21): new loops are
+  // rejected at the API, but a legacy A<->B loop would otherwise freeze
+  // the employee form and make server validation reject unrelated edits.
+  // Break each loop by moving one member to report to the boss.
+  {
+    const byId = new Map(state.employees.map((e) => [e.id, e]));
+    for (const employee of state.employees) {
+      if (employee.managerId === employee.id || (employee.managerId && !byId.has(employee.managerId))) {
+        audit(
+          'config.migrated',
+          `Repaired reporting line: ${employee.name} now reports to the boss (was ${employee.managerId === employee.id ? 'their own manager' : 'a missing manager'})`,
+        );
+        employee.managerId = null;
+        changed = true;
+      }
+    }
+    for (const employee of state.employees) {
+      const seen = new Set<string>([employee.id]);
+      let cur = employee.managerId ? byId.get(employee.managerId) : undefined;
+      while (cur) {
+        if (seen.has(cur.id)) {
+          audit(
+            'config.migrated',
+            `Repaired reporting loop: ${cur.name} now reports to the boss (loop detected in saved data)`,
+          );
+          cur.managerId = null;
+          changed = true;
+          break;
+        }
+        seen.add(cur.id);
+        cur = cur.managerId ? byId.get(cur.managerId) : undefined;
+      }
+    }
+  }
+
+  // Legacy installs predate the setup wizard: mark a company that already
+  // has real data so wizard close/skip and template replace treat it as
+  // existing instead of a fresh seed (#22).
+  if (!state.meta?.companyCreated && hasExistingData(state)) {
+    state.meta = { ...state.meta, companyCreated: true };
+    audit('config.migrated', 'Existing company detected from saved data; setup wizard will not replace it');
+    changed = true;
   }
 
   if (!state.meta?.mockFallbackStripped) {
