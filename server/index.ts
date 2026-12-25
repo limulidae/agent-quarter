@@ -5,7 +5,14 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { findAppRoot, isDemoMode, isInsideAllowlist, loadConfig, SETUP_MODEL_ID } from './config.js';
+import {
+  findAppRoot,
+  isDemoMode,
+  isInsideAllowlist,
+  loadConfig,
+  SETUP_API_KEY_ENV,
+  SETUP_MODEL_ID,
+} from './config.js';
 import { Store } from './store.js';
 import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import {
@@ -66,7 +73,7 @@ import {
   writeServicesToConfigFile,
   type ConnectInput,
 } from './services.js';
-import { SERVICES } from '../shared/services.js';
+import { SERVICES, serviceIdFromSentinel, serviceKeySentinel } from '../shared/services.js';
 
 /** Employee workspace must sit inside the allowlist — checked when saved,
  *  not first discovered as a failed task at dispatch time. */
@@ -79,7 +86,7 @@ function workspaceError(workspace: string | undefined): string | null {
 /** A catalog model's endpoint/env-key pair: the env value is sent as a
  *  Bearer key to the endpoint, so AQ_* (our own token/config) and
  *  non-URL endpoints are refused at save time. */
-function modelEndpointError(model: ModelConfig): string | null {
+function modelEndpointError(model: ModelConfig, allowedAqSentinel?: string | null): string | null {
   if (model.endpoint?.trim()) {
     let url: URL;
     try {
@@ -99,7 +106,11 @@ function modelEndpointError(model: ModelConfig): string | null {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(model.apiKeyEnv)) {
       return 'The key environment variable name may only contain letters, digits, and underscores.';
     }
-    if (/^AQ_/i.test(model.apiKeyEnv)) {
+    // A connected service brain legitimately carries its own AQ_SVC_*
+    // sentinel (resolved from config.local.json, never from the
+    // environment), so renaming/editing it must not be refused for
+    // keeping that sentinel. Any other AQ_* name is still refused.
+    if (/^AQ_/i.test(model.apiKeyEnv) && model.apiKeyEnv !== allowedAqSentinel) {
       return "Agent Quarter's own AQ_* variables cannot be used as a model API key.";
     }
   }
@@ -1117,7 +1128,20 @@ app.patch('/api/models/:id', async (req, reply) => {
   if (body.adapter !== undefined) next.adapter = body.adapter;
   const modelFlagError = modelNameError(String(next.model ?? ''));
   if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
-  const endpointError = modelEndpointError(next);
+  // The one AQ_* value this entry may keep: its own service's sentinel
+  // (or the legacy setup sentinel), unchanged or re-sent by the form.
+  // Pointing it at a different AQ_* variable stays refused above.
+  const ownService = SERVICES.find((svc) => svc.modelId === model.id);
+  const allowedAqSentinel = ownService
+    ? serviceKeySentinel(ownService.id)
+    : model.id === SETUP_MODEL_ID
+      ? SETUP_API_KEY_ENV
+      : next.apiKeyEnv !== undefined &&
+          next.apiKeyEnv === model.apiKeyEnv &&
+          serviceIdFromSentinel(next.apiKeyEnv) !== null
+        ? next.apiKeyEnv
+        : null;
+  const endpointError = modelEndpointError(next, allowedAqSentinel);
   if (endpointError) return reply.code(400).send({ error: endpointError });
   const clearingInternal = model.internal && next.internal && !String(next.model).trim();
   const markingInternal = body.internal === true && !model.internal;
@@ -1298,6 +1322,14 @@ app.post('/api/routines/:id/run', async (req, reply) => {
   if (!routine) return reply.code(404).send({ error: 'Routine not found' });
   const parsed = parseBody(req.body ?? {}, EMPTY_ACTION_SPEC, { what: 'running a routine' });
   if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  // Same overlap guard the scheduler applies: a manual Run now must not
+  // stack a second (quota-spending, possibly outward) run on top of one
+  // still queued/running/waiting for approval.
+  if (store.state.tasks.some((t) => t.routineId === routine.id && isActiveTask(t))) {
+    return reply.code(409).send({
+      error: `"${routine.name}" is already in progress. Wait for its current task to finish before running it again.`,
+    });
+  }
   try {
     const task = createTask(store, config, {
       title: routine.title,

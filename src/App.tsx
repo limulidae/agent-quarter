@@ -61,6 +61,7 @@ import { SubscriptionsPanel, categoryLabel, groupBrains, statusText, useServices
 import {
   SERVICES,
   filterCatalog,
+  serviceIdFromSentinel,
   suggestModelAlternatives,
   type ServiceCategory,
   type ServiceId,
@@ -1286,14 +1287,19 @@ function OrgChart({
       (vp.clientWidth - 32) / Math.max(width, 1),
       (vp.clientHeight - 32) / Math.max(height, 1),
     );
-    const minReadable = vp.clientWidth <= 760 ? 0.85 : 0.52;
+    // Desktop floor is 0.75: at 0.52 a drilled-in wide team fit the
+    // width but card text was unreadable and the lower third of the
+    // viewport sat empty. Pan (already supported) beats shrinking.
+    const minReadable = vp.clientWidth <= 760 ? 0.85 : 0.75;
     const scale = Math.max(Math.min(fitScale, 1), minReadable);
     const focusNode = nodes.find((n) => n.id === effectiveFocus);
     const focusCenter = focusNode ? focusNode.x + focusNode.w / 2 : width / 2;
     setTransform({
       scale,
       x: scale <= fitScale ? (vp.clientWidth - width * scale) / 2 : vp.clientWidth / 2 - focusCenter * scale,
-      y: 18,
+      // Center vertically when the scaled tree is shorter than the
+      // viewport instead of pinning it to the top over empty space.
+      y: height * scale <= vp.clientHeight - 36 ? Math.max(18, (vp.clientHeight - height * scale) / 2) : 18,
     });
   }, [width, height, nodes, effectiveFocus]);
 
@@ -2140,6 +2146,7 @@ function RoutinesPanel({
     if (panelAction.kind === 'new-routine') setEditing('new');
   }
   const [message, setMessage] = useState('');
+  const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(new Set());
   // Next runs come from the server (its time zone is when routines fire).
   const [scheduleInfo, setScheduleInfo] = useState<ScheduleInfo | null>(null);
   const routinesKey = state.routines
@@ -2163,6 +2170,22 @@ function RoutinesPanel({
       await onChanged();
     } catch (err) {
       setMessage(String(err instanceof Error ? err.message : err));
+    }
+  };
+  // Run now locks while its request is in flight: a double-click must
+  // not fire two runs (the server also refuses overlaps with a 409,
+  // whose message lands in the banner above).
+  const runNow = async (routine: Routine) => {
+    if (runningIds.has(routine.id)) return;
+    setRunningIds((prev) => new Set(prev).add(routine.id));
+    try {
+      await act(() => postJson(`/api/routines/${routine.id}/run`, {}));
+    } finally {
+      setRunningIds((prev) => {
+        const next = new Set(prev);
+        next.delete(routine.id);
+        return next;
+      });
     }
   };
   return (
@@ -2250,7 +2273,8 @@ function RoutinesPanel({
                 <div className="tile-actions">
                   <button
                     title={routine.enabled ? undefined : t.runNowOffHint}
-                    onClick={() => void act(() => postJson(`/api/routines/${routine.id}/run`, {}))}
+                    disabled={runningIds.has(routine.id)}
+                    onClick={() => void runNow(routine)}
                   >
                     <Icon name="play" size={13} /> {t.runNow}
                   </button>
@@ -2304,6 +2328,7 @@ function RoutineForm({
   const [enabled, setEnabled] = useState(routine?.enabled ?? false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const cron = pickerToCron(picker);
   const save = async () => {
     if (busy) return;
@@ -2473,9 +2498,27 @@ function RoutineForm({
           {t.routineOn}
         </label>
       </div>
+      {routine && confirmingDelete && (
+        <div
+          className="confirm-danger"
+          role="alertdialog"
+          aria-label={t.deleteRoutineConfirmTitle(routine.name)}
+        >
+          <h4>{t.deleteRoutineConfirmTitle(routine.name)}</h4>
+          <p>{t.deleteRoutineConfirmBody}</p>
+          <div className="confirm-actions">
+            <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>
+              {t.keepIt}
+            </button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void remove()}>
+              {t.confirmDelete}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="drawer-foot">
-        {routine && (
-          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+        {routine && !confirmingDelete && (
+          <button type="button" className="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
             {t.deleteRoutine}
           </button>
         )}
@@ -2905,6 +2948,13 @@ function ModelForm({
   const [apiKeyEnv, setApiKeyEnv] = useState(model?.apiKeyEnv ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // A connected API service's brain carries an AQ_SVC_* sentinel, not a
+  // real env var: its key lives on the AI service page. Showing the
+  // sentinel in an editable field invited breaking (or being refused
+  // for keeping) it, so the field is replaced with a note and the
+  // value is not sent back on save.
+  const keyManaged = Boolean(model && serviceIdFromSentinel(model.apiKeyEnv));
   const save = async () => {
     if (busy) return;
     setBusy(true);
@@ -2915,7 +2965,7 @@ function ModelForm({
         model: modelName,
         internal,
         endpoint,
-        apiKeyEnv: apiKeyEnv || undefined,
+        apiKeyEnv: keyManaged ? undefined : apiKeyEnv || undefined,
       };
       if (model) await patchJson(`/api/models/${model.id}`, payload);
       else await postJson('/api/models', payload);
@@ -2982,14 +3032,18 @@ function ModelForm({
                 placeholder="http://localhost:11434/v1"
               />
             </label>
-            <label>
-              {t.keyEnv}
-              <input
-                value={apiKeyEnv}
-                onChange={(e) => setApiKeyEnv(e.target.value)}
-                placeholder="INTERNAL_MODEL_API_KEY"
-              />
-            </label>
+            {keyManaged ? (
+              <p className="hint">{t.modelKeyManaged}</p>
+            ) : (
+              <label>
+                {t.keyEnv}
+                <input
+                  value={apiKeyEnv}
+                  onChange={(e) => setApiKeyEnv(e.target.value)}
+                  placeholder="INTERNAL_MODEL_API_KEY"
+                />
+              </label>
+            )}
           </>
         )}
         <label className="check">
@@ -3000,9 +3054,23 @@ function ModelForm({
           <p className="error">{t.internalUnconfigured}</p>
         )}
       </div>
+      {model && confirmingDelete && (
+        <div className="confirm-danger" role="alertdialog" aria-label={t.deleteModelConfirmTitle(model.name)}>
+          <h4>{t.deleteModelConfirmTitle(model.name)}</h4>
+          <p>{t.deleteModelConfirmBody}</p>
+          <div className="confirm-actions">
+            <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>
+              {t.keepIt}
+            </button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void remove()}>
+              {t.confirmDelete}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="drawer-foot">
-        {model && (
-          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+        {model && !confirmingDelete && (
+          <button type="button" className="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
             {t.deleteModel}
           </button>
         )}
@@ -3734,6 +3802,17 @@ function EmployeeForm({
   );
   const [fallback, setFallback] = useState<string[]>(employee?.fallbackModelIds ?? []);
   const [busy, setBusy] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  // Consequences named in the delete confirm, from live state: direct
+  // reports move up to this employee's manager (or the boss), and
+  // their enabled routines are turned off.
+  const directReports = employee ? state.employees.filter((e) => e.managerId === employee.id).length : 0;
+  const enabledRoutines = employee
+    ? state.routines.filter((r) => r.employeeId === employee.id && r.enabled).length
+    : 0;
+  const managerName = employee?.managerId
+    ? (state.employees.find((e) => e.id === employee.managerId)?.name ?? t.boss)
+    : t.boss;
 
   const toggle = (list: string[], setList: (v: string[]) => void, id: string) =>
     setList(list.includes(id) ? list.filter((x) => x !== id) : [...list, id]);
@@ -3999,9 +4078,27 @@ function EmployeeForm({
           </div>
         </fieldset>
       </div>
+      {employee && confirmingDelete && (
+        <div
+          className="confirm-danger"
+          role="alertdialog"
+          aria-label={t.deleteEmployeeConfirmTitle(employee.name)}
+        >
+          <h4>{t.deleteEmployeeConfirmTitle(employee.name)}</h4>
+          <p>{t.deleteEmployeeConfirmBody(employee.name, directReports, enabledRoutines, managerName)}</p>
+          <div className="confirm-actions">
+            <button type="button" disabled={busy} onClick={() => setConfirmingDelete(false)}>
+              {t.keepIt}
+            </button>
+            <button type="button" className="danger-solid" disabled={busy} onClick={() => void remove()}>
+              {t.confirmDelete}
+            </button>
+          </div>
+        </div>
+      )}
       <div className="drawer-foot">
-        {employee && (
-          <button type="button" className="danger" disabled={busy} onClick={() => void remove()}>
+        {employee && !confirmingDelete && (
+          <button type="button" className="danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
             {t.deleteEmployee}
           </button>
         )}
@@ -4214,12 +4311,18 @@ function SetupWizard({
     setMessage('');
     persist({ step: String(next) });
   };
+  const infoFor = (id: ServiceId) => report?.services.find((s) => s.id === id);
+  const isJoined = (id: ServiceId) =>
+    ['verified', 'joined-unverified', 'test-failed'].includes(infoFor(id)?.status ?? '');
   const toggle = (id: ServiceId) => {
+    // Already-joined services are locked on: unchecking here used to
+    // silently keep them connected on Save. Removing one is done on
+    // the AI service page, where the consequences are spelled out.
+    if (isJoined(id)) return;
     const next = selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id];
     setSelected(next);
     persist({ selected: JSON.stringify(next) });
   };
-  const infoFor = (id: ServiceId) => report?.services.find((s) => s.id === id);
   const field = (id: ServiceId) => {
     if (fields[id]) return fields[id];
     // Start from the saved service info, not catalog defaults (#46):
@@ -4237,7 +4340,10 @@ function SetupWizard({
     id: ServiceId,
     patch: Partial<{ apiKey: string; baseUrl: string; model: string; internal: boolean }>,
   ) => setFields((prev) => ({ ...prev, [id]: { ...field(id), ...patch } }));
-  const realSelected = selected.filter((id) => id !== 'demo');
+  // Locked already-joined services count as selected even if a stale
+  // saved selection omitted them, so Save/default-brain see reality.
+  const joinedIds = SERVICES.map((def) => def.id).filter((id) => id !== 'demo' && isJoined(id));
+  const realSelected = [...new Set([...selected, ...joinedIds])].filter((id) => id !== 'demo');
 
   const testOne = async (id: ServiceId) => {
     setBusy(true);
@@ -4262,7 +4368,7 @@ function SetupWizard({
   };
 
   const saveServices = async () => {
-    if (selected.length === 0) {
+    if (selected.length === 0 && realSelected.length === 0) {
       setMessageOk(false);
       return setMessage(t.wizNonePicked);
     }
@@ -4487,12 +4593,19 @@ function SetupWizard({
             <div className="wiz-services">
               {filterCatalog(SERVICES, svcQuery, svcCategory).map((def) => {
                 const info = infoFor(def.id);
-                const on = selected.includes(def.id);
+                const joined = isJoined(def.id);
+                const on = selected.includes(def.id) || joined;
                 const f = field(def.id);
                 return (
                   <div key={def.id} className={`wiz-service${on ? ' active' : ''}`}>
                     <label className="check wiz-service-head">
-                      <input type="checkbox" checked={on} onChange={() => toggle(def.id)} />
+                      <input
+                        type="checkbox"
+                        checked={on}
+                        disabled={joined}
+                        title={joined ? t.wizAlreadyAdded : undefined}
+                        onChange={() => toggle(def.id)}
+                      />
                       <span className="wiz-provider-icon">
                         <Icon name={def.icon} size={20} />
                       </span>
@@ -4500,6 +4613,7 @@ function SetupWizard({
                       <span className="pill">{statusText(t, info, def)}</span>
                     </label>
                     <p className="hint">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
+                    {joined && <p className="hint">{t.wizAlreadyAdded}</p>}
                     {on && (def.kind === 'api' || def.id === 'opencode') && (
                       <div className="svc-form">
                         {def.kind === 'api' && (

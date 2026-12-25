@@ -122,12 +122,36 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
 }
 
 /**
- * Per-employee FIFO queue: one running task per employee. Additional
- * dispatches (manual, routine, or approval execute phase) wait with visible
- * `queued` status instead of running concurrently in the same workspace.
- * Different employees still run in parallel.
+ * Dispatch queue with two bounds:
+ * - per-employee FIFO: one running task per employee, so two runs never
+ *   share a workspace at once;
+ * - a global cap (default 4, AQ_MAX_CONCURRENT overrides, clamped
+ *   1..32): a burst of manual/routine dispatches must not spawn dozens
+ *   of CLI/API runs at once and burn quota or memory.
+ * Excess tasks stay visibly `queued`. Slots are released in dispatch
+ * (creation) order, skipping only entries whose employee is still busy
+ * — a later task for a free employee may pass a blocked one, but never
+ * an earlier task for its own employee. Draft and execute phases share
+ * the same gate, so approvals cannot burst past the cap either.
  */
-const employeeChains = new Map<string, Promise<void>>();
+export function maxConcurrentRuns(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.AQ_MAX_CONCURRENT;
+  if (raw === undefined || raw.trim() === '') return 4;
+  const parsed = Number(raw);
+  if (!Number.isFinite(parsed)) return 4;
+  return Math.min(32, Math.max(1, Math.floor(parsed)));
+}
+
+interface QueuedRun {
+  store: Store;
+  config: AppConfig;
+  taskId: string;
+  employeeId: string;
+  resolve: () => void;
+}
+
+const pendingRuns: QueuedRun[] = [];
+const activeRuns: QueuedRun[] = [];
 const scheduledTasks = new Map<string, Promise<void>>();
 
 export function runTask(store: Store, config: AppConfig, taskId: string): Promise<void> {
@@ -135,38 +159,58 @@ export function runTask(store: Store, config: AppConfig, taskId: string): Promis
   if (existing) return existing;
   const task = store.state.tasks.find((t) => t.id === taskId);
   if (!task || task.status === 'running') return Promise.resolve();
-  const employeeId = task.employeeId;
-  const previous = employeeChains.get(employeeId) ?? Promise.resolve();
-  const next = previous
-    .catch(() => undefined)
-    .then(() => runTaskNow(store, config, taskId))
-    .catch((err) => {
-      const t = store.state.tasks.find((x) => x.id === taskId);
-      if (t && (t.status === 'running' || t.status === 'queued')) {
-        // An outward execute phase that already started may have acted:
-        // "check first", never plain "failed" inviting a resend (#44).
-        const mayHaveActed = t.outward && t.executeAttempted;
-        t.status = mayHaveActed ? 'needs_verification' : 'failed';
-        t.error = mayHaveActed
-          ? `Dispatch error after the execute phase started (${String(err instanceof Error ? err.message : err)}). The outward action may already have happened, so it was NOT retried automatically. Check whether it went through before approving or dispatching again.`
-          : `Dispatch error: ${String(err instanceof Error ? err.message : err)}`;
-        t.updatedAt = new Date().toISOString();
-        const employee = store.state.employees.find((e) => e.id === t.employeeId);
-        if (employee && employee.currentTaskId === t.id) {
-          employee.status = 'error';
-          employee.currentTaskId = null;
-        }
-        store.audit(mayHaveActed ? 'task.needs_verification' : 'task.failed', `"${t.title}": ${t.error}`);
-        store.save();
-      }
-    })
-    .finally(() => {
-      scheduledTasks.delete(taskId);
-      if (employeeChains.get(employeeId) === next) employeeChains.delete(employeeId);
-    });
-  employeeChains.set(employeeId, next);
+  let resolve!: () => void;
+  const next = new Promise<void>((r) => {
+    resolve = r;
+  });
   scheduledTasks.set(taskId, next);
+  pendingRuns.push({ store, config, taskId, employeeId: task.employeeId, resolve });
+  pumpRuns();
   return next;
+}
+
+function pumpRuns(): void {
+  while (activeRuns.length < maxConcurrentRuns()) {
+    const index = pendingRuns.findIndex(
+      (entry) => !activeRuns.some((a) => a.store === entry.store && a.employeeId === entry.employeeId),
+    );
+    if (index < 0) return;
+    const [entry] = pendingRuns.splice(index, 1);
+    activeRuns.push(entry);
+    void executeRun(entry);
+  }
+}
+
+async function executeRun(entry: QueuedRun): Promise<void> {
+  const { store, taskId } = entry;
+  try {
+    await runTaskNow(store, entry.config, taskId);
+  } catch (err) {
+    const t = store.state.tasks.find((x) => x.id === taskId);
+    if (t && (t.status === 'running' || t.status === 'queued')) {
+      // An outward execute phase that already started may have acted:
+      // "check first", never plain "failed" inviting a resend (#44).
+      const mayHaveActed = t.outward && t.executeAttempted;
+      t.status = mayHaveActed ? 'needs_verification' : 'failed';
+      t.error = mayHaveActed
+        ? `Dispatch error after the execute phase started (${String(err instanceof Error ? err.message : err)}). The outward action may already have happened, so it was NOT retried automatically. Check whether it went through before approving or dispatching again.`
+        : `Dispatch error: ${String(err instanceof Error ? err.message : err)}`;
+      t.updatedAt = new Date().toISOString();
+      const employee = store.state.employees.find((e) => e.id === t.employeeId);
+      if (employee && employee.currentTaskId === t.id) {
+        employee.status = 'error';
+        employee.currentTaskId = null;
+      }
+      store.audit(mayHaveActed ? 'task.needs_verification' : 'task.failed', `"${t.title}": ${t.error}`);
+      store.save();
+    }
+  } finally {
+    const index = activeRuns.indexOf(entry);
+    if (index >= 0) activeRuns.splice(index, 1);
+    scheduledTasks.delete(taskId);
+    entry.resolve();
+    pumpRuns();
+  }
 }
 
 async function runTaskNow(store: Store, config: AppConfig, taskId: string): Promise<void> {

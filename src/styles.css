@@ -3750,9 +3750,12 @@ html[data-theme='dark'] .office-loading {
 }
 
 /* Round 7 screenshot pass: org viewport and empty states left a large
-   blank lower half at 900px-tall windows. */
+   blank lower half at 900px-tall windows. Round 12: 60dvh plus the
+   readable-fit floor (0.75 desktop) and vertical centering in
+   frameReadable, so a drilled-in team no longer floats over a large
+   empty bottom band. The phone override below is unchanged. */
 .org-viewport {
-  height: min(64dvh, 700px);
+  height: min(60dvh, 640px);
 }
 .empty-state {
   max-width: 720px;

@@ -91,6 +91,7 @@ const en = {
   modelNamePlaceholder: 'e.g. opus / your internal model name',
   endpoint: 'Endpoint (local only)',
   keyEnv: 'API key environment variable name',
+  modelKeyManaged: 'This brain’s key is managed on the AI service page — no key variable to set here.',
   internal: 'internal',
   internalUnconfigured:
     'Not configured: set the exact internal model name. Dispatch is blocked until then (an empty name would fall back to the runtime default, which may be external).',
@@ -129,6 +130,15 @@ const en = {
   allowedModels: 'Allowed models',
   fallbackModels: 'Fallback models (tried in order; mock only if you add it explicitly)',
   deleteEmployee: 'Delete employee',
+  deleteEmployeeConfirmTitle: (name: string) => `Delete ${name}?`,
+  deleteEmployeeConfirmBody: (name: string, reports: number, routines: number, manager: string) =>
+    `${name} will be deleted. This cannot be undone.` +
+    (reports > 0
+      ? ` Their ${reports} direct report${reports === 1 ? '' : 's'} will report to ${manager} instead.`
+      : '') +
+    (routines > 0 ? ` Their ${routines} routine${routines === 1 ? '' : 's'} will be turned off.` : ''),
+  confirmDelete: 'Yes, delete it',
+  keepIt: 'Keep it',
   newEmployee: 'New employee',
   newEmployeeNamePlaceholder: 'e.g. Alex',
   newEmployeeTitlePlaceholder: 'e.g. Legal specialist',
@@ -392,6 +402,9 @@ const en = {
   routineOn: 'On',
   routineOff: 'Off',
   deleteRoutine: 'Delete routine',
+  deleteRoutineConfirmTitle: (name: string) => `Delete the “${name}” routine?`,
+  deleteRoutineConfirmBody:
+    'It will stop running on schedule. Tasks it already created stay. This cannot be undone.',
   emptyRoutinesTitle: 'No routines yet',
   emptyRoutinesBody: 'Routines let employees patrol on their own — mail, issues, news — without you asking.',
   approvalsEmptyTitle: 'All clear!',
@@ -415,6 +428,9 @@ const en = {
   modelConfigured: 'Ready',
   modelNeedsSetup: 'Needs setup',
   deleteModel: 'Delete AI brain',
+  deleteModelConfirmTitle: (name: string) => `Delete the “${name}” brain?`,
+  deleteModelConfirmBody:
+    'Employees who could use it as a backup will lose that option. This cannot be undone.',
   emptyModelsTitle: 'No AI brains match',
   emptyModelsBody: 'Try another search, or add a new AI brain.',
   // AI subscriptions: many at once, plain language.
@@ -527,6 +543,7 @@ const en = {
   wizDefaultTitle: 'Who is the default brain for new employees?',
   wizDefaultBody: 'Pick the brain new hires start with. Everyone else can still use a different one.',
   wizNonePicked: 'Tick at least one AI service, or pick Demo to look around.',
+  wizAlreadyAdded: 'Already added — remove it on the AI service page.',
   brainConnectedGroup: 'Your added AI services',
   brainOtherGroup: 'Other brains',
   brainDemoGroup: 'Demo',
@@ -625,6 +642,7 @@ const zh: Messages = {
   modelNamePlaceholder: '例如 opus / 公司 model 名稱',
   endpoint: 'Endpoint（本機設定）',
   keyEnv: '金鑰環境變數名稱',
+  modelKeyManaged: '這個大腦的金鑰在 AI 服務頁面管理——這裡不用填金鑰變數。',
   internal: '內部',
   internalUnconfigured:
     '尚未設定：請填公司內部 model 的確切名稱。設定前派工會被擋下（空名稱會落到 runtime 預設，可能是外部 model）。',
@@ -663,6 +681,13 @@ const zh: Messages = {
   allowedModels: '允許使用的 model',
   fallbackModels: '備援 model（主力失敗時依序切換；Mock 需你明確加入）',
   deleteEmployee: '刪除員工',
+  deleteEmployeeConfirmTitle: (name) => `刪除 ${name}？`,
+  deleteEmployeeConfirmBody: (name, reports, routines, manager) =>
+    `${name} 將被刪除，刪了就救不回來。` +
+    (reports > 0 ? `其 ${reports} 位直屬下屬會改向 ${manager} 匯報。` : '') +
+    (routines > 0 ? `其 ${routines} 個巡邏會被關閉。` : ''),
+  confirmDelete: '確定，刪掉',
+  keepIt: '保留',
   newEmployee: '新增員工',
   newEmployeeNamePlaceholder: '例如：小法',
   newEmployeeTitlePlaceholder: '法務專員',
@@ -874,6 +899,8 @@ const zh: Messages = {
   routineOn: '開啟',
   routineOff: '關閉',
   deleteRoutine: '刪除巡邏',
+  deleteRoutineConfirmTitle: (name) => `刪除巡邏「${name}」？`,
+  deleteRoutineConfirmBody: '它會停止定時執行，已經建立的任務會保留。刪了就救不回來。',
   emptyRoutinesTitle: '還沒有巡邏',
   emptyRoutinesBody: '巡邏讓員工自己定時去看信、看 issue、找新聞，不用你每次交代。',
   approvalsEmptyTitle: '全部處理完了！',
@@ -896,6 +923,8 @@ const zh: Messages = {
   modelConfigured: '可使用',
   modelNeedsSetup: '待設定',
   deleteModel: '刪除 AI 大腦',
+  deleteModelConfirmTitle: (name) => `刪除大腦「${name}」？`,
+  deleteModelConfirmBody: '把這個大腦當備援的員工會失去這個選項。刪了就救不回來。',
   emptyModelsTitle: '沒有符合的 AI 大腦',
   emptyModelsBody: '換個搜尋字，或新增一個 AI 大腦。',
 
@@ -1047,6 +1076,7 @@ const zh: Messages = {
   wizDefaultTitle: '新員工的預設大腦是誰？',
   wizDefaultBody: '選新進員工先用的大腦，其他人還是可以用不同的。',
   wizNonePicked: '至少勾一個 AI 服務，或選示範模式先逛逛。',
+  wizAlreadyAdded: '已經加入——要移除請到 AI 服務頁面。',
   brainConnectedGroup: '你加入的 AI 服務',
   brainOtherGroup: '其他大腦',
   brainDemoGroup: '示範',
