@@ -135,6 +135,8 @@ const en = {
     `Routines skipped because their employee is not in the import: ${names}.`,
   importedRemappedModel: (from: string, to: string) =>
     `Employees who used the old "${from}" brain now use "${to}" (the old entry had no service behind it).`,
+  importedDemotedInternal: (names: string) =>
+    `For safety, the "internal" mark was not trusted from the backup for: ${names}. Confidential work will not use them until you mark them internal yourself.`,
   statusIdle: 'Idle',
   statusWorking: 'Working',
   statusWaiting: 'Awaiting approval',
@@ -632,6 +634,8 @@ const zh: Messages = {
   importedDroppedRoutines: (names: string) => `以下巡邏因員工不在匯入內容中而略過：${names}。`,
   importedRemappedModel: (from: string, to: string) =>
     `原本使用舊大腦「${from}」的員工已改用「${to}」（舊條目背後沒有服務）。`,
+  importedDemotedInternal: (names: string) =>
+    `為了安全，備份裡的「內部」標記不直接採信，以下已移除：${names}。在你親自標記為內部之前，機密工作不會使用它們。`,
   statusIdle: '閒置',
   statusWorking: '工作中',
   statusWaiting: '等批准',

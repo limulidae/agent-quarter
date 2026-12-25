@@ -143,7 +143,34 @@ const defaultAdapters: Partial<Record<AdapterKind, AdapterCommand>> = {
  * or in environment variables. The setup-wizard API key lives only in that
  * file's `setup` section; other secrets are read from the environment.
  */
+/**
+ * `.env` next to package.json (gitignored; see .env.example) fills in
+ * variables the shell did not set — PORT, AQ_TOKEN, and API keys referenced
+ * by name from the model catalog. Shell values always win. Path-steering
+ * variables are never taken from the file, so a stray .env cannot redirect
+ * the data directory or config location.
+ */
+export function loadDotEnv(envPath: string, env: NodeJS.ProcessEnv = process.env): void {
+  if (!existsSync(envPath)) return;
+  for (const line of readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
+    if (!match) continue;
+    const [, key, rawValue] = match;
+    if (key === 'AQ_CONFIG_PATH' || key === 'AQ_DATA_DIR') continue;
+    if (env[key] !== undefined) continue;
+    let value = rawValue.trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    env[key] = value;
+  }
+}
+
 export function loadConfig(): AppConfig {
+  loadDotEnv(join(root, '.env'));
   const localPath = process.env.AQ_CONFIG_PATH
     ? resolve(process.env.AQ_CONFIG_PATH)
     : join(root, 'config.local.json');

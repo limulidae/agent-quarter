@@ -290,17 +290,23 @@ export default function App() {
             ))}
           </nav>
           <div className="header-side">
-            <button
-              className={`stat-pill pending${pendingApprovals > 0 ? ' alert' : ''}`}
-              onClick={() => setTab('approvals')}
-            >
-              <span className="pending-full">
-                <Icon name="clock" /> {t.statPending(pendingApprovals)}
-              </span>
-              <span className="pending-short">
-                <Icon name="clock" /> {pendingApprovals}
-              </span>
-            </button>
+            {/* Only when something actually waits: a bare "0" pill explains
+                nothing, and the Approvals tab is right there. */}
+            {pendingApprovals > 0 && (
+              <button
+                className="stat-pill pending alert"
+                aria-label={t.statPending(pendingApprovals)}
+                title={t.statPending(pendingApprovals)}
+                onClick={() => setTab('approvals')}
+              >
+                <span className="pending-full">
+                  <Icon name="clock" /> {t.statPending(pendingApprovals)}
+                </span>
+                <span className="pending-short">
+                  <Icon name="clock" /> {pendingApprovals}
+                </span>
+              </button>
+            )}
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
             </span>
@@ -1305,6 +1311,13 @@ function OrgChart({
                     <strong>{t.boss}</strong>
                     <span>{t.owner}</span>
                     <small>{t.reportsCount(node.subtreeReports)}</small>
+                    <small>
+                      {t.subtitle(
+                        state.departments.length,
+                        new Set(state.departments.map((d) => d.floor)).size,
+                        state.employees.length,
+                      )}
+                    </small>
                   </div>
                   {node.childIds.length > 0 && (
                     <button
@@ -2520,6 +2533,7 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
       const result = await postJson<{
         droppedRoutines?: string[];
         remappedModels?: { from: string; to: string }[];
+        demotedInternalModels?: string[];
       }>('/api/config/import', JSON.parse(text));
       const notes = [t.imported];
       if (result.droppedRoutines?.length) {
@@ -2527,6 +2541,9 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
       }
       for (const remap of result.remappedModels ?? []) {
         notes.push(t.importedRemappedModel(remap.from, remap.to));
+      }
+      if (result.demotedInternalModels?.length) {
+        notes.push(t.importedDemotedInternal(result.demotedInternalModels.join(', ')));
       }
       note = notes.join(' ');
       setConfigVersion((v) => v + 1);

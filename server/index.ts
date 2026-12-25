@@ -10,7 +10,8 @@ import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
-import { internalModelConfigError } from './routing.js';
+import { internalModelConfigError, modelNameError } from './routing.js';
+import { ADAPTER_KINDS, sanitizeImport } from './import.js';
 import { deleteDepartmentCascade, validateReportingLines } from './org.js';
 import {
   applyTemplate,
@@ -21,14 +22,7 @@ import {
   testSetupConnection,
   type SetupInput,
 } from './setup.js';
-import type {
-  AdapterKind,
-  Department,
-  Employee,
-  ModelConfig,
-  OfficeState,
-  Routine,
-} from '../shared/types.js';
+import type { Department, Employee, ModelConfig, OfficeState, Routine } from '../shared/types.js';
 import { cronHasNextRun, isValidCron, nextRunAt } from '../shared/schedule.js';
 import { validateTheme } from '../shared/theme.js';
 import {
@@ -64,7 +58,9 @@ try {
 } catch (err) {
   console.error(`Assumed-internal migration failed: ${String(err instanceof Error ? err.message : err)}`);
 }
-const app = Fastify({ logger: false });
+// 8MB: a full-company backup with many employees must fit, but imports
+// are untrusted input and never need unbounded bodies.
+const app = Fastify({ logger: false, bodyLimit: 8 * 1024 * 1024 });
 
 // Cross-site / DNS-rebinding guard for every API route, including the
 // WebSocket upgrade: a malicious webpage must not read state or approve
@@ -109,6 +105,10 @@ app.addHook('onRequest', async (req, reply) => {
   // headers there); every other route needs the Authorization header so
   // the token stays out of URLs, history, and logs.
   if (!config.token) return;
+  // Health is token-exempt (Host/Origin guard above still applies): the
+  // start scripts poll it before opening the browser and cannot know the
+  // token, and it reveals nothing but the app name.
+  if (decodedPathname(req.url) === '/api/health') return;
   const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
   const isWs = decodedPathname(req.url) === '/api/ws';
@@ -335,6 +335,10 @@ app.patch('/api/employees/:id', async (req, reply) => {
   if (body.defaultModelId !== undefined && !store.state.models.some((m) => m.id === body.defaultModelId)) {
     return reply.code(400).send({ error: 'That AI brain does not exist. Choose one from the catalog.' });
   }
+  if (body.modelName !== undefined && body.modelName !== null) {
+    const nameError = modelNameError(String(body.modelName));
+    if (nameError) return reply.code(400).send({ error: nameError });
+  }
   if (body.managerId !== undefined) {
     const simulated = store.state.employees.map((e) =>
       e.id === employee.id ? { ...e, managerId: body.managerId ?? null } : e,
@@ -382,6 +386,10 @@ app.post('/api/employees', async (req, reply) => {
   const modelIds = new Set(store.state.models.map((m) => m.id));
   if (body.defaultModelId !== undefined && !modelIds.has(body.defaultModelId)) {
     return reply.code(400).send({ error: 'That AI brain does not exist. Choose one from the catalog.' });
+  }
+  if (body.modelName) {
+    const nameError = modelNameError(body.modelName);
+    if (nameError) return reply.code(400).send({ error: nameError });
   }
   const configuredDefault =
     config.defaultBrainModelId && modelIds.has(config.defaultBrainModelId)
@@ -519,20 +527,36 @@ app.delete('/api/employees/:id', async (req, reply) => {
 app.get('/api/config/export', async () => buildConfigExport(store.state));
 
 app.post('/api/config/import', async (req, reply) => {
-  const body = req.body as {
-    companyName?: string;
-    defaultModelId?: string;
-    departments?: Department[];
-    employees?: Employee[];
-    models?: ModelConfig[];
-    routines?: OfficeState['routines'];
+  const raw = (req.body ?? {}) as {
+    companyName?: unknown;
+    defaultModelId?: unknown;
     theme?: unknown;
   };
-  if (!Array.isArray(body.departments) || !Array.isArray(body.employees) || !Array.isArray(body.models)) {
-    return reply
-      .code(400)
-      .send({ error: 'Invalid import: departments / employees / models arrays are required' });
+  // A backup file is untrusted input: rebuild every entity from a field
+  // whitelist with type checks, duplicate-id refusal, and count caps, and
+  // never let the file grant the confidential-routing `internal` mark to
+  // a model this machine does not already trust as internal.
+  const trustedInternalIds = new Set(store.state.models.filter((m) => m.internal).map((m) => m.id));
+  const clean = sanitizeImport(req.body, trustedInternalIds);
+  if ('error' in clean) {
+    return reply.code(400).send({ error: `Invalid import: ${clean.error}` });
   }
+  if (
+    raw.defaultModelId !== undefined &&
+    raw.defaultModelId !== null &&
+    typeof raw.defaultModelId !== 'string'
+  ) {
+    return reply.code(400).send({ error: 'Invalid import: defaultModelId must be text' });
+  }
+  const body = {
+    companyName: raw.companyName,
+    defaultModelId: raw.defaultModelId as string | null | undefined,
+    theme: raw.theme,
+    departments: clean.departments,
+    employees: clean.employees,
+    models: clean.models,
+    routines: clean.routines,
+  };
   const loopError = validateReportingLines(body.employees);
   if (loopError) return reply.code(400).send({ error: `Invalid import: ${loopError}` });
   const deptIds = new Set(body.departments.map((d) => d.id));
@@ -730,7 +754,7 @@ app.post('/api/config/import', async (req, reply) => {
     });
   }
   if (typeof body.companyName === 'string' && body.companyName.trim()) {
-    store.state.companyName = body.companyName.trim();
+    store.state.companyName = body.companyName.trim().slice(0, 200);
   }
   store.state.departments = body.departments;
   store.state.employees = scratch.employees;
@@ -744,13 +768,17 @@ app.post('/api/config/import', async (req, reply) => {
       (droppedRoutines.length
         ? `; routines dropped (employee not in import): ${droppedRoutines.join(', ')}`
         : '') +
-      (setupModelTarget ? `; old "${SETUP_MODEL_ID}" brain remapped to "${setupModelTarget}"` : ''),
+      (setupModelTarget ? `; old "${SETUP_MODEL_ID}" brain remapped to "${setupModelTarget}"` : '') +
+      (clean.demotedInternalModels.length
+        ? `; internal mark not trusted from backup, removed for: ${clean.demotedInternalModels.join(', ')}`
+        : ''),
   );
   store.save();
   return {
     ok: true,
     droppedRoutines,
     remappedModels: setupModelTarget ? [{ from: SETUP_MODEL_ID, to: setupModelTarget }] : [],
+    demotedInternalModels: clean.demotedInternalModels,
   };
 });
 
@@ -767,6 +795,8 @@ app.patch('/api/models/:id', async (req, reply) => {
   }
   if (body.internal !== undefined) next.internal = body.internal;
   if (body.adapter !== undefined) next.adapter = body.adapter;
+  const modelFlagError = modelNameError(String(next.model ?? ''));
+  if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
   const clearingInternal = model.internal && next.internal && !String(next.model).trim();
   const markingInternal = body.internal === true && !model.internal;
   if (clearingInternal || markingInternal) {
@@ -779,16 +809,6 @@ app.patch('/api/models/:id', async (req, reply) => {
   store.save();
   return model;
 });
-
-const ADAPTER_KINDS: AdapterKind[] = [
-  'mock',
-  'claude-code',
-  'cursor',
-  'antigravity',
-  'gemini',
-  'opencode',
-  'openai-compatible',
-];
 
 app.post('/api/models', async (req, reply) => {
   const body = req.body as Partial<ModelConfig>;
@@ -805,6 +825,8 @@ app.post('/api/models', async (req, reply) => {
     endpoint: body.endpoint ?? '',
     apiKeyEnv: body.apiKeyEnv,
   };
+  const modelFlagError = modelNameError(model.model);
+  if (modelFlagError) return reply.code(400).send({ error: modelFlagError });
   const configError = internalModelConfigError(model);
   if (configError) return reply.code(400).send({ error: configError });
   store.state.models.push(model);

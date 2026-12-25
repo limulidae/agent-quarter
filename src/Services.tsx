@@ -304,7 +304,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
       {(joined || info?.installed) && <ModelsLine info={info} t={t} locale={locale} onReport={onReport} />}
       {def.outwardNeedsSetup && <p className="tile-meta">{t.svcOutwardNote}</p>}
-      {def.kind === 'demo' && <p className="tile-meta">{t.svcDemoNote}</p>}
+      {def.kind === 'demo' && joined && <p className="tile-meta">{t.svcDemoNote}</p>}
       <button type="button" className="link svc-users" onClick={() => setShowUsers(!showUsers)}>
         {t.svcUsedBy(users.length)}
         {users.length > 0 ? (showUsers ? ' ▾' : ' ▸') : ''}
@@ -408,9 +408,12 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
                 {t.edit}
               </button>
             )}
-            <button disabled={busy} onClick={() => void test()}>
-              {busy ? t.svcTesting : t.svcTest}
-            </button>
+            {/* Demo has nothing to test — a Test button there only confuses. */}
+            {def.kind !== 'demo' && (
+              <button disabled={busy} onClick={() => void test()}>
+                {busy ? t.svcTesting : t.svcTest}
+              </button>
+            )}
             {joined && !info?.isDefaultBrain && (
               <button
                 disabled={busy}

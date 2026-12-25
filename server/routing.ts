@@ -18,6 +18,24 @@ export function internalModelConfigError(model: ModelConfig): string | null {
   return null;
 }
 
+/**
+ * A model name is passed to CLIs as the value after `--model`. A name that
+ * starts with `-` (e.g. `--dangerously-skip-permissions`) is flag injection
+ * waiting for a runtime that parses it as its own option, and control
+ * characters have no business in a model name at all. Empty is fine (CLI
+ * default). Returns an error message or null.
+ */
+export function modelNameError(model: string): string | null {
+  const trimmed = model.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith('-')) {
+    return `model name "${trimmed}" looks like a command-line flag, not a model name`;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f]/.test(trimmed)) return 'model name contains control characters';
+  return null;
+}
+
 export interface RoutingResult {
   /** Ordered candidates to try: override/default first, then fallbacks. */
   candidates: ModelConfig[];

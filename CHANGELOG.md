@@ -32,7 +32,32 @@ no-referrer`.
   accumulation is capped at 2M characters with a truncation note instead
   of growing without bound.
 
+- **Company backups are treated as untrusted input.** Restoring a backup
+  used to spread its objects straight into state: a crafted file could
+  carry duplicate ids, string "booleans", extra fields (an `apiKey`
+  smuggled onto an employee was stored and re-exported), a flag-shaped
+  model name (`--dangerously-skip-permissions`), and — worst — an
+  `internal: true` claim on an external CLI, which would have routed
+  confidential work outside. Imports are now rebuilt field-by-field with
+  type checks, duplicate-id refusal, and count caps; the internal mark
+  survives only for models this machine already trusts as internal (or
+  the demo brain), otherwise it is removed and named in the result so you
+  can re-mark it yourself. Flag-shaped model names are also refused when
+  adding or editing employees and models. `/api/health` no longer needs
+  the access token (the start scripts poll it before opening the
+  browser; it reveals only the app name, and the Host/Origin guard still
+  applies), and `.env` next to the app is actually read now, as
+  `.env.example` always promised — shell values win, and path-steering
+  variables are never taken from the file.
+
 ### Changed
+
+- **Quieter header, honester Demo card.** The pending-approvals pill no
+  longer sits in the header as a bare unexplained "0" — it appears only
+  when something actually waits. The Demo service card drops its
+  meaningless **Test** button and its duplicated description line, and
+  the org-chart Boss card now shows the company size instead of empty
+  space.
 
 - **Organization page in plain language.** "Export/Import organization
   JSON" is now "Download company backup" / "Restore company from
