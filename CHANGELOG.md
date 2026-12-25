@@ -6,7 +6,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **CLI account detection + per-employee model choice.** Service cards now
+  ask each CLI who is signed in — `claude auth status`, `cursor-agent
+status/about`, `agy login --status` + `agy usage --json` (quota windows),
+  `opencode auth list` — and show account email, plan tier, sign-in expiry
+  and quota remaining, probed locally with no prompt sent and no quota
+  spent. A probe proving sign-in marks a joined service verified; proving
+  signed-out demotes it. Gemini CLI has no status command, so its account
+  stays honestly unknown. Cursor/Antigravity model lists (`cursor-agent
+models`, `agy models`) are discovered and cached; in Organization each
+  employee can pick a specific model (searchable, e.g. Grok for one
+  employee, Codex for another), passed via `--model` on dispatch. Account
+  info is never stored in state, config or exports.
+
 ### Fixed
+
+- **Can-it-be-better round 1 (2026-12-25 screenshot review, every tab at
+  desktop/mobile × light/dark).** Dark mode: the demo banner's honest
+  "answers are pretend" warning was white text on pale yellow — now
+  readable, and the tab pill no longer keeps its light wash. At 1440px
+  the last tab was clipped to "Organiz"; the brand subtitle and long
+  pending label now yield before tabs scroll. On phones the topbar
+  wrapped into three rows and the bottom-nav labels overlapped
+  ("RoutineOrganization") — one slim top row, short tab labels
+  (Office/Chart/Tasks/Approve/AI/Patrol/Company) with full names for
+  screen readers. The AI-service picker modal was wider than a phone
+  screen, clipping its Add button; rows wrap now, and service
+  descriptions wrap to two lines instead of truncating mid-sentence.
+  In the setup wizard, clicking "Save and continue" with nothing ticked
+  failed silently below the fold — the message now appears inside the
+  sticky footer, Esc closes like the ✕, and focus lands in the dialog.
+  Org-chart cards are slightly narrower/shorter so a drilled-in team
+  fits at a readable zoom without edge cards clipped, and the
+  department/model line no longer collides with the "+N below" pill.
+  The AI service tab said "Nothing added yet" above a visible Demo
+  card — it now says "Demo only — no real AI added yet"; counts read
+  "5 employees", not "5 employee(s)". Service icons are the same inline
+  SVG set as the rest of the UI (Antigravity was an emoji satellite).
+  The page itself now starts as English with a favicon and description,
+  and the document language/title follow the UI language switch.
+  Honesty catch from the test run: Antigravity counted as "verified"
+  when its login probe merely exited 0 with unrelated output — sign-in
+  now requires the signed-in evidence itself, otherwise it stays
+  unknown.
 
 - **Issues #52–#57 round.** Route tests now spawn the server on an
   OS-assigned port (never the app default 4600) with a random `AQ_TOKEN`

@@ -41,6 +41,31 @@ export type ServiceCategory = 'subscription' | 'api' | 'own' | 'demo';
 export type ServiceStatus =
   'verified' | 'joined-unverified' | 'test-failed' | 'installed' | 'not-installed' | 'not-joined' | 'demo';
 
+/** One quota window a CLI itself reported (never guessed). */
+export interface QuotaWindow {
+  label: string;
+  remainingPercent?: number;
+  resetsAt?: string;
+}
+
+/**
+ * Account facts a CLI reported about itself, probed locally without
+ * sending a prompt (no quota spent). Absent fields mean the CLI did not
+ * report them — the UI says so instead of guessing. Never stored in
+ * state/config/export; it is re-probed and shown only on this computer.
+ */
+export interface CliAccountInfo {
+  /** True/false only when the CLI proved it; undefined = unknown. */
+  signedIn?: boolean;
+  email?: string;
+  /** Plan/subscription tier as the CLI names it, e.g. "Max 5x", "Pro". */
+  plan?: string;
+  loginExpiresAt?: string;
+  quota?: QuotaWindow[];
+  /** Provider names with stored credentials (OpenCode). */
+  providers?: string[];
+}
+
 export interface ServiceDef {
   id: ServiceId;
   kind: ServiceKind;
@@ -52,6 +77,7 @@ export interface ServiceDef {
   /** Display name; brand names stay the same in every language. */
   name: string;
   nameZh?: string;
+  /** Inline SVG icon name (src/Icon.tsx) — never an emoji glyph. */
   icon: string;
   /** Model-catalog entry created when this service is connected. */
   modelId: string;
@@ -82,7 +108,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['claude', 'anthropic', 'max', 'pro', '克勞德'],
     popularRank: 1,
     name: 'Claude Code',
-    icon: '✳',
+    icon: 'sparkle',
     modelId: 'svc-claude-code',
     adapter: 'claude-code',
     command: 'claude',
@@ -98,7 +124,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['cursor', 'composer'],
     popularRank: 2,
     name: 'Cursor',
-    icon: '➤',
+    icon: 'send',
     modelId: 'svc-cursor',
     adapter: 'cursor',
     command: 'cursor-agent',
@@ -114,7 +140,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['antigravity', 'agy', 'google'],
     popularRank: 3,
     name: 'Antigravity',
-    icon: '🛰',
+    icon: 'orbit',
     modelId: 'svc-antigravity',
     adapter: 'antigravity',
     command: 'agy',
@@ -131,7 +157,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['gemini', 'google', 'ai pro'],
     popularRank: 4,
     name: 'Gemini CLI',
-    icon: '✦',
+    icon: 'star',
     modelId: 'svc-gemini-cli',
     adapter: 'gemini',
     command: 'gemini',
@@ -148,7 +174,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['opencode', 'open code', 'internal', '公司'],
     popularRank: 8,
     name: 'OpenCode',
-    icon: '⌘',
+    icon: 'code',
     modelId: 'svc-opencode',
     adapter: 'opencode',
     command: 'opencode',
@@ -165,7 +191,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['openai', 'chatgpt', 'gpt'],
     popularRank: 5,
     name: 'OpenAI API',
-    icon: '◎',
+    icon: 'brain',
     modelId: 'svc-openai-api',
     adapter: 'openai-compatible',
     descEn: 'ChatGPT’s company, pay-per-use with an API key (separate from a ChatGPT subscription).',
@@ -184,7 +210,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['anthropic', 'claude', 'api'],
     popularRank: 6,
     name: 'Anthropic API',
-    icon: '✳',
+    icon: 'sparkle',
     modelId: 'svc-anthropic-api',
     adapter: 'openai-compatible',
     descEn: 'Claude by API key, pay-per-use (separate from a Claude subscription).',
@@ -203,7 +229,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['gemini', 'google', 'ai studio'],
     popularRank: 7,
     name: 'Google Gemini API',
-    icon: '✦',
+    icon: 'star',
     modelId: 'svc-gemini-api',
     adapter: 'openai-compatible',
     descEn: 'Gemini by API key from Google AI Studio.',
@@ -222,7 +248,7 @@ export const SERVICES: ServiceDef[] = [
     aliases: ['openrouter', 'router', 'many models'],
     popularRank: 9,
     name: 'OpenRouter',
-    icon: '⇄',
+    icon: 'swap',
     modelId: 'svc-openrouter',
     adapter: 'openai-compatible',
     descEn: 'Many AIs through one key — handy for trying different brains.',
@@ -242,7 +268,7 @@ export const SERVICES: ServiceDef[] = [
     popularRank: 10,
     name: 'My own AI service',
     nameZh: '我自己的 AI 服務',
-    icon: '⌂',
+    icon: 'home',
     modelId: 'svc-custom',
     adapter: 'openai-compatible',
     descEn: 'Your company’s own AI, or a local one like Ollama — anything with a web address.',
@@ -260,7 +286,7 @@ export const SERVICES: ServiceDef[] = [
     popularRank: 11,
     name: 'Demo',
     nameZh: '示範模式',
-    icon: '◐',
+    icon: 'mask',
     modelId: 'mock',
     adapter: 'mock',
     descEn: 'Pretend answers for looking around. No account, no cost, nothing real happens.',

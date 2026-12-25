@@ -14,6 +14,7 @@ import {
   SERVICES,
   serviceDef,
   serviceKeySentinel,
+  type CliAccountInfo,
   type ServiceDef,
   type ServiceId,
   type ServiceStatus,
@@ -50,6 +51,10 @@ export interface ServiceInfo {
   isDefaultBrain: boolean;
   /** User said it runs on their own machines; confidential work may use it. */
   internal?: boolean;
+  /** Account facts the CLI reported about itself (cli services, local only). */
+  account?: CliAccountInfo;
+  /** Model names the CLI lists as available (cli services). */
+  availableModels?: { id: string; label: string }[];
 }
 
 export interface ServicesReport {
@@ -158,6 +163,198 @@ export function probeVersion(
   });
 }
 
+/** Run a CLI subcommand, bounded, stdin closed. Never sends a prompt. */
+export function runCliProbe(
+  commandPath: string,
+  args: string[],
+  timeoutMs = 8000,
+): Promise<{ ok: boolean; code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    let out = '';
+    let settled = false;
+    const done = (r: { ok: boolean; code: number | null; out: string }) => {
+      if (!settled) {
+        settled = true;
+        resolve(r);
+      }
+    };
+    let child;
+    try {
+      child = spawn(commandPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch {
+      return done({ ok: false, code: null, out: '' });
+    }
+    const timer = setTimeout(() => {
+      child.kill('SIGKILL');
+      done({ ok: false, code: null, out });
+    }, timeoutMs);
+    const onData = (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.length > 65536) child.kill('SIGKILL');
+    };
+    child.stdout?.on('data', onData);
+    child.stderr?.on('data', onData);
+    child.on('error', () => {
+      clearTimeout(timer);
+      done({ ok: false, code: null, out });
+    });
+    child.on('close', (code: number | null) => {
+      clearTimeout(timer);
+      done({ ok: code === 0, code, out });
+    });
+  });
+}
+
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+function parseJsonLoose(out: string): Record<string, unknown> | null {
+  const start = out.indexOf('{');
+  const end = out.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    return JSON.parse(out.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+const str = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
+
+/** `claude auth status` JSON: loggedIn, email, subscriptionType, planTier, loginExpiresAt. */
+export function parseClaudeAuth(out: string): CliAccountInfo | undefined {
+  const d = parseJsonLoose(out);
+  if (!d || typeof d.loggedIn !== 'boolean') return undefined;
+  if (!d.loggedIn) return { signedIn: false };
+  const tier = str(d.planTier);
+  const plan = tier
+    ? tier.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+    : str(d.subscriptionType)?.replace(/\b\w/g, (c) => c.toUpperCase());
+  return { signedIn: true, email: str(d.email), plan, loginExpiresAt: str(d.loginExpiresAt) };
+}
+
+/** `cursor-agent status --format json` + `about --format json` (subscriptionTier). */
+export function parseCursorAccount(statusOut: string, aboutOut = ''): CliAccountInfo | undefined {
+  const d = parseJsonLoose(statusOut);
+  if (d && typeof d.isAuthenticated === 'boolean') {
+    if (!d.isAuthenticated) return { signedIn: false };
+    const info = (d.userInfo ?? {}) as Record<string, unknown>;
+    const about = parseJsonLoose(aboutOut);
+    return {
+      signedIn: true,
+      email: str(info.email) ?? str(about?.userEmail),
+      plan: str(about?.subscriptionTier),
+    };
+  }
+  const m = statusOut.match(/Logged in as\s+(\S+@\S+)/i);
+  if (m) return { signedIn: true, email: m[1] };
+  if (/not (logged|signed) in/i.test(statusOut)) return { signedIn: false };
+  return undefined;
+}
+
+/** `agy login --status`: exit 0 signed in, prints "Signed in as <email> (...)". */
+export function parseAgyLogin(out: string, code: number | null): CliAccountInfo | undefined {
+  const m = out.match(EMAIL_RE);
+  // Exit 0 alone is not proof of sign-in: a wrapper or stub that prints
+  // anything (a version string, a banner) and exits 0 must stay
+  // "unknown", never "verified". Require the signed-in evidence itself.
+  if (code === 0 && (m || /signed in/i.test(out))) return { signedIn: true, email: m?.[0] };
+  if (code === 1 || /not (logged|signed) in/i.test(out)) return { signedIn: false };
+  return undefined;
+}
+
+/** `agy usage --json`: quota groups/buckets with remaining_fraction + reset_time. */
+export function parseAgyUsage(out: string): CliAccountInfo['quota'] {
+  const d = parseJsonLoose(out);
+  const groups = ((d?.command as Record<string, unknown>)?.data as Record<string, unknown>)?.groups;
+  if (!Array.isArray(groups)) return undefined;
+  const quota: NonNullable<CliAccountInfo['quota']> = [];
+  for (const g of groups as Record<string, unknown>[]) {
+    for (const b of (Array.isArray(g.buckets) ? g.buckets : []) as Record<string, unknown>[]) {
+      if (b.disabled) continue;
+      quota.push({
+        label: `${str(g.name) ?? ''} · ${str(b.name) ?? ''}`.trim(),
+        remainingPercent:
+          typeof b.remaining_fraction === 'number' ? Math.round(b.remaining_fraction * 100) : undefined,
+        resetsAt: str(b.reset_time),
+      });
+    }
+  }
+  return quota.length ? quota : undefined;
+}
+
+/** `opencode auth list`: provider credential lines, "N credentials". Config-file keys may not show. */
+export function parseOpencodeAuth(out: string): CliAccountInfo | undefined {
+  const count = out.match(/(\d+)\s+credentials?/i);
+  const providers = [...out.matchAll(/^[^\w\n]*([A-Z][\w .+-]*?)\s*\((?:oauth|api)\)/gim)].map((m) =>
+    m[1].trim(),
+  );
+  if (!count && providers.length === 0) return undefined;
+  const n = count ? Number(count[1]) : providers.length;
+  return { signedIn: n > 0, providers: providers.length ? providers : undefined };
+}
+
+/** Model list lines: cursor "id - Label", agy "id\tLabel". */
+export function parseModelList(out: string): { id: string; label: string }[] {
+  const models: { id: string; label: string }[] = [];
+  for (const line of out.split('\n')) {
+    const m = line.trim().match(/^([A-Za-z0-9][\w.-]*)(?:\s+-\s+|\t)(.+)$/);
+    if (!m || /^(available|fetching)/i.test(m[1])) continue;
+    const label = m[2].replace(/\s*\(current.*$/i, '').trim();
+    if (!models.some((x) => x.id === m[1])) models.push({ id: m[1], label });
+  }
+  return models;
+}
+
+const accountCache = new Map<
+  string,
+  { at: number; account?: CliAccountInfo; models?: { id: string; label: string }[] }
+>();
+
+/**
+ * Ask a CLI who is signed in and which models it offers. Verified commands
+ * (from each CLI's --help, 2026-12-25): claude auth status; cursor-agent
+ * status/about/models; agy login --status, agy usage --json, agy models;
+ * opencode auth list. Gemini CLI has no status command — account stays
+ * unknown, never guessed. No prompt is sent, so no quota is spent.
+ */
+export async function probeCliAccount(
+  serviceId: ServiceId,
+  commandPath: string,
+): Promise<{ account?: CliAccountInfo; models?: { id: string; label: string }[] }> {
+  const key = `${serviceId}:${commandPath}`;
+  const cached = accountCache.get(key);
+  if (cached && Date.now() - cached.at < 60_000) return cached;
+  let result: { account?: CliAccountInfo; models?: { id: string; label: string }[] } = {};
+  try {
+    if (serviceId === 'claude-code') {
+      const r = await runCliProbe(commandPath, ['auth', 'status']);
+      result = { account: parseClaudeAuth(r.out) };
+    } else if (serviceId === 'cursor') {
+      const [status, about, models] = await Promise.all([
+        runCliProbe(commandPath, ['status', '--format', 'json']),
+        runCliProbe(commandPath, ['about', '--format', 'json']),
+        runCliProbe(commandPath, ['models'], 15000),
+      ]);
+      result = { account: parseCursorAccount(status.out, about.out), models: parseModelList(models.out) };
+    } else if (serviceId === 'antigravity') {
+      const [login, usage, models] = await Promise.all([
+        runCliProbe(commandPath, ['login', '--status']),
+        runCliProbe(commandPath, ['usage', '--json'], 15000),
+        runCliProbe(commandPath, ['models'], 15000),
+      ]);
+      const account = parseAgyLogin(login.out, login.code);
+      if (account?.signedIn) account.quota = parseAgyUsage(usage.out);
+      result = { account, models: parseModelList(models.out) };
+    } else if (serviceId === 'opencode') {
+      const r = await runCliProbe(commandPath, ['auth', 'list']);
+      result = { account: parseOpencodeAuth(r.out) };
+    }
+  } catch {
+    result = {};
+  }
+  if (result.models && result.models.length === 0) result.models = undefined;
+  accountCache.set(key, { at: Date.now(), ...result });
+  return result;
+}
+
 const versionCache = new Map<string, { at: number; version?: string }>();
 
 async function cliVersion(commandPath: string): Promise<string | undefined> {
@@ -215,14 +412,26 @@ export async function serviceStatuses(
     } else if (def.kind === 'cli') {
       const found = findOnPath(cliCommandFor(config, def));
       info.installed = Boolean(found);
-      if (found && opts.probe !== false) info.version = await cliVersion(found);
+      if (found && opts.probe !== false) {
+        info.version = await cliVersion(found);
+        const probed = await probeCliAccount(def.id, found);
+        info.account = probed.account;
+        info.availableModels = probed.models;
+      }
       info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
       info.internal =
         state.models.find((m) => m.id === def.modelId)?.internal ?? connection?.internal ?? false;
       // Legacy single-setup and seed brains never prove anything: at most
       // "joined, sign-in unverified". Verified needs a real task.
       if (isJoined(connection) || legacy === def.id) {
-        info.status = connection?.verifiedAt ? 'verified' : 'joined-unverified';
+        // An auth probe proving sign-in is verification too; a probe
+        // proving signed-OUT demotes a stale verified mark.
+        info.status =
+          info.account?.signedIn === false
+            ? 'joined-unverified'
+            : connection?.verifiedAt || info.account?.signedIn
+              ? 'verified'
+              : 'joined-unverified';
       } else info.status = found ? 'installed' : 'not-installed';
     } else {
       const legacyHere = legacy === def.id ? config.setup : null;
@@ -675,9 +884,21 @@ export async function testService(
         message: `${def.name} is installed but did not answer. Open it once in a terminal to finish signing in, then test again.`,
       };
     }
+    const { account } = await probeCliAccount(def.id, found);
+    if (account?.signedIn) {
+      const who = account.email ? ` as ${account.email}` : '';
+      const plan = account.plan ? ` (${account.plan})` : '';
+      return { ok: true, message: `${def.name} is signed in${who}${plan}. This test spent no quota.` };
+    }
+    if (account?.signedIn === false) {
+      return {
+        ok: false,
+        message: `${def.name} is installed but not signed in. Open it once in a terminal and sign in, then test again.`,
+      };
+    }
     return {
       ok: true,
-      message: `${def.name} is installed${probed.version ? ` (${probed.version})` : ''}. This test spent no quota; sign-in is only proven by a real task.`,
+      message: `${def.name} is installed${probed.version ? ` (${probed.version})` : ''}. This CLI does not report its account, so sign-in is only proven by a real task. This test spent no quota.`,
     };
   }
   const providerMap: Record<string, string> = {

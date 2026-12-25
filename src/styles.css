@@ -3485,3 +3485,119 @@ header.topbar nav {
   margin-top: 3px;
   flex: none;
 }
+
+/* ---- Can-it-be-better round 2026-12-25 (screenshot review) ---- */
+/* Dark mode: the demo banner kept its pale-yellow light background while
+   inheriting near-white dark ink — the honest "answers are pretend"
+   warning was invisible. Same for the tab pill's white wash. */
+html[data-theme='dark'] .demo-banner {
+  background: linear-gradient(90deg, #3a3319, #443b1c);
+  border-color: #6b5d2a;
+  color: #f3e5bb;
+}
+html[data-theme='dark'] nav {
+  background: rgba(24, 34, 22, 0.72);
+}
+/* Header fit: at 1440px the last tab ("Organization") was clipped to
+   "Organiz". The brand subtitle and the long pending label yield first,
+   well before tabs are allowed to scroll. */
+@media (max-width: 1580px) {
+  .brand-text p {
+    display: none;
+  }
+  .pending-full {
+    display: none;
+  }
+  .pending-short {
+    display: inline;
+  }
+  header.topbar nav button {
+    padding: 6px 9px;
+  }
+}
+/* Phones: the topbar wrapped into three rows (pending pill alone on top,
+   theme and language stacked). One slim row: brand, theme icon, language;
+   the pending pill only appears when something actually waits (the
+   bottom nav carries the badge either way). */
+@media (max-width: 760px) {
+  header.topbar {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: 'brand side';
+    row-gap: 0;
+  }
+  .header-side {
+    flex-wrap: nowrap;
+    justify-self: end;
+  }
+  .header-side .stat-pill.pending:not(.alert) {
+    display: none;
+  }
+  .theme-label {
+    display: none;
+  }
+  .header-side select {
+    max-width: 92px;
+  }
+  .bottom-nav button {
+    padding: 6px 0;
+    font-size: 9.5px;
+    letter-spacing: -0.02em;
+  }
+  .bottom-nav button span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+/* Service picker: on phones the row's min-content (status pill + Add)
+   blew the modal wider than the viewport, clipping both edges and the
+   Add button. Rows wrap instead; descriptions wrap to two lines rather
+   than truncating mid-sentence on every size. */
+.svc-picker {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.svc-row-desc {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+@media (max-width: 760px) {
+  .svc-picker-overlay {
+    padding: 10px;
+  }
+  .svc-picker {
+    padding: 16px;
+  }
+  .svc-row-main {
+    flex-wrap: wrap;
+  }
+  .svc-row-main .pill {
+    order: 3;
+    white-space: normal;
+  }
+}
+/* Wizard: validation messages live inside the sticky footer so clicking
+   "Save and continue" with nothing ticked visibly explains itself
+   instead of failing silently below the fold. */
+.wiz-message {
+  flex: 1 1 100%;
+  margin: 0;
+  text-align: left;
+}
+.wiz-card:focus {
+  outline: none; /* programmatic landing focus; inner controls ring on Tab */
+}
+/* Search inputs were narrower than their own placeholder text. */
+.panel-head .search-input {
+  min-width: min(260px, 100%);
+}
+.svc-account {
+  color: var(--ok, #2e7d4f);
+  font-weight: 600;
+}
+.svc-account-warn {
+  color: var(--warn, #b26a00);
+  font-weight: 600;
+}

@@ -12,6 +12,7 @@ import {
 import type { ModelConfig, OfficeState } from '../shared/types';
 import { fetchServices, postJson, type ServiceInfo, type ServicesReport } from './api';
 import type { Locale, Messages } from './i18n';
+import { Icon } from './Icon';
 
 /**
  * "Your AI subscriptions" — every service the user has, as cards they can
@@ -86,6 +87,53 @@ export function groupBrains(
     else other.push(model);
   }
   return { joined, other, demo };
+}
+
+/** Account facts the CLI reported about itself — shown, never guessed. */
+export function AccountLines({
+  info,
+  t,
+  locale,
+}: {
+  info: ServiceInfo | undefined;
+  t: Messages;
+  locale: Locale;
+}) {
+  const account = info?.account;
+  if (!info?.installed) return null;
+  const fmtDate = (iso?: string) =>
+    iso ? new Date(iso).toLocaleDateString(locale === 'zh-TW' ? 'zh-TW' : 'en-US') : '';
+  return (
+    <>
+      {account?.signedIn ? (
+        <p className="tile-meta svc-account">
+          {t.svcAccountSignedIn(account.email ?? '', account.plan ?? '')}
+        </p>
+      ) : account?.signedIn === false ? (
+        <p className="tile-meta svc-account-warn">{t.svcAccountSignedOut}</p>
+      ) : (
+        <p className="tile-meta">{t.svcAccountUnknown}</p>
+      )}
+      {account?.loginExpiresAt && (
+        <p className="tile-meta">{t.svcLoginExpires(fmtDate(account.loginExpiresAt))}</p>
+      )}
+      {account?.providers && account.providers.length > 0 && (
+        <p className="tile-meta">{t.svcProviders(account.providers.join(', '))}</p>
+      )}
+      {(account?.quota ?? []).map((q) => (
+        <p key={q.label} className="tile-meta svc-quota">
+          {t.svcQuotaLine(
+            q.label,
+            q.remainingPercent !== undefined ? `${q.remainingPercent}%` : '—',
+            fmtDate(q.resetsAt),
+          )}
+        </p>
+      ))}
+      {info.availableModels && info.availableModels.length > 0 && (
+        <p className="tile-meta">{t.svcModelsAvailable(info.availableModels.length)}</p>
+      )}
+    </>
+  );
 }
 
 interface CardProps {
@@ -190,7 +238,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
       <div className="row">
         <h3>
           <span className="svc-icon" aria-hidden>
-            {def.icon}
+            <Icon name={def.icon} size={20} />
           </span>{' '}
           {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
         </h3>
@@ -200,6 +248,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
       </div>
       <p className="tile-meta">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
       {info?.version && <p className="tile-meta">{info.version}</p>}
+      {def.kind === 'cli' && <AccountLines info={info} t={t} locale={locale} />}
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
       {def.outwardNeedsSetup && <p className="tile-meta">{t.svcOutwardNote}</p>}
       {def.kind === 'demo' && <p className="tile-meta">{t.svcDemoNote}</p>}
@@ -427,7 +476,7 @@ function PickerRow({
     <div className={`svc-row${joined ? ' svc-on' : ''}`}>
       <div className="svc-row-main">
         <span className="svc-icon" aria-hidden>
-          {def.icon}
+          <Icon name={def.icon} size={20} />
         </span>
         <div className="svc-row-text">
           <strong>
@@ -436,6 +485,11 @@ function PickerRow({
           </strong>
           <span className="svc-row-desc">{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
           <span className="svc-row-how">{locale === 'zh-TW' ? def.howZh : def.howEn}</span>
+          {def.kind === 'cli' && info?.account?.signedIn && (
+            <span className="svc-row-how svc-account">
+              {t.svcAccountSignedIn(info.account.email ?? '', info.account.plan ?? '')}
+            </span>
+          )}
         </div>
         <span className={`pill ${info?.status === 'verified' ? 'done' : joined ? 'awaiting_approval' : ''}`}>
           {statusText(t, info, def)}
@@ -698,7 +752,9 @@ export function SubscriptionsPanel({
         </div>
         <span className="toolbar-spacer" />
         <span className={`pill ${verifiedCount > 0 ? 'done' : ''}`}>
-          {t.subsCounts(verifiedCount, joinedCount)}
+          {joinedCount === 0 && joinedDefs.some((d) => d.kind === 'demo')
+            ? t.subsDemoOnly
+            : t.subsCounts(verifiedCount, joinedCount)}
         </span>
         <button type="button" className="primary svc-add-btn" onClick={() => openPicker()}>
           {t.svcAddService}
@@ -719,7 +775,7 @@ export function SubscriptionsPanel({
           </ol>
           <div className="svc-empty">
             <div className="svc-empty-art" aria-hidden>
-              ✦
+              <Icon name="sparkle" size={54} />
             </div>
             <h3>{t.svcEmptyTitle}</h3>
             <p className="hint">{t.svcEmptyBody}</p>
@@ -732,7 +788,7 @@ export function SubscriptionsPanel({
                   onClick={() => openPicker(def.id)}
                 >
                   <span className="svc-icon" aria-hidden>
-                    {def.icon}
+                    <Icon name={def.icon} size={20} />
                   </span>
                   <span className="svc-suggestion-text">
                     <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>

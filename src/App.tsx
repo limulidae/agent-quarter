@@ -59,7 +59,6 @@ import {
 
 type Tab = 'office' | 'org' | 'tasks' | 'routines' | 'approvals' | 'models' | 'settings';
 
-
 const LocaleContext = createContext<Messages>(MESSAGES.en);
 const useT = () => useContext(LocaleContext);
 
@@ -114,6 +113,13 @@ export default function App() {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.setItem('aq-dark', dark ? '1' : '0');
   }, [dark]);
+  useEffect(() => {
+    // Keep the document language/title in step with the UI language:
+    // screen readers, browser translation and the tab title must not
+    // claim zh-Hant while the interface is in English (or vice versa).
+    document.documentElement.lang = locale === 'zh-TW' ? 'zh-Hant' : 'en';
+    document.title = t.docTitle;
+  }, [locale, t]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -278,8 +284,15 @@ export default function App() {
             <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>
               {t.paletteOpen}
             </button>
-            <button type="button" className="ghost" aria-pressed={dark} onClick={() => setDark(!dark)}>
-              <Icon name={dark ? 'sun' : 'moon'} /> {dark ? t.themeToggleLight : t.themeToggleDark}
+            <button
+              type="button"
+              className="ghost"
+              aria-pressed={dark}
+              aria-label={dark ? t.themeToggleLight : t.themeToggleDark}
+              onClick={() => setDark(!dark)}
+            >
+              <Icon name={dark ? 'sun' : 'moon'} />{' '}
+              <span className="theme-label">{dark ? t.themeToggleLight : t.themeToggleDark}</span>
             </button>
             <select
               aria-label="Language"
@@ -327,23 +340,24 @@ export default function App() {
         <nav className="bottom-nav" aria-label="Primary">
           {(
             [
-              ['office', 'building', t.tabOffice],
-              ['org', 'seat', t.tabOrg],
-              ['tasks', 'clipboard', t.tabTasks],
-              ['approvals', 'hand', t.tabApprovals],
-              ['models', 'brain', t.tabModels],
-              ['routines', 'telescope', t.tabRoutines],
-              ['settings', 'gear', t.tabSettings],
-            ] as [Tab, string, string][]
-          ).map(([key, icon, label]) => (
+              ['office', 'building', t.tabOffice, t.tabOfficeShort],
+              ['org', 'seat', t.tabOrg, t.tabOrgShort],
+              ['tasks', 'clipboard', t.tabTasks, t.tabTasksShort],
+              ['approvals', 'hand', t.tabApprovals, t.tabApprovalsShort],
+              ['models', 'brain', t.tabModels, t.tabModelsShort],
+              ['routines', 'telescope', t.tabRoutines, t.tabRoutinesShort],
+              ['settings', 'gear', t.tabSettings, t.tabSettingsShort],
+            ] as [Tab, string, string, string][]
+          ).map(([key, icon, label, shortLabel]) => (
             <button
               key={key}
               className={tab === key ? 'active' : ''}
               onClick={() => setTab(key)}
+              aria-label={label}
               aria-current={tab === key ? 'page' : undefined}
             >
               <Icon name={icon} size={21} />
-              <span>{label}</span>
+              <span>{shortLabel}</span>
               {key === 'approvals' && pendingApprovals > 0 && (
                 <span className="bottom-badge">{pendingApprovals}</span>
               )}
@@ -906,11 +920,11 @@ function TaskForm({
 
 // Focused person and their direct reports get roomy cards; the second
 // level is slightly narrower so a wide team fits without shrinking text.
-const ORG_NODE_W = 252;
-const ORG_NODE_W_LEAF = 224;
-const ORG_NODE_H = 126;
-const ORG_H_GAP = 22;
-const ORG_V_GAP = 48;
+const ORG_NODE_W = 228;
+const ORG_NODE_W_LEAF = 206;
+const ORG_NODE_H = 120;
+const ORG_H_GAP = 18;
+const ORG_V_GAP = 42;
 const orgNodeWidth = (depth: number) => (depth >= 2 ? ORG_NODE_W_LEAF : ORG_NODE_W);
 
 interface OrgNodeLayout {
@@ -1030,7 +1044,7 @@ function OrgChart({
       (vp.clientWidth - 32) / Math.max(width, 1),
       (vp.clientHeight - 32) / Math.max(height, 1),
     );
-    const minReadable = vp.clientWidth <= 760 ? 0.85 : 0.55;
+    const minReadable = vp.clientWidth <= 760 ? 0.85 : 0.52;
     const scale = Math.max(Math.min(fitScale, 1), minReadable);
     const focusNode = nodes.find((n) => n.id === effectiveFocus);
     const focusCenter = focusNode ? focusNode.x + focusNode.w / 2 : width / 2;
@@ -1050,7 +1064,22 @@ function OrgChart({
     }
   }, [width, height, frameReadable]);
 
+  // Rotating/resizing before the user pans or zooms re-frames the chart;
+  // otherwise a desktop framing strands the focus off-screen on a phone.
+  const interactedRef = useRef(false);
+  useEffect(() => {
+    interactedRef.current = false;
+  }, [effectiveFocus]);
+  useEffect(() => {
+    const onResize = () => {
+      if (!interactedRef.current) frameReadable();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [frameReadable]);
+
   const zoomBy = (factor: number) => {
+    interactedRef.current = true;
     const vp = viewportRef.current;
     if (!vp) return;
     setTransform((prev) => {
@@ -1169,7 +1198,10 @@ function OrgChart({
             drag.moved = true;
             (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
           }
-          if (drag.moved) setTransform((prev) => ({ ...prev, x: drag.origX + dx, y: drag.origY + dy }));
+          if (drag.moved) {
+            interactedRef.current = true;
+            setTransform((prev) => ({ ...prev, x: drag.origX + dx, y: drag.origY + dy }));
+          }
         }}
         onPointerUp={() => {
           // Keep `moved` readable by the click handler that fires next.
@@ -1178,6 +1210,7 @@ function OrgChart({
           }, 0);
         }}
         onWheel={(e) => {
+          interactedRef.current = true;
           const vp = viewportRef.current;
           if (!vp) return;
           const rect = vp.getBoundingClientRect();
@@ -2998,6 +3031,13 @@ function EmployeeForm({
   });
   const { report: servicesReport } = useServices();
   const brainGroups = groupBrains(state.models, servicesReport);
+  const [modelName, setModelName] = useState(employee?.modelName ?? '');
+  const [modelQuery, setModelQuery] = useState('');
+  const availableModels =
+    servicesReport?.services.find((svc) => svc.modelId === defaultModelId)?.availableModels ?? [];
+  const shownModels = availableModels.filter(
+    (m) => !modelQuery.trim() || `${m.id} ${m.label}`.toLowerCase().includes(modelQuery.trim().toLowerCase()),
+  );
   const brainOption = (m: ModelConfig) => (
     <option key={m.id} value={m.id}>
       {m.name}
@@ -3023,6 +3063,7 @@ function EmployeeForm({
       departmentId,
       managerId: managerId || null,
       defaultModelId,
+      modelName: modelName.trim(),
       workspace,
       allowedModelIds: allowed,
       fallbackModelIds: fallback,
@@ -3132,6 +3173,30 @@ function EmployeeForm({
                 <optgroup label={t.brainDemoGroup}>{brainGroups.demo.map(brainOption)}</optgroup>
               )}
             </select>
+          </label>
+          <label>
+            {t.empModelName}
+            {availableModels.length > 0 && (
+              <input
+                type="search"
+                value={modelQuery}
+                onChange={(e) => setModelQuery(e.target.value)}
+                placeholder={t.empModelSearch}
+                aria-label={t.empModelSearch}
+              />
+            )}
+            <select value={modelName} onChange={(e) => setModelName(e.target.value)}>
+              <option value="">{t.empModelDefault}</option>
+              {modelName && !availableModels.some((m) => m.id === modelName) && (
+                <option value={modelName}>{modelName}</option>
+              )}
+              {shownModels.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.label} ({m.id})
+                </option>
+              ))}
+            </select>
+            <span className="hint">{availableModels.length > 0 ? t.empModelNameHint : t.empModelNone}</span>
           </label>
           <label>
             {t.workspace}
@@ -3595,6 +3660,27 @@ function SetupWizard({
     localStorage.setItem('aq-setup-skipped', '1');
     onClose();
   };
+  // Dialog behaviour: Esc closes exactly like the ✕ (skip semantics),
+  // focus lands inside the card on open, and the page behind cannot
+  // scroll while the modal wizard is up.
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const skipRef = useRef(skip);
+  useEffect(() => {
+    skipRef.current = skip;
+  });
+  useEffect(() => {
+    cardRef.current?.focus();
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) void skipRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, []);
   const templates: { id: TemplateId; icon: string; name: string; desc: string }[] = [
     { id: 'solo', icon: 'sprout', name: t.tplSolo, desc: t.tplSoloDesc },
     { id: 'small-business', icon: 'store', name: t.tplSmall, desc: t.tplSmallDesc },
@@ -3604,8 +3690,13 @@ function SetupWizard({
   ];
 
   return (
-    <div className="wiz-overlay" role="dialog" aria-modal="true">
-      <div className="wiz-card">
+    <div
+      className="wiz-overlay"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t.wizStep(Math.min(step, totalSteps), totalSteps)}
+    >
+      <div className="wiz-card" ref={cardRef} tabIndex={-1}>
         <div className="wiz-head">
           <span className="wiz-logo">
             <Icon name="building" size={18} /> Agent Quarter
@@ -3673,7 +3764,9 @@ function SetupWizard({
                   <div key={def.id} className={`wiz-service${on ? ' active' : ''}`}>
                     <label className="check wiz-service-head">
                       <input type="checkbox" checked={on} onChange={() => toggle(def.id)} />
-                      <span className="wiz-provider-icon"><Icon name={def.icon} size={20} /></span>
+                      <span className="wiz-provider-icon">
+                        <Icon name={def.icon} size={20} />
+                      </span>
                       <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
                       <span className="pill">{statusText(t, info, def)}</span>
                     </label>
@@ -3753,8 +3846,12 @@ function SetupWizard({
                 );
               })}
             </div>
-            {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
             <div className="wiz-actions">
+              {message && (
+                <p className={`wiz-message ${messageOk ? 'success' : 'error'}`} role="alert">
+                  {message}
+                </p>
+              )}
               {!changeMode && <button onClick={() => go(1)}>{t.wizBack}</button>}
               <button className="primary" disabled={busy} onClick={() => void saveServices()}>
                 {t.wizSaveContinue}
@@ -3779,14 +3876,20 @@ function SetupWizard({
                       persist({ defaultBrain: def.modelId });
                     }}
                   >
-                    <span className="wiz-provider-icon"><Icon name={def.icon} size={20} /></span>
+                    <span className="wiz-provider-icon">
+                      <Icon name={def.icon} size={20} />
+                    </span>
                     {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
                   </button>
                 );
               })}
             </div>
-            {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
             <div className="wiz-actions">
+              {message && (
+                <p className={`wiz-message ${messageOk ? 'success' : 'error'}`} role="alert">
+                  {message}
+                </p>
+              )}
               <button onClick={() => go(2)}>{t.wizBack}</button>
               <button className="primary" disabled={busy} onClick={() => void saveDefault()}>
                 {t.wizSaveContinue}
@@ -3848,8 +3951,12 @@ function SetupWizard({
                 </label>
               </>
             )}
-            {message && <p className="error">{message}</p>}
             <div className="wiz-actions">
+              {message && (
+                <p className="wiz-message error" role="alert">
+                  {message}
+                </p>
+              )}
               <button onClick={() => go(3)}>{t.wizBack}</button>
               <button
                 className="primary"

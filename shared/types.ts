@@ -24,6 +24,8 @@ export interface Employee {
   managerId: string | null;
   isLead: boolean;
   defaultModelId: string;
+  /** Specific model within the default brain (e.g. a Grok variant via Cursor); passed as --model. */
+  modelName?: string;
   allowedModelIds: string[];
   fallbackModelIds: string[];
   /** Working directory for CLI adapters; must be inside the workspace allowlist. */

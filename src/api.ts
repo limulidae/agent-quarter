@@ -125,6 +125,15 @@ export async function fetchSetupStatus(): Promise<SetupStatus> {
   return (await res.json()) as SetupStatus;
 }
 
+export interface CliAccountInfo {
+  signedIn?: boolean;
+  email?: string;
+  plan?: string;
+  loginExpiresAt?: string;
+  quota?: { label: string; remainingPercent?: number; resetsAt?: string }[];
+  providers?: string[];
+}
+
 export interface ServiceInfo {
   id: string;
   status:
@@ -137,6 +146,8 @@ export interface ServiceInfo {
   baseUrl?: string;
   isDefaultBrain: boolean;
   internal?: boolean;
+  account?: CliAccountInfo;
+  availableModels?: { id: string; label: string }[];
 }
 
 export interface ScheduleInfo {

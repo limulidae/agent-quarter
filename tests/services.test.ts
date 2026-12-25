@@ -284,3 +284,157 @@ test('first real service becomes default brain, demo employees move onto it', as
   const next = await connectService(store, config, { id: 'cursor' });
   assert.equal(next.defaultBrainModelId, 'svc-claude-code');
 });
+
+import {
+  parseAgyLogin,
+  parseAgyUsage,
+  parseClaudeAuth,
+  parseCursorAccount,
+  parseModelList,
+  parseOpencodeAuth,
+} from '../server/services.js';
+import { resolveCandidates } from '../server/routing.js';
+
+test('CLI account parsers: signed in, signed out, malformed', () => {
+  const claude = parseClaudeAuth(
+    JSON.stringify({
+      loggedIn: true,
+      email: 'a@example.com',
+      subscriptionType: 'max',
+      planTier: 'max_5x',
+      loginExpiresAt: '2027-01-19T00:00:00Z',
+    }),
+  );
+  assert.equal(claude?.signedIn, true);
+  assert.equal(claude?.email, 'a@example.com');
+  assert.equal(claude?.plan, 'Max 5x');
+  assert.equal(parseClaudeAuth('{"loggedIn":false}')?.signedIn, false);
+  assert.equal(parseClaudeAuth('1.2.3 (fake)'), undefined);
+
+  const cursor = parseCursorAccount(
+    JSON.stringify({ isAuthenticated: true, userInfo: { email: 'b@example.com' } }),
+    JSON.stringify({ subscriptionTier: 'Pro', userEmail: 'b@example.com' }),
+  );
+  assert.deepEqual(cursor, { signedIn: true, email: 'b@example.com', plan: 'Pro' });
+  assert.equal(parseCursorAccount('{"isAuthenticated":false}')?.signedIn, false);
+  assert.equal(parseCursorAccount('garbage'), undefined);
+
+  assert.equal(parseAgyLogin('Signed in as c@example.com (Google OAuth).', 0)?.email, 'c@example.com');
+  assert.equal(parseAgyLogin('not signed in', 1)?.signedIn, false);
+  assert.equal(parseAgyLogin('???', null), undefined);
+  // Exit 0 with no signed-in evidence (stub/version banner) is unknown,
+  // never verified — this exact shape used to mark Antigravity verified.
+  assert.equal(parseAgyLogin('1.2.3 (fake)', 0), undefined);
+
+  const quota = parseAgyUsage(
+    JSON.stringify({
+      command: {
+        data: {
+          groups: [
+            {
+              name: 'Gemini Models',
+              buckets: [
+                {
+                  name: 'Weekly Limit Remaining',
+                  remaining_fraction: 0.85,
+                  reset_time: '2026-12-27T03:00:13Z',
+                },
+                { name: 'Five Hour', disabled: true, remaining_fraction: 1 },
+              ],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  assert.equal(quota?.length, 1);
+  assert.equal(quota?.[0].remainingPercent, 85);
+
+  const oc = parseOpencodeAuth('Credentials\nℹ Anthropic (oauth)\nℹ OpenAI (api)\n2 credentials\n');
+  assert.equal(oc?.signedIn, true);
+  assert.deepEqual(oc?.providers, ['Anthropic', 'OpenAI']);
+  assert.equal(parseOpencodeAuth('0 credentials')?.signedIn, false);
+  assert.equal(parseOpencodeAuth('1.2.3'), undefined);
+});
+
+test('model list parser: cursor and agy formats, dedupe', () => {
+  const cursor = parseModelList(
+    'Available models\n\nauto - Auto (current, default)\ncursor-grok-4.5-high - Grok 4.5\ngpt-5.3-codex - Codex 5.3\ncursor-grok-4.5-high - Grok 4.5\n',
+  );
+  assert.deepEqual(
+    cursor.map((m) => m.id),
+    ['auto', 'cursor-grok-4.5-high', 'gpt-5.3-codex'],
+  );
+  const agy = parseModelList('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\n');
+  assert.deepEqual(agy, [{ id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' }]);
+});
+
+test('auth probe proving sign-in verifies a joined CLI; signed-out demotes', async () => {
+  const { store, config, binDir } = makeWorld();
+  mkdirSync(binDir, { recursive: true });
+  const path = join(binDir, 'claude');
+  writeFileSync(
+    path,
+    '#!/bin/sh\nif [ "$1" = "auth" ]; then echo \'{"loggedIn":true,"email":"a@example.com","planTier":"max_5x"}\'; else echo "2.0 (fake)"; fi\n',
+  );
+  chmodSync(path, 0o755);
+  config.adapters = { 'claude-code': { command: path, args: [], timeoutMs: 1000 } };
+  let report = await serviceStatuses(config, store.state);
+  let claude = report.services.find((s) => s.id === 'claude-code')!;
+  assert.equal(claude.status, 'installed');
+  assert.equal(claude.account?.email, 'a@example.com');
+  report = await connectService(store, config, { id: 'claude-code' });
+  claude = report.services.find((s) => s.id === 'claude-code')!;
+  assert.equal(claude.status, 'verified');
+  assert.equal(claude.account?.plan, 'Max 5x');
+  const tested = await testService(config, { id: 'claude-code' });
+  assert.equal(tested.ok, true);
+  assert.match(tested.message, /signed in as a@example\.com \(Max 5x\)/);
+});
+
+test('per-employee specific model rides the default brain only', () => {
+  const employee = {
+    id: 'e1',
+    name: 'E',
+    title: 'T',
+    departmentId: 'd1',
+    managerId: null,
+    isLead: false,
+    defaultModelId: 'svc-cursor',
+    modelName: 'cursor-grok-4.5-high',
+    allowedModelIds: ['svc-cursor', 'svc-claude-code'],
+    fallbackModelIds: ['svc-claude-code'],
+    workspace: '',
+    status: 'idle' as const,
+    currentTaskId: null,
+    color: '#000',
+  };
+  const dept = {
+    id: 'd1',
+    name: 'D',
+    floor: 1,
+    color: '#000',
+    description: '',
+    confidentialOnlyInternal: false,
+    allowedAdapters: [],
+  };
+  const models = [
+    { id: 'svc-cursor', name: 'Cursor', adapter: 'cursor' as const, model: '', internal: false },
+    {
+      id: 'svc-claude-code',
+      name: 'Claude Code',
+      adapter: 'claude-code' as const,
+      model: '',
+      internal: false,
+    },
+  ];
+  const { candidates, error } = resolveCandidates(
+    employee,
+    dept,
+    { confidential: false, modelOverrideId: null },
+    models,
+  );
+  assert.equal(error, null);
+  assert.equal(candidates[0].model, 'cursor-grok-4.5-high');
+  assert.equal(candidates[1].model, '');
+});

@@ -305,6 +305,7 @@ app.patch('/api/employees/:id', async (req, reply) => {
     'departmentId',
     'managerId',
     'defaultModelId',
+    'modelName',
     'workspace',
     'isLead',
     'color',
@@ -360,6 +361,7 @@ app.post('/api/employees', async (req, reply) => {
     managerId: body.managerId ?? null,
     isLead: body.isLead ?? false,
     defaultModelId,
+    modelName: body.modelName?.trim() || undefined,
     allowedModelIds,
     // No implicit mock fallback: a failed real run must fail visibly.
     fallbackModelIds: (body.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),

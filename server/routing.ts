@@ -81,7 +81,14 @@ export function resolveCandidates(
 
   const ordered = [employee.defaultModelId, ...employee.fallbackModelIds]
     .map((id) => byId.get(id))
-    .filter((m): m is ModelConfig => !!m);
+    .filter((m): m is ModelConfig => !!m)
+    // Per-employee specific model (e.g. Grok via Cursor): clone the
+    // default brain with that model name; fallbacks keep their own.
+    .map((m, i) =>
+      i === 0 && employee.modelName?.trim()
+        ? { ...m, model: employee.modelName.trim(), name: `${m.name} · ${employee.modelName.trim()}` }
+        : m,
+    );
   const candidates = ordered.filter((m) => !violation(m));
   if (candidates.length === 0) {
     const first = ordered[0];
