@@ -6,6 +6,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Scalable AI service picker.** The AI service tab now shows only the
+  services you joined, plus a "+ Add AI service" button. The picker is a
+  searchable, category-filtered (Subscriptions / API keys / My own
+  endpoint / Demo), paginated catalog designed for 100+ connectors —
+  popular first, aliases searchable ("gpt", "ollama", zh nicknames),
+  Esc to close. Empty state suggests three popular services instead of
+  listing everything. The setup wizard reuses the same search/categories.
+- **Wild GUI:** cinematic glassmorphism panels with gradient accents,
+  dark/light toggle (follows your system first), Cmd/Ctrl+K command
+  palette to jump to any employee/task/service/page, spring
+  micro-interactions with `prefers-reduced-motion` respected, drifting
+  golden dust and smooth cinematic camera dollies between floors in the
+  3D office, and a one-click **Share snapshot** button that downloads a
+  PNG of your building to post anywhere.
+- Joining your first real AI service now makes it the default brain and
+  moves demo-brain employees onto it automatically.
+
 ### Fixed
 
 - **Service status never claims "connected" without proof.** Adding a

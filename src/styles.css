@@ -2485,3 +2485,470 @@ button.floor-card {
   width: 20px;
   margin: 0;
 }
+
+/* ================================================================== */
+/* Wild layer: cinematic glass, gradients, dark mode, micro-motion     */
+/* ================================================================== */
+:root {
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-line: rgba(255, 255, 255, 0.65);
+  --shadow-soft: 0 18px 44px -22px rgba(38, 64, 34, 0.45);
+  --grad-accent: linear-gradient(120deg, #4f772d, #90a955 55%, #d9a441);
+  --spring: cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+html[data-theme='dark'] {
+  --ink: #eef3e6;
+  --muted: #a9b8a0;
+  --paper: #10160f;
+  --card: #1b2419;
+  --line: #33402f;
+  --accent: #8fbf5f;
+  --accent-dark: #cfe6b4;
+  --glass: rgba(24, 34, 22, 0.72);
+  --glass-line: rgba(180, 220, 160, 0.18);
+  --shadow-soft: 0 18px 44px -20px rgba(0, 0, 0, 0.8);
+  color-scheme: dark;
+}
+html[data-theme='dark'] body {
+  background:
+    radial-gradient(1100px 560px at 85% -10%, rgba(90, 140, 60, 0.28) 0%, transparent 60%),
+    radial-gradient(900px 520px at -10% 0%, rgba(217, 164, 65, 0.16) 0%, transparent 55%),
+    radial-gradient(800px 600px at 50% 115%, rgba(60, 110, 160, 0.18) 0%, transparent 60%), var(--paper);
+}
+body {
+  background:
+    radial-gradient(1100px 560px at 85% -10%, #dff0c8 0%, transparent 60%),
+    radial-gradient(900px 520px at -10% 0%, #fdeecb 0%, transparent 55%),
+    radial-gradient(800px 600px at 50% 115%, #d8ecf5 0%, transparent 60%), var(--paper);
+  background-attachment: fixed;
+}
+.topbar {
+  position: sticky;
+  top: 10px;
+  z-index: 60;
+  background: var(--glass);
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid var(--glass-line);
+  border-radius: 22px;
+  padding: 10px 16px;
+  box-shadow: var(--shadow-soft);
+}
+.brand-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--grad-accent);
+  font-size: 24px;
+  box-shadow: 0 10px 24px -10px rgba(79, 119, 45, 0.8);
+}
+header h1 {
+  background: var(--grad-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+nav button {
+  transition: all 0.18s var(--spring);
+}
+nav button.active {
+  background: var(--grad-accent);
+  color: #fff;
+  transform: translateY(-1px) scale(1.03);
+  box-shadow: 0 10px 22px -10px rgba(79, 119, 45, 0.9);
+}
+.panel,
+.card,
+.tile,
+.wiz-card,
+.drawer,
+.theme-studio {
+  background: var(--glass);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid var(--glass-line);
+  box-shadow: var(--shadow-soft);
+}
+.tile,
+.floor-card,
+.dept-chip,
+.svc-suggestion {
+  transition:
+    transform 0.2s var(--spring),
+    box-shadow 0.2s ease,
+    border-color 0.2s ease;
+}
+.tile:hover,
+.dept-chip:hover,
+.svc-suggestion:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 22px 40px -22px rgba(38, 64, 34, 0.55);
+}
+button.floor-card.active {
+  background: var(--grad-accent);
+}
+.office3d {
+  border-radius: 26px;
+  border: 1px solid var(--glass-line);
+  box-shadow:
+    0 34px 70px -30px rgba(30, 55, 28, 0.55),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  overflow: hidden;
+}
+.pill.done {
+  position: relative;
+}
+@keyframes aq-pulse-dot {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(88, 160, 92, 0.55);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(88, 160, 92, 0);
+  }
+}
+.dept-dot {
+  animation: aq-pulse-dot 2.6s ease-in-out infinite;
+}
+@keyframes aq-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+main,
+.svc-picker,
+.palette-card {
+  animation: aq-rise 0.45s var(--spring) both;
+}
+input,
+select,
+textarea {
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 3px solid rgba(144, 169, 85, 0.55);
+  outline-offset: 2px;
+}
+html[data-theme='dark'] .hint,
+html[data-theme='dark'] .tile-meta,
+html[data-theme='dark'] .floor-card-meta {
+  color: var(--muted);
+}
+html[data-theme='dark'] button {
+  background: var(--card);
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-theme='dark'] button.primary,
+html[data-theme='dark'] nav button.active {
+  background: var(--grad-accent);
+  color: #16210f;
+  border-color: transparent;
+}
+html[data-theme='dark'] .subs-steps li,
+html[data-theme='dark'] .wiz-service,
+html[data-theme='dark'] .search-results {
+  background: var(--card);
+  border-color: var(--line);
+  color: var(--ink);
+}
+html[data-theme='dark'] .banner {
+  background: #2c2a1c;
+  border-color: #57512f;
+  color: var(--ink);
+}
+
+/* Service picker + empty state */
+.svc-add-btn {
+  font-weight: 800;
+  padding: 10px 20px;
+}
+.svc-picker-overlay,
+.palette-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(20, 32, 18, 0.45);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: start center;
+  padding: 6dvh 16px 16px;
+  overflow: auto;
+}
+.svc-picker,
+.palette-card {
+  width: min(720px, 100%);
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid var(--glass-line);
+  border-radius: 24px;
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.55);
+  padding: 22px;
+}
+.svc-picker-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+}
+.svc-picker-head h2 {
+  margin: 0;
+  font-size: 26px;
+}
+.svc-search {
+  width: 100%;
+  font-size: 17px;
+  padding: 13px 18px;
+  border-radius: 999px;
+  margin: 14px 0 10px;
+}
+.svc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.chip.active {
+  background: var(--grad-accent);
+  color: #fff;
+  border-color: transparent;
+  font-weight: 700;
+}
+.svc-rows {
+  display: grid;
+  gap: 8px;
+  max-height: 52dvh;
+  overflow: auto;
+  padding-right: 4px;
+}
+.svc-row {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 14px;
+  background: var(--card);
+  transition:
+    transform 0.18s var(--spring),
+    border-color 0.18s ease;
+}
+.svc-row:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+}
+.svc-row-main {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.svc-row-text {
+  flex: 1;
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.svc-row-desc {
+  color: var(--muted);
+  font-size: 13.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svc-row-how {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-dark);
+}
+html[data-theme='dark'] .svc-row-how {
+  color: var(--accent);
+}
+.svc-popular {
+  margin-left: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+  background: var(--grad-accent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  vertical-align: 2px;
+}
+.svc-added {
+  font-weight: 800;
+  color: var(--accent-dark);
+  white-space: nowrap;
+}
+html[data-theme='dark'] .svc-added {
+  color: var(--accent);
+}
+.svc-showing {
+  text-align: center;
+  margin: 12px 0 0;
+}
+.svc-empty {
+  text-align: center;
+  padding: 34px 20px 10px;
+}
+.svc-empty-art {
+  font-size: 54px;
+  animation: aq-float 3.2s ease-in-out infinite;
+}
+@keyframes aq-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(-2deg);
+  }
+  50% {
+    transform: translateY(-9px) rotate(2deg);
+  }
+}
+.svc-suggestions {
+  display: grid;
+  gap: 10px;
+  max-width: 560px;
+  margin: 18px auto 0;
+  text-align: left;
+}
+.svc-suggestion {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  border-radius: 18px;
+  padding: 15px 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  text-align: left;
+}
+.svc-suggestion-text {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.svc-suggestion-text span {
+  color: var(--muted);
+  font-size: 13.5px;
+}
+.svc-suggestion-add {
+  font-weight: 800;
+  color: var(--accent-dark);
+  white-space: nowrap;
+}
+html[data-theme='dark'] .svc-suggestion-add {
+  color: var(--accent);
+}
+.svc-joined-search {
+  max-width: 420px;
+}
+
+/* Command palette */
+.palette-card {
+  padding: 14px;
+}
+.palette-input {
+  width: 100%;
+  font-size: 18px;
+  padding: 14px 18px;
+  border-radius: 16px;
+}
+.palette-list {
+  display: grid;
+  gap: 2px;
+  margin-top: 10px;
+  max-height: 50dvh;
+  overflow: auto;
+}
+.palette-item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  border: none;
+  background: transparent;
+  border-radius: 12px;
+  padding: 11px 14px;
+  width: 100%;
+}
+.palette-item.active {
+  background: var(--grad-accent);
+  color: #fff;
+}
+.palette-kind {
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  opacity: 0.75;
+  min-width: 74px;
+}
+.palette-item small {
+  opacity: 0.8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header-side {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Hero + dark/mobile fixes from screenshot review */
+header.topbar {
+  background: var(--glass);
+  border: 1px solid var(--glass-line);
+}
+.empty-state {
+  background:
+    radial-gradient(420px 200px at 50% 0%, rgba(217, 164, 65, 0.18), transparent 70%),
+    radial-gradient(520px 240px at 50% 115%, rgba(88, 160, 92, 0.2), transparent 70%), var(--glass);
+}
+.empty-icon {
+  display: inline-block;
+  animation: aq-float 3.4s ease-in-out infinite;
+}
+@media (max-width: 760px) {
+  .header-side .ghost:first-of-type {
+    display: none; /* Cmd+K palette needs a keyboard */
+  }
+  header.topbar {
+    top: 6px;
+    padding: 8px 10px;
+  }
+  .brand-text p {
+    display: none;
+  }
+}
+html[data-theme='dark'] .pill {
+  background: #2a3626;
+  color: var(--ink);
+  border-color: var(--line);
+}
+html[data-theme='dark'] .pill.done {
+  background: #2f4a26;
+  color: #cfe6b4;
+}
+@media (max-width: 760px) {
+  .palette-btn {
+    display: none;
+  }
+}

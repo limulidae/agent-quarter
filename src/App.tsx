@@ -44,8 +44,8 @@ import {
 } from './api';
 import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 import Office3D from './Office3D';
-import { SubscriptionsPanel, groupBrains, statusText, useServices } from './Services';
-import { SERVICES, type ServiceId } from '../shared/services';
+import { SubscriptionsPanel, categoryLabel, groupBrains, statusText, useServices } from './Services';
+import { SERVICES, filterCatalog, type ServiceCategory, type ServiceId } from '../shared/services';
 import {
   DEFAULT_THEME,
   THEME_PRESETS,
@@ -95,6 +95,26 @@ export default function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [notice, setNotice] = useState('');
+  const [dark, setDark] = useState<boolean>(() => {
+    const saved = localStorage.getItem('aq-dark');
+    if (saved !== null) return saved === '1';
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  });
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    localStorage.setItem('aq-dark', dark ? '1' : '0');
+  }, [dark]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
   const refreshSetup = useCallback(async () => {
     try {
       const status = await fetchSetupStatus();
@@ -213,6 +233,12 @@ export default function App() {
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
             </span>
+            <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>
+              {t.paletteOpen}
+            </button>
+            <button type="button" className="ghost" aria-pressed={dark} onClick={() => setDark(!dark)}>
+              {dark ? t.themeToggleLight : t.themeToggleDark}
+            </button>
             <select
               aria-label="Language"
               value={locale}
@@ -318,6 +344,13 @@ export default function App() {
                 <button type="button" className="ghost theme-open" onClick={() => setThemeOpen(true)}>
                   {t.themeStudio}
                 </button>
+                <button
+                  type="button"
+                  className="ghost"
+                  onClick={() => window.dispatchEvent(new CustomEvent('aq-snapshot'))}
+                >
+                  {t.shareSnapshot}
+                </button>
                 <span className="hint">{t.officeHint}</span>
               </div>
               <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
@@ -406,8 +439,145 @@ export default function App() {
           />
         )}
         {tab === 'settings' && <SettingsPanel state={state} onChanged={refresh} />}
+        {paletteOpen && (
+          <CommandPalette
+            state={state}
+            locale={locale}
+            onClose={() => setPaletteOpen(false)}
+            onTab={(next) => {
+              setTab(next);
+              setPaletteOpen(false);
+            }}
+            onEmployee={(employee) => {
+              jumpToEmployee(employee);
+              setPaletteOpen(false);
+            }}
+          />
+        )}
       </div>
     </LocaleContext.Provider>
+  );
+}
+
+function CommandPalette({
+  state,
+  locale,
+  onClose,
+  onTab,
+  onEmployee,
+}: {
+  state: OfficeState;
+  locale: Locale;
+  onClose: () => void;
+  onTab: (tab: Tab) => void;
+  onEmployee: (employee: Employee) => void;
+}) {
+  const t = useT();
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+  const q = query.trim().toLowerCase();
+  const match = (text: string) => !q || text.toLowerCase().includes(q);
+  const items: { kind: string; label: string; detail: string; run: () => void }[] = [
+    ...(
+      [
+        ['office', t.tabOffice],
+        ['org', t.tabOrg],
+        ['tasks', t.tabTasks],
+        ['routines', t.tabRoutines],
+        ['approvals', t.tabApprovals],
+        ['models', t.tabModels],
+        ['settings', t.tabSettings],
+      ] as [Tab, string][]
+    )
+      .filter(([, label]) => match(label))
+      .map(([key, label]) => ({ kind: t.palettePage, label, detail: '', run: () => onTab(key) })),
+    ...state.employees
+      .filter((e) => match(`${e.name} ${e.title}`))
+      .map((e) => ({
+        kind: t.paletteEmployee,
+        label: e.name,
+        detail: e.title,
+        run: () => onEmployee(e),
+      })),
+    ...state.departments
+      .filter((d) => match(d.name))
+      .map((d) => ({
+        kind: t.paletteDept,
+        label: d.name,
+        detail: `${d.floor}F`,
+        run: () => onTab('office'),
+      })),
+    ...state.tasks
+      .filter((task) => match(task.title))
+      .slice(0, 8)
+      .map((task) => ({
+        kind: t.paletteTask,
+        label: task.title,
+        detail: taskLabel(t, task.status),
+        run: () => onTab('tasks'),
+      })),
+    ...filterCatalog(SERVICES, query, 'all').map((def) => ({
+      kind: t.paletteService,
+      label: locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name,
+      detail: locale === 'zh-TW' ? def.descZh : def.descEn,
+      run: () => onTab('models'),
+    })),
+  ].slice(0, 14);
+  const runActive = () => items[Math.min(active, items.length - 1)]?.run();
+  return (
+    <div className="palette-overlay" onClick={onClose}>
+      <div
+        className="palette-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.paletteOpen}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <input
+          ref={inputRef}
+          className="palette-input"
+          value={query}
+          placeholder={t.svcPalettePlaceholder}
+          aria-label={t.svcPalettePlaceholder}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') onClose();
+            else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((a) => Math.min(a + 1, items.length - 1));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((a) => Math.max(a - 1, 0));
+            } else if (e.key === 'Enter') runActive();
+          }}
+        />
+        <div className="palette-list" role="listbox">
+          {items.length === 0 && <p className="hint">{t.svcPaletteEmpty}</p>}
+          {items.map((item, i) => (
+            <button
+              key={`${item.kind}-${item.label}-${i}`}
+              type="button"
+              role="option"
+              aria-selected={i === active}
+              className={i === active ? 'palette-item active' : 'palette-item'}
+              onMouseEnter={() => setActive(i)}
+              onClick={item.run}
+            >
+              <span className="palette-kind">{item.kind}</span>
+              <strong>{item.label}</strong>
+              <small>{item.detail}</small>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -2923,6 +3093,8 @@ function SetupWizard({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [messageOk, setMessageOk] = useState(false);
+  const [svcQuery, setSvcQuery] = useState('');
+  const [svcCategory, setSvcCategory] = useState<ServiceCategory | 'all'>('all');
 
   // Pre-tick services already joined / installed.
   useEffect(() => {
@@ -3136,8 +3308,28 @@ function SetupWizard({
           <div className="wiz-body">
             <h2>{t.wizAddTitle}</h2>
             <p className="hint">{t.wizAddBody}</p>
+            <input
+              className="svc-search"
+              type="search"
+              value={svcQuery}
+              placeholder={t.svcSearchPlaceholder}
+              aria-label={t.svcSearchPlaceholder}
+              onChange={(e) => setSvcQuery(e.target.value)}
+            />
+            <div className="svc-chips">
+              {(['all', 'subscription', 'api', 'own', 'demo'] as (ServiceCategory | 'all')[]).map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={svcCategory === cat ? 'chip active' : 'chip'}
+                  onClick={() => setSvcCategory(cat)}
+                >
+                  {categoryLabel(t, cat)}
+                </button>
+              ))}
+            </div>
             <div className="wiz-services">
-              {SERVICES.map((def) => {
+              {filterCatalog(SERVICES, svcQuery, svcCategory).map((def) => {
                 const info = infoFor(def.id);
                 const on = selected.includes(def.id);
                 const f = field(def.id);

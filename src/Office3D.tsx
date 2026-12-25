@@ -1624,6 +1624,9 @@ interface SceneRefs {
   fill: THREE.DirectionalLight;
   elevatorTop: number;
   clouds: THREE.Object3D[];
+  /** Cinematic camera goal; animate loop eases orbit toward it. */
+  camGoal: { distance: number; polar: number; targetY: number } | null;
+  reducedMotion: boolean;
 }
 
 function disposeGroup(group: THREE.Object3D) {
@@ -1690,6 +1693,27 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
 
     const world = new THREE.Group();
     scene.add(world);
+    // Drifting golden dust motes — cinematic air, near-zero cost.
+    const moteCount = 260;
+    const motePos = new Float32Array(moteCount * 3);
+    for (let i = 0; i < moteCount; i++) {
+      motePos[i * 3] = (Math.sin(i * 127.1) * 0.5 + 0.5) * 19 - 9.5;
+      motePos[i * 3 + 1] = (Math.sin(i * 311.7) * 0.5 + 0.5) * 13;
+      motePos[i * 3 + 2] = (Math.sin(i * 74.7) * 0.5 + 0.5) * 11 - 5.5;
+    }
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+    const motes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({
+        color: '#ffe9b8',
+        size: 0.055,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      }),
+    );
+    scene.add(motes);
     const orbit: Orbit = { azimuth: 0.55, polar: 1.06, distance: 26, targetX: 0.95, targetY: 5.6 };
     const placeCamera = () => {
       camera.position.set(
@@ -1714,6 +1738,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       fill,
       elevatorTop: 0,
       clouds: [],
+      camGoal: null,
+      reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
     };
     sceneRef.current = refs;
 
@@ -1747,6 +1773,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       moved += Math.abs(dx) + Math.abs(dy);
+      refs.camGoal = null;
       orbit.azimuth -= dx * 0.005;
       orbit.polar = Math.min(1.32, Math.max(0.42, orbit.polar - dy * 0.004));
       lastX = e.clientX;
@@ -1775,6 +1802,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
+      refs.camGoal = null;
       orbit.distance = Math.min(42, Math.max(8, orbit.distance + e.deltaY * 0.028));
       placeCamera();
     };
@@ -1787,7 +1815,24 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     const clock = new THREE.Clock();
     const animate = () => {
       raf = requestAnimationFrame(animate);
-      const t = clock.getElapsedTime();
+      const t = refs.reducedMotion ? 0 : clock.getElapsedTime();
+      if (refs.camGoal) {
+        const goal = refs.camGoal;
+        const k = refs.reducedMotion ? 1 : 0.045;
+        orbit.distance += (goal.distance - orbit.distance) * k;
+        orbit.polar += (goal.polar - orbit.polar) * k;
+        orbit.targetY += (goal.targetY - orbit.targetY) * k;
+        if (
+          Math.abs(goal.distance - orbit.distance) < 0.01 &&
+          Math.abs(goal.polar - orbit.polar) < 0.001 &&
+          Math.abs(goal.targetY - orbit.targetY) < 0.01
+        ) {
+          refs.camGoal = null;
+        }
+        placeCamera();
+      }
+      motes.rotation.y = t * 0.008;
+      motes.position.y = Math.sin(t * 0.22) * 0.14;
       for (const person of refs.people) {
         const figure = person.userData.person as THREE.Group | undefined;
         const head = person.userData.head as THREE.Group | undefined;
@@ -1867,7 +1912,23 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     };
     animate();
 
+    // One-click share snapshot: render one fresh frame, download PNG.
+    const onSnapshot = () => {
+      renderer.render(scene, camera);
+      renderer.domElement.toBlob((blob) => {
+        if (!blob) return;
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'agent-quarter-office.png';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      }, 'image/png');
+    };
+    window.addEventListener('aq-snapshot', onSnapshot);
+
     return () => {
+      window.removeEventListener('aq-snapshot', onSnapshot);
       cancelAnimationFrame(raf);
       observer.disconnect();
       el.removeEventListener('pointerdown', onDown);
@@ -1897,20 +1958,27 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     const floors = [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b);
     const shownFloors = floor === 'all' ? floors : floors.filter((f) => f === floor);
     if (refs.framedFloor !== floor) {
+      const wasFirstFrame = refs.framedFloor === null;
       refs.framedFloor = floor;
       const floorCount = Math.max(1, floors.length);
       const narrowBoost = refs.aspect < 1.9 ? Math.min(1.5, 1.9 / Math.max(0.6, refs.aspect)) : 1;
-      if (floor === 'all') {
-        const buildingH = (floorCount - 1) * FLOOR_HEIGHT + 3.6;
-        refs.orbit.distance = (floorCount <= 1 ? 15 : floorCount === 2 ? 18.6 : 22.4) * narrowBoost;
-        refs.orbit.polar = 1.14;
-        refs.orbit.targetY = buildingH / 2 - 0.15;
+      const firstFrame = wasFirstFrame;
+      const goal =
+        floor === 'all'
+          ? {
+              distance: (floorCount <= 1 ? 14 : floorCount === 2 ? 17.2 : 20.2) * narrowBoost,
+              polar: 1.09,
+              targetY: ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 - 0.15,
+            }
+          : { distance: 13.4 * narrowBoost, polar: 1.0, targetY: 0.72 };
+      if (firstFrame || refs.reducedMotion) {
+        Object.assign(refs.orbit, goal);
+        refs.camGoal = null;
+        refs.placeCamera();
       } else {
-        refs.orbit.distance = 13.4 * narrowBoost;
-        refs.orbit.polar = 1.0;
-        refs.orbit.targetY = 0.72;
+        // Cinematic dolly between floors instead of a hard cut.
+        refs.camGoal = goal;
       }
-      refs.placeCamera();
     }
     const { world } = refs;
     for (const child of [...world.children]) {

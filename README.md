@@ -34,10 +34,12 @@ Then:
    shows every service as a checklist: Claude Code, Cursor, Antigravity,
    Gemini CLI, OpenCode, API keys (OpenAI, Anthropic, Gemini, OpenRouter),
    your own company's AI server, or **demo mode** to look around first.
-   Tick everything you already pay for; subscriptions connect with one
+   Search or tick everything you already pay for; subscriptions connect with one
    press (no key to paste), API services ask for a pasted key. Then pick
    the **default brain** new employees start with. Later, the **AI
-   service** tab shows the same cards with honest status (verified
+   service** tab shows only the services you joined — press
+   **+ Add AI service** to search the full catalog by name or category
+   (built to stay findable at 100+ connectors) — with honest status (verified
    working / added but not verified yet / test failed / installed but not
    added / program not found — nothing calls itself connected without
    proof), a Test button, and which employees use each service — add or
@@ -65,9 +67,11 @@ can explore safely before spending anything.
 
 ![Agent Quarter 3D office](docs/screenshot.png)
 
-_The real app, captured from a local run — no mockups. Shown: the
-small-business starter team in demo mode, second floor (Marketing,
-Finance & Admin). Pick a bigger template or build your own org chart._
+_The real app, captured from a local run — no mockups. Your whole
+company in one dollhouse building: departments, employees, live status.
+Press **📸 Share snapshot** in the office to download a PNG of your own
+building and post it anywhere. Dark/light toggle and Cmd/Ctrl+K jump
+palette included._
 
 ## For developers
 

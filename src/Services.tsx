@@ -1,5 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
-import { SERVICES, serviceDef, type ServiceDef, type ServiceId } from '../shared/services';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CATALOG_PAGE_SIZE,
+  SERVICES,
+  filterCatalog,
+  popularSuggestions,
+  serviceDef,
+  type ServiceCategory,
+  type ServiceDef,
+  type ServiceId,
+} from '../shared/services';
 import type { ModelConfig, OfficeState } from '../shared/types';
 import { fetchServices, postJson, type ServiceInfo, type ServicesReport } from './api';
 import type { Locale, Messages } from './i18n';
@@ -153,7 +162,6 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
         </span>
       </div>
       <p className="tile-meta">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
-      <p className="tile-meta svc-how">{locale === 'zh-TW' ? def.howZh : def.howEn}</p>
       {info?.version && <p className="tile-meta">{info.version}</p>}
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
       {def.outwardNeedsSetup && <p className="tile-meta">⚠️ {t.svcOutwardNote}</p>}
@@ -271,6 +279,287 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
   );
 }
 
+const CATEGORIES: (ServiceCategory | 'all')[] = ['all', 'subscription', 'api', 'own', 'demo'];
+
+export function categoryLabel(t: Messages, category: ServiceCategory | 'all'): string {
+  switch (category) {
+    case 'subscription':
+      return t.svcCatSubscription;
+    case 'api':
+      return t.svcCatApi;
+    case 'own':
+      return t.svcCatOwn;
+    case 'demo':
+      return t.svcCatDemo;
+    default:
+      return t.svcCatAll;
+  }
+}
+
+function PickerRow({
+  def,
+  info,
+  t,
+  locale,
+  expanded,
+  onExpand,
+  onReport,
+  onChanged,
+}: {
+  def: ServiceDef;
+  info: ServiceInfo | undefined;
+  t: Messages;
+  locale: Locale;
+  expanded: boolean;
+  onExpand: () => void;
+  onReport: (report: ServicesReport) => void;
+  onChanged: () => Promise<void>;
+}) {
+  const [apiKey, setApiKey] = useState('');
+  const [baseUrl, setBaseUrl] = useState(info?.baseUrl ?? def.baseUrl ?? '');
+  const [model, setModel] = useState(info?.model ?? def.defaultModel ?? '');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [messageOk, setMessageOk] = useState(false);
+  const joined = isJoinedStatus(info?.status) || info?.status === 'demo';
+  const payload = () => ({
+    id: def.id,
+    ...(def.kind === 'api' ? { apiKey: apiKey.trim(), baseUrl: baseUrl.trim(), model: model.trim() } : {}),
+  });
+  const connect = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      onReport(await postJson<ServicesReport>('/api/services/connect', payload()));
+      await onChanged();
+      setApiKey('');
+    } catch (err) {
+      setMessageOk(false);
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const test = async () => {
+    setBusy(true);
+    setMessage('');
+    try {
+      const res = await postJson<{ ok: boolean; message: string }>('/api/services/test', payload());
+      setMessageOk(res.ok);
+      setMessage(res.message);
+    } catch (err) {
+      setMessageOk(false);
+      setMessage(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className={`svc-row${joined ? ' svc-on' : ''}`}>
+      <div className="svc-row-main">
+        <span className="svc-icon" aria-hidden>
+          {def.icon}
+        </span>
+        <div className="svc-row-text">
+          <strong>
+            {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
+            {def.popularRank <= 3 && <span className="svc-popular">{t.svcPopular}</span>}
+          </strong>
+          <span className="svc-row-desc">{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
+          <span className="svc-row-how">{locale === 'zh-TW' ? def.howZh : def.howEn}</span>
+        </div>
+        <span className={`pill ${info?.status === 'verified' ? 'done' : joined ? 'awaiting_approval' : ''}`}>
+          {statusText(t, info, def)}
+        </span>
+        {joined ? (
+          <span className="svc-added">{t.svcAdded}</span>
+        ) : def.kind === 'api' ? (
+          <button
+            type="button"
+            className="primary"
+            disabled={busy}
+            onClick={onExpand}
+            aria-expanded={expanded}
+          >
+            {t.svcConnect}
+          </button>
+        ) : (
+          <button type="button" className="primary" disabled={busy} onClick={() => void connect()}>
+            {t.svcConnect}
+          </button>
+        )}
+      </div>
+      {expanded && !joined && def.kind === 'api' && (
+        <div className="svc-form svc-row-form">
+          <label>
+            {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
+            <input
+              type="password"
+              autoComplete="off"
+              value={apiKey}
+              onChange={(e) => setApiKey(e.target.value)}
+              placeholder={info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder}
+            />
+          </label>
+          {def.keyUrl && (
+            <p className="hint">
+              <a href={def.keyUrl} target="_blank" rel="noreferrer">
+                {t.wizKeyWhere}
+              </a>{' '}
+              {t.wizKeyPrivacy}
+            </p>
+          )}
+          {def.id === 'custom' && (
+            <label>
+              {t.svcAddressLabel}
+              <input
+                value={baseUrl}
+                onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="http://localhost:11434/v1"
+              />
+            </label>
+          )}
+          <label>
+            {t.svcModelLabel}
+            <input value={model} onChange={(e) => setModel(e.target.value)} list={`pick-models-${def.id}`} />
+            <datalist id={`pick-models-${def.id}`}>
+              {(def.modelSuggestions ?? []).filter(Boolean).map((m) => (
+                <option key={m} value={m} />
+              ))}
+            </datalist>
+          </label>
+          <div className="tile-actions svc-actions">
+            <button type="button" disabled={busy} onClick={() => void test()}>
+              {busy ? t.svcTesting : t.svcTest}
+            </button>
+            <button type="button" className="primary" disabled={busy} onClick={() => void connect()}>
+              {t.svcConnect}
+            </button>
+          </div>
+        </div>
+      )}
+      {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
+    </div>
+  );
+}
+
+/**
+ * Add-service picker: search + categories + paginated compact rows.
+ * Built for a catalog of 100+ connectors — the page itself never lists
+ * unjoined services.
+ */
+export function ServicePicker({
+  report,
+  t,
+  locale,
+  initialId,
+  onClose,
+  onReport,
+  onChanged,
+}: {
+  report: ServicesReport | null;
+  t: Messages;
+  locale: Locale;
+  initialId?: ServiceId | null;
+  onClose: () => void;
+  onReport: (report: ServicesReport) => void;
+  onChanged: () => Promise<void>;
+}) {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<ServiceCategory | 'all'>('all');
+  const [visible, setVisible] = useState(CATALOG_PAGE_SIZE);
+  const [expandedId, setExpandedId] = useState<string | null>(initialId ?? null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const byId = new Map((report?.services ?? []).map((s) => [s.id, s]));
+  const results = useMemo(() => filterCatalog(SERVICES, query, category), [query, category]);
+
+  useEffect(() => {
+    searchRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  return (
+    <div className="svc-picker-overlay" onClick={onClose}>
+      <div
+        className="svc-picker"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t.svcPickerTitle}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="svc-picker-head">
+          <div>
+            <h2>{t.svcPickerTitle}</h2>
+            <p className="hint">{t.svcPickerHint}</p>
+          </div>
+          <button type="button" className="ghost" onClick={onClose} aria-label={t.close}>
+            ✕
+          </button>
+        </div>
+        <input
+          ref={searchRef}
+          className="svc-search"
+          type="search"
+          value={query}
+          placeholder={t.svcSearchPlaceholder}
+          aria-label={t.svcSearchPlaceholder}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setVisible(CATALOG_PAGE_SIZE);
+          }}
+        />
+        <div className="svc-chips" role="tablist" aria-label={t.svcPickerTitle}>
+          {CATEGORIES.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              role="tab"
+              aria-selected={category === cat}
+              className={category === cat ? 'chip active' : 'chip'}
+              onClick={() => {
+                setCategory(cat);
+                setVisible(CATALOG_PAGE_SIZE);
+              }}
+            >
+              {categoryLabel(t, cat)}
+            </button>
+          ))}
+        </div>
+        <div className="svc-rows">
+          {results.length === 0 && <p className="hint svc-nomatch">{t.svcNoMatch}</p>}
+          {results.slice(0, visible).map((def) => (
+            <PickerRow
+              key={def.id}
+              def={def}
+              info={byId.get(def.id)}
+              t={t}
+              locale={locale}
+              expanded={expandedId === def.id}
+              onExpand={() => setExpandedId(expandedId === def.id ? null : def.id)}
+              onReport={onReport}
+              onChanged={onChanged}
+            />
+          ))}
+          {results.length > visible && (
+            <button
+              type="button"
+              className="ghost svc-more"
+              onClick={() => setVisible(visible + CATALOG_PAGE_SIZE)}
+            >
+              {t.svcShowMore(Math.min(CATALOG_PAGE_SIZE, results.length - visible))}
+            </button>
+          )}
+        </div>
+        <p className="hint svc-showing">{t.svcShowing(Math.min(visible, results.length), results.length)}</p>
+      </div>
+    </div>
+  );
+}
+
 export function SubscriptionsPanel({
   state,
   t,
@@ -285,54 +574,127 @@ export function SubscriptionsPanel({
   onSetupChanged: () => Promise<void>;
 }) {
   const { report, setReport } = useServices();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerInitial, setPickerInitial] = useState<ServiceId | null>(null);
+  const [joinedQuery, setJoinedQuery] = useState('');
   const byId = new Map((report?.services ?? []).map((s) => [s.id, s]));
   const verifiedCount = report?.verifiedCount ?? 0;
   const joinedCount = report?.joinedCount ?? 0;
-  const anyJoined = joinedCount > 0 || byId.get('demo')?.status === 'demo';
+  const joinedDefs = SERVICES.filter(
+    (def) => isJoinedStatus(byId.get(def.id)?.status) || byId.get(def.id)?.status === 'demo',
+  );
+  const anyJoined = joinedDefs.length > 0;
+  const shownJoined = joinedDefs.length > 6 ? filterCatalog(joinedDefs, joinedQuery, 'all') : joinedDefs;
   const afterChange = async () => {
     await onChanged();
     await onSetupChanged();
+  };
+  const openPicker = (initial?: ServiceId) => {
+    setPickerInitial(initial ?? null);
+    setPickerOpen(true);
   };
   return (
     <section className="subs-panel">
       <div className="panel-head">
         <div>
-          <h2>{t.subsTitle}</h2>
+          <h2>{anyJoined ? t.svcJoinedTitle : t.subsTitle}</h2>
           <p className="hint">{t.subsHint}</p>
         </div>
         <span className="toolbar-spacer" />
         <span className={`pill ${verifiedCount > 0 ? 'done' : ''}`}>
           {t.subsCounts(verifiedCount, joinedCount)}
         </span>
+        <button type="button" className="primary svc-add-btn" onClick={() => openPicker()}>
+          {t.svcAddService}
+        </button>
       </div>
       {!anyJoined && (
-        <ol className="subs-steps">
-          <li>
-            <strong>1</strong> {t.subsStep1}
-          </li>
-          <li>
-            <strong>2</strong> {t.subsStep2}
-          </li>
-          <li>
-            <strong>3</strong> {t.subsStep3}
-          </li>
-        </ol>
+        <>
+          <ol className="subs-steps">
+            <li>
+              <strong>1</strong> {t.subsStep1}
+            </li>
+            <li>
+              <strong>2</strong> {t.subsStep2}
+            </li>
+            <li>
+              <strong>3</strong> {t.subsStep3}
+            </li>
+          </ol>
+          <div className="svc-empty">
+            <div className="svc-empty-art" aria-hidden>
+              🧠✨
+            </div>
+            <h3>{t.svcEmptyTitle}</h3>
+            <p className="hint">{t.svcEmptyBody}</p>
+            <div className="svc-suggestions">
+              {popularSuggestions(SERVICES).map((def) => (
+                <button
+                  key={def.id}
+                  type="button"
+                  className="svc-suggestion"
+                  onClick={() => openPicker(def.id)}
+                >
+                  <span className="svc-icon" aria-hidden>
+                    {def.icon}
+                  </span>
+                  <span className="svc-suggestion-text">
+                    <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
+                    <span>{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
+                  </span>
+                  <span className="svc-suggestion-add">{t.svcConnect} →</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
       )}
-      <div className="card-grid svc-grid">
-        {SERVICES.map((def) => (
-          <ServiceCard
-            key={def.id}
-            def={def}
-            info={byId.get(def.id)}
-            state={state}
-            t={t}
-            locale={locale}
-            onReport={setReport}
-            onChanged={afterChange}
-          />
-        ))}
-      </div>
-      <DefaultBrainPicker state={state} report={report} t={t} onReport={setReport} onChanged={afterChange} />
+      {anyJoined && joinedDefs.length > 6 && (
+        <input
+          className="svc-search svc-joined-search"
+          type="search"
+          value={joinedQuery}
+          placeholder={t.svcJoinedSearch}
+          aria-label={t.svcJoinedSearch}
+          onChange={(e) => setJoinedQuery(e.target.value)}
+        />
+      )}
+      {anyJoined && (
+        <div className="card-grid svc-grid">
+          {shownJoined.map((def) => (
+            <ServiceCard
+              key={def.id}
+              def={def}
+              info={byId.get(def.id)}
+              state={state}
+              t={t}
+              locale={locale}
+              onReport={setReport}
+              onChanged={afterChange}
+            />
+          ))}
+        </div>
+      )}
+      {anyJoined && (
+        <DefaultBrainPicker
+          state={state}
+          report={report}
+          t={t}
+          onReport={setReport}
+          onChanged={afterChange}
+        />
+      )}
+      {pickerOpen && (
+        <ServicePicker
+          report={report}
+          t={t}
+          locale={locale}
+          initialId={pickerInitial}
+          onClose={() => setPickerOpen(false)}
+          onReport={setReport}
+          onChanged={afterChange}
+        />
+      )}
     </section>
   );
 }

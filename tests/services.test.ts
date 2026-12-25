@@ -143,8 +143,8 @@ test('default brain: new-employee brain set, demo-brain employees move onto it',
   const { store, config, binDir } = makeWorld();
   config.adapters = { 'claude-code': { command: fakeCli(binDir, 'claude'), args: [], timeoutMs: 1000 } };
   await connectService(store, config, { id: 'claude-code' });
-  const mockBefore = store.state.employees.filter((e) => e.defaultModelId === 'mock').length;
-  assert.ok(mockBefore > 0);
+  // Joining the first real service already moved demo employees onto it.
+  assert.equal(store.state.employees.filter((e) => e.defaultModelId === 'mock').length, 0);
   const report = await setDefaultBrain(store, config, 'svc-claude-code');
   assert.equal(report.defaultBrainModelId, 'svc-claude-code');
   assert.equal(store.state.defaultModelId, 'svc-claude-code');
@@ -267,4 +267,16 @@ test('testing before joining does not join, and does not save the key', async ()
   // Joining with the exact tested key keeps the verification.
   report = await connectService(store, config, { id: 'openai-api', apiKey: FAKE_KEY });
   assert.equal(report.services.find((s) => s.id === 'openai-api')!.status, 'verified');
+});
+
+test('first real service becomes default brain, demo employees move onto it', async () => {
+  const { store, config, binDir } = makeWorld();
+  config.adapters = { 'claude-code': { command: fakeCli(binDir, 'claude'), args: [], timeoutMs: 1000 } };
+  const report = await connectService(store, config, { id: 'claude-code' });
+  assert.equal(report.defaultBrainModelId, 'svc-claude-code');
+  assert.ok(store.state.employees.every((e) => e.defaultModelId !== 'mock'));
+  // A second service does not steal the default.
+  config.adapters.cursor = { command: fakeCli(binDir, 'cursor-agent'), args: [], timeoutMs: 1000 };
+  const next = await connectService(store, config, { id: 'cursor' });
+  assert.equal(next.defaultBrainModelId, 'svc-claude-code');
 });

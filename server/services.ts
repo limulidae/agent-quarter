@@ -391,6 +391,17 @@ export async function connectService(
     writeServicesToConfigFile(config);
   }
   ensureBrainEntry(store.state, def, connection);
+  // First real brain while the default is still pretend demo: make it the
+  // default and move demo employees onto it — joining must just work.
+  const currentDefault = config.defaultBrainModelId ?? store.state.defaultModelId ?? 'mock';
+  if (currentDefault === 'mock') {
+    config.defaultBrainModelId = def.modelId;
+    store.state.defaultModelId = def.modelId;
+    for (const employee of store.state.employees) {
+      if (employee.defaultModelId === 'mock') employee.defaultModelId = def.modelId;
+    }
+    writeServicesToConfigFile(config);
+  }
   store.audit('service.connected', `Added AI service (not yet verified): ${def.name}`);
   store.save();
   return serviceStatuses(config, store.state);

@@ -22,6 +22,9 @@ export type ServiceId =
 
 export type ServiceKind = 'cli' | 'api' | 'demo';
 
+/** Picker category: how the user connects, in plain language. */
+export type ServiceCategory = 'subscription' | 'api' | 'own' | 'demo';
+
 /**
  * Honest service state — never claim more than was proven:
  * - `not-installed`: CLI program not found on this computer.
@@ -41,6 +44,11 @@ export type ServiceStatus =
 export interface ServiceDef {
   id: ServiceId;
   kind: ServiceKind;
+  category: ServiceCategory;
+  /** Extra search words (brand aliases, zh nicknames). */
+  aliases: string[];
+  /** Lower = shown earlier in the picker; popular first. */
+  popularRank: number;
   /** Display name; brand names stay the same in every language. */
   name: string;
   nameZh?: string;
@@ -70,6 +78,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'claude-code',
     kind: 'cli',
+    category: 'subscription',
+    aliases: ['claude', 'anthropic', 'max', 'pro', '克勞德'],
+    popularRank: 1,
     name: 'Claude Code',
     icon: '✳',
     modelId: 'svc-claude-code',
@@ -83,6 +94,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'cursor',
     kind: 'cli',
+    category: 'subscription',
+    aliases: ['cursor', 'composer'],
+    popularRank: 2,
     name: 'Cursor',
     icon: '➤',
     modelId: 'svc-cursor',
@@ -96,6 +110,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'antigravity',
     kind: 'cli',
+    category: 'subscription',
+    aliases: ['antigravity', 'agy', 'google'],
+    popularRank: 3,
     name: 'Antigravity',
     icon: '🛰',
     modelId: 'svc-antigravity',
@@ -110,6 +127,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'gemini-cli',
     kind: 'cli',
+    category: 'subscription',
+    aliases: ['gemini', 'google', 'ai pro'],
+    popularRank: 4,
     name: 'Gemini CLI',
     icon: '✦',
     modelId: 'svc-gemini-cli',
@@ -124,6 +144,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'opencode',
     kind: 'cli',
+    category: 'subscription',
+    aliases: ['opencode', 'open code', 'internal', '公司'],
+    popularRank: 8,
     name: 'OpenCode',
     icon: '⌘',
     modelId: 'svc-opencode',
@@ -138,6 +161,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'openai-api',
     kind: 'api',
+    category: 'api',
+    aliases: ['openai', 'chatgpt', 'gpt'],
+    popularRank: 5,
     name: 'OpenAI API',
     icon: '◎',
     modelId: 'svc-openai-api',
@@ -154,6 +180,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'anthropic-api',
     kind: 'api',
+    category: 'api',
+    aliases: ['anthropic', 'claude', 'api'],
+    popularRank: 6,
     name: 'Anthropic API',
     icon: '✳',
     modelId: 'svc-anthropic-api',
@@ -170,6 +199,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'gemini-api',
     kind: 'api',
+    category: 'api',
+    aliases: ['gemini', 'google', 'ai studio'],
+    popularRank: 7,
     name: 'Google Gemini API',
     icon: '✦',
     modelId: 'svc-gemini-api',
@@ -186,6 +218,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'openrouter',
     kind: 'api',
+    category: 'api',
+    aliases: ['openrouter', 'router', 'many models'],
+    popularRank: 9,
     name: 'OpenRouter',
     icon: '⇄',
     modelId: 'svc-openrouter',
@@ -202,6 +237,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'custom',
     kind: 'api',
+    category: 'own',
+    aliases: ['custom', 'ollama', 'local', 'internal', 'company', '公司', '內部', '自己的'],
+    popularRank: 10,
     name: 'My own AI service',
     nameZh: '我自己的 AI 服務',
     icon: '⌂',
@@ -217,6 +255,9 @@ export const SERVICES: ServiceDef[] = [
   {
     id: 'demo',
     kind: 'demo',
+    category: 'demo',
+    aliases: ['demo', 'pretend', '示範', '假裝'],
+    popularRank: 11,
     name: 'Demo',
     nameZh: '示範模式',
     icon: '🎭',
@@ -242,4 +283,59 @@ export function serviceIdFromSentinel(sentinel: string | undefined): ServiceId |
   if (!sentinel?.startsWith('AQ_SVC_')) return null;
   const found = SERVICES.find((s) => serviceKeySentinel(s.id) === sentinel);
   return found?.id ?? null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Catalog search — designed for 100+ connectors, not just today's 11  */
+/* ------------------------------------------------------------------ */
+
+/** Minimal shape the picker search needs; dummy catalogs can test scale. */
+export interface CatalogEntry {
+  id: string;
+  name: string;
+  nameZh?: string;
+  aliases?: string[];
+  category: ServiceCategory;
+  popularRank?: number;
+}
+
+export const CATALOG_PAGE_SIZE = 30;
+
+const normalize = (value: string): string =>
+  value
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim();
+
+/**
+ * Filter + rank a service catalog. Every search word must match the name,
+ * zh name, id, or an alias (substring, case/diacritic-insensitive).
+ * Popular first, then alphabetical — stable at any catalog size.
+ */
+export function filterCatalog<T extends CatalogEntry>(
+  entries: readonly T[],
+  query: string,
+  category: ServiceCategory | 'all',
+): T[] {
+  const words = normalize(query).split(/\s+/).filter(Boolean);
+  const matched = entries.filter((entry) => {
+    if (category !== 'all' && entry.category !== category) return false;
+    if (words.length === 0) return true;
+    const haystack = normalize(
+      [entry.name, entry.nameZh ?? '', entry.id, ...(entry.aliases ?? [])].join(' '),
+    );
+    return words.every((word) => haystack.includes(word));
+  });
+  return matched.sort((a, b) => {
+    const rank = (a.popularRank ?? 999) - (b.popularRank ?? 999);
+    return rank !== 0 ? rank : a.name.localeCompare(b.name);
+  });
+}
+
+/** The three suggestions shown in the empty state — popular, not everything. */
+export function popularSuggestions<T extends CatalogEntry>(entries: readonly T[], count = 3): T[] {
+  return filterCatalog(entries, '', 'all')
+    .filter((entry) => entry.category !== 'demo')
+    .slice(0, count);
 }

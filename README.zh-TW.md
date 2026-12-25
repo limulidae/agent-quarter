@@ -52,8 +52,10 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 
 ![Agent Quarter 3D 辦公室](docs/screenshot.png)
 
-_正式版實機截圖，非示意圖。圖中是小公司起步團隊的示範模式、二樓
-（行銷、財務與行政）；也可以選更大的模板，或自己打造組織圖。_
+_正式版實機截圖，非示意圖。整間公司在一棟娃娃屋大樓裡：部門、員工、
+即時狀態。辦公室裡按「📸 分享快照」就能下載自己大樓的 PNG 貼到任何
+地方。含深淺色切換與 Cmd/Ctrl+K 快速跳轉。AI 服務頁只顯示已加入的
+服務，按「＋ 加入 AI 服務」搜尋完整目錄（100+ connector 也找得到）。_
 
 ## 給工程師
 
