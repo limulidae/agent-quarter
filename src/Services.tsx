@@ -130,19 +130,27 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
     setApiKey('');
     setOpen(true);
   };
-  const payload = () => ({
-    id: def.id,
-    ...(def.kind === 'api'
-      ? {
-          apiKey: apiKey.trim(),
-          baseUrl: baseUrl.trim(),
-          model: model.trim(),
-          ...(def.id === 'custom' ? { internal } : {}),
-        }
-      : def.id === 'opencode'
-        ? { model: model.trim(), internal }
-        : {}),
-  });
+  const payload = () => {
+    // Closed card (Test without Edit) uses the saved info, not the
+    // pre-load initial state (#46). Internal without an exact model
+    // name is never sent (#43).
+    const effBaseUrl = open ? baseUrl : (info?.baseUrl ?? def.baseUrl ?? '');
+    const effModel = open ? model : (info?.model ?? def.defaultModel ?? '');
+    const effInternal = (open ? internal : Boolean(info?.internal)) && effModel.trim() !== '';
+    return {
+      id: def.id,
+      ...(def.kind === 'api'
+        ? {
+            apiKey: apiKey.trim(),
+            baseUrl: effBaseUrl.trim(),
+            model: effModel.trim(),
+            ...(def.id === 'custom' ? { internal: effInternal } : {}),
+          }
+        : def.id === 'opencode'
+          ? { model: effModel.trim(), internal: effInternal }
+          : {}),
+    };
+  };
   const act = async (fn: () => Promise<ServicesReport>, okMessage?: string) => {
     setBusy(true);
     setMessage('');
@@ -380,10 +388,10 @@ function PickerRow({
           apiKey: apiKey.trim(),
           baseUrl: baseUrl.trim(),
           model: model.trim(),
-          ...(def.id === 'custom' ? { internal } : {}),
+          ...(def.id === 'custom' ? { internal: internal && model.trim() !== '' } : {}),
         }
       : def.id === 'opencode'
-        ? { model: model.trim(), internal }
+        ? { model: model.trim(), internal: internal && model.trim() !== '' }
         : {}),
   });
   const connect = async () => {

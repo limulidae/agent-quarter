@@ -533,7 +533,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-        {wizardOpen && (
+        {wizardOpen && setup && (
           <SetupWizard
             setup={setup}
             hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
@@ -1836,7 +1836,9 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
   const [message, setMessage] = useState('');
   // Next runs come from the server (its time zone is when routines fire).
   const [scheduleInfo, setScheduleInfo] = useState<ScheduleInfo | null>(null);
-  const routinesKey = state.routines.map((r) => `${r.id}:${r.cron}:${r.enabled}`).join('|');
+  const routinesKey = state.routines
+    .map((r) => `${r.id}:${r.cron}:${r.enabled}:${r.lastRunAt ?? ''}`)
+    .join('|');
   useEffect(() => {
     let cancelled = false;
     fetchScheduleInfo()
@@ -3662,6 +3664,13 @@ function SetupWizard({
         });
       }
       if (realSelected.length === 0) {
+        if (
+          (existingInstall || hasCompany || (report?.joinedCount ?? 0) > 0) &&
+          !window.confirm(t.svcDemoConfirm)
+        ) {
+          setBusy(false);
+          return;
+        }
         await postJson('/api/services/connect', { id: 'demo' });
       } else if (infoFor('demo')?.status === 'demo') {
         // Picking real services in the wizard means use them: demo off.
@@ -4114,17 +4123,23 @@ function Swatches({
 function useThemeSaver(onError: (message: string) => void) {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingSave = useRef<OfficeTheme | null>(null);
+  // Serialize saves (#33): a swatch click during a drag flush must not
+  // race a second PATCH that could land out of order.
+  const saveChain = useRef<Promise<void>>(Promise.resolve());
   const flushSave = useCallback(async () => {
     if (saveTimer.current) clearTimeout(saveTimer.current);
     saveTimer.current = null;
     const next = pendingSave.current;
     pendingSave.current = null;
     if (!next) return;
-    try {
-      await patchJson('/api/theme', next);
-    } catch (error) {
-      onError((error as Error).message);
-    }
+    saveChain.current = saveChain.current.then(async () => {
+      try {
+        await patchJson('/api/theme', next);
+      } catch (error) {
+        onError((error as Error).message);
+      }
+    });
+    await saveChain.current;
   }, [onError]);
   useEffect(
     () => () => {

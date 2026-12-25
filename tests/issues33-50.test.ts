@@ -552,3 +552,42 @@ test('#47 connecting a real service while demo is on still promotes brains', asy
   await disconnectService(store, config, 'demo');
   assert.ok(store.state.employees.some((e) => e.defaultModelId === 'svc-openai-api'));
 });
+
+test('#37 Feb 29 schedules exist; malformed steps refused; step offset from minimum', async () => {
+  const {
+    cronHasNextRun: has,
+    isValidCron: valid,
+    cronMatches: matches,
+  } = await import('../shared/schedule.js');
+  assert.equal(has('0 9 29 2 *', new Date('2026-12-25T00:00:00')), true);
+  assert.equal(has('0 9 30 2 *', new Date('2026-12-25T00:00:00')), false);
+  assert.equal(valid('*/2/3 * * * *'), false);
+  // */2 in day-of-month: 1,3,5... (offset from minimum 1)
+  assert.equal(matches('0 9 */2 * *', new Date('2026-12-25T09:00:00')), true);
+  assert.equal(matches('0 9 */2 * *', new Date('2026-12-26T09:00:00')), false);
+});
+
+test('#35 needs_verification task moves with moved employee on department delete', () => {
+  const { store } = makeWorld();
+  const employee = store.state.employees[0];
+  const oldDept = store.state.departments.find((d) => d.id === employee.departmentId)!;
+  const newDept = store.state.departments.find((d) => d.id !== oldDept.id)!;
+  const task = {
+    id: 'task-nv',
+    title: 'NV task',
+    prompt: 'x',
+    employeeId: employee.id,
+    departmentId: oldDept.id,
+    status: 'needs_verification',
+    outward: true,
+    confidential: false,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  } as unknown as Task;
+  store.state.tasks.push(task);
+  employee.departmentId = newDept.id;
+  const result = deleteDepartmentCascade(store.state, oldDept.id, () => undefined);
+  assert.ok(!('error' in result));
+  assert.equal(task.departmentId, newDept.id);
+  assert.equal(task.status, 'needs_verification');
+});

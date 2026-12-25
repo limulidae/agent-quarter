@@ -21,13 +21,17 @@ export interface SchedulePicker {
 
 /** Match one cron field (supports *, numbers, ranges a-b, steps, lists).
  * For day-of-week, 7 means Sunday (0), as in most cron tools (#37). */
-export function cronFieldMatches(field: string, value: number, isDayOfWeek = false): boolean {
+export function cronFieldMatches(field: string, value: number, isDayOfWeek = false, fieldMin = 0): boolean {
   const norm = (n: number) => (isDayOfWeek && n === 7 ? 0 : n);
   return field.split(',').some((part) => {
-    const [range, stepRaw] = part.split('/');
+    const pieces = part.split('/');
+    if (pieces.length > 2) return false;
+    const [range, stepRaw] = pieces;
     const step = stepRaw ? Number(stepRaw) : 1;
     if (!Number.isFinite(step) || step <= 0) return false;
-    if (range === '*') return value % step === 0;
+    // Steps offset from the field minimum (cron semantics): */2 in
+    // day-of-month is 1,3,5... not even days (#37).
+    if (range === '*') return (value - fieldMin) % step === 0;
     if (range.includes('-')) {
       const [lo, hi] = range.split('-').map(Number);
       if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return false;
@@ -46,8 +50,8 @@ export function cronMatches(expr: string, date: Date): boolean {
   return (
     cronFieldMatches(minute, date.getMinutes()) &&
     cronFieldMatches(hour, date.getHours()) &&
-    cronFieldMatches(dom, date.getDate()) &&
-    cronFieldMatches(month, date.getMonth() + 1) &&
+    cronFieldMatches(dom, date.getDate(), false, 1) &&
+    cronFieldMatches(month, date.getMonth() + 1, false, 1) &&
     cronFieldMatches(dow, date.getDay(), true)
   );
 }
@@ -65,7 +69,9 @@ export function isValidCron(expr: string): boolean {
   return fields.every((field, i) => {
     const [lo, hi] = ranges[i];
     return field.split(',').every((part) => {
-      const [range, stepRaw] = part.split('/');
+      const pieces = part.split('/');
+      if (pieces.length > 2) return false;
+      const [range, stepRaw] = pieces;
       if (stepRaw !== undefined && (!/^\d+$/.test(stepRaw) || Number(stepRaw) <= 0)) return false;
       if (range === '*') return true;
       const bounds = range.includes('-') ? range.split('-') : [range];
@@ -106,9 +112,30 @@ export function nextRunAt(expr: string, from: Date = new Date()): Date | null {
   return found;
 }
 
-/** True when the schedule is well-formed AND actually fires within a year. */
+const existenceCache = new Map<string, boolean>();
+
+/** True when the schedule is well-formed AND actually fires. Existence is
+ * checked over ~5 years so Feb 29 schedules are not refused in non-leap
+ * years (#37); the display search in nextRunAt stays 366 days. */
 export function cronHasNextRun(expr: string, from: Date = new Date()): boolean {
-  return isValidCron(expr) && nextRunAt(expr, from) !== null;
+  if (!isValidCron(expr)) return false;
+  if (nextRunAt(expr, from) !== null) return true;
+  const cached = existenceCache.get(expr);
+  if (cached !== undefined) return cached;
+  const probe = new Date(from);
+  probe.setSeconds(0, 0);
+  probe.setMinutes(probe.getMinutes() + 1);
+  let found = false;
+  for (let i = 0; i < 5 * 366 * 24 * 60; i++) {
+    if (cronMatches(expr, probe)) {
+      found = true;
+      break;
+    }
+    probe.setMinutes(probe.getMinutes() + 1);
+  }
+  if (existenceCache.size > 200) existenceCache.clear();
+  existenceCache.set(expr, found);
+  return found;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

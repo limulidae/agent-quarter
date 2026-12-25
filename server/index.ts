@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import fastifyWebsocket from '@fastify/websocket';
-import { findAppRoot, loadConfig } from './config.js';
+import { findAppRoot, isDemoMode, loadConfig } from './config.js';
 import { Store } from './store.js';
 import { createTask, decideApproval, newId, resolveNeedsVerification, retryApproval } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
@@ -38,6 +38,7 @@ import {
   serviceStatuses,
   setDefaultBrain,
   testService,
+  writeServicesToConfigFile,
   type ConnectInput,
 } from './services.js';
 import { SERVICES } from '../shared/services.js';
@@ -329,13 +330,14 @@ app.post('/api/employees', async (req, reply) => {
   if (body.defaultModelId !== undefined && !modelIds.has(body.defaultModelId)) {
     return reply.code(400).send({ error: 'That AI brain does not exist. Choose one from the catalog.' });
   }
+  const configuredDefault =
+    config.defaultBrainModelId && modelIds.has(config.defaultBrainModelId)
+      ? config.defaultBrainModelId
+      : store.state.defaultModelId && modelIds.has(store.state.defaultModelId)
+        ? store.state.defaultModelId
+        : undefined;
   const defaultModelId =
-    body.defaultModelId ??
-    (store.state.defaultModelId && modelIds.has(store.state.defaultModelId)
-      ? store.state.defaultModelId
-      : modelIds.has('mock')
-        ? 'mock'
-        : store.state.models[0]?.id);
+    body.defaultModelId ?? configuredDefault ?? (modelIds.has('mock') ? 'mock' : store.state.models[0]?.id);
   if (!defaultModelId) return reply.code(400).send({ error: 'Add an AI brain first.' });
   const allowedModelIds = (body.allowedModelIds ?? store.state.models.map((m) => m.id)).filter((id) =>
     modelIds.has(id),
@@ -514,6 +516,17 @@ app.post('/api/config/import', async (req, reply) => {
       .code(400)
       .send({ error: `Invalid import: default brain does not exist in the import: ${body.defaultModelId}` });
   }
+  if (body.routines !== undefined && !Array.isArray(body.routines)) {
+    return reply.code(400).send({ error: 'Invalid import: routines must be an array' });
+  }
+  for (const e of body.employees) {
+    if (
+      (e.allowedModelIds !== undefined && !Array.isArray(e.allowedModelIds)) ||
+      (e.fallbackModelIds !== undefined && !Array.isArray(e.fallbackModelIds))
+    ) {
+      return reply.code(400).send({ error: `Invalid import: employee ${e.name} has malformed model lists` });
+    }
+  }
   if (Array.isArray(body.routines)) {
     for (const r of body.routines) {
       if (!importedEmployeeIds.has(r.employeeId)) {
@@ -529,12 +542,10 @@ app.post('/api/config/import', async (req, reply) => {
     }
   }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
+  // Build the whole next org in locals first (#34): nothing is assigned
+  // until every normalization has succeeded.
   const existingModels = new Map(store.state.models.map((m) => [m.id, m]));
-  if (typeof body.companyName === 'string' && body.companyName.trim()) {
-    store.state.companyName = body.companyName.trim();
-  }
-  store.state.departments = body.departments;
-  store.state.employees = body.employees.map((e) => {
+  const nextEmployees = body.employees.map((e) => {
     const allowedModelIds = (e.allowedModelIds ?? []).filter((id) => modelIds.has(id));
     if (!allowedModelIds.includes(e.defaultModelId)) allowedModelIds.push(e.defaultModelId);
     return {
@@ -545,37 +556,49 @@ app.post('/api/config/import', async (req, reply) => {
       fallbackModelIds: (e.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),
     };
   });
-  store.state.models = body.models.map((m) => ({
+  const nextModels = body.models.map((m) => ({
     ...m,
     endpoint: existingModels.get(m.id)?.endpoint ?? '',
     apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
   }));
+  const nextRoutines = Array.isArray(body.routines)
+    ? body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }))
+    : store.state.routines.filter((r) => importedEmployeeIds.has(r.employeeId));
   // Connected services keep their brains even if the import dropped them,
   // and the exported default brain is honoured (#50). Without an exported
-  // default, keep the current one only if it still exists.
-  restoreConnectedServiceBrains(store.state, config);
-  const allModelIds = new Set(store.state.models.map((m) => m.id));
-  for (const e of store.state.employees) {
-    for (const id of allModelIds) {
-      if (id.startsWith('svc-') && !e.allowedModelIds.includes(id)) e.allowedModelIds.push(id);
-    }
-  }
+  // default, keep the current one only if it still exists. The default is
+  // persisted to config too, or a restart would resurrect the old one.
+  const scratch = { ...store.state, employees: nextEmployees, models: nextModels };
+  restoreConnectedServiceBrains(scratch, config);
+  const allModelIds = new Set(scratch.models.map((m) => m.id));
+  let nextDefault = store.state.defaultModelId;
+  let nextConfigDefault = config.defaultBrainModelId;
   if (body.defaultModelId !== undefined) {
-    store.state.defaultModelId = body.defaultModelId ?? undefined;
-    config.defaultBrainModelId = body.defaultModelId ?? undefined;
-  } else if (store.state.defaultModelId && !allModelIds.has(store.state.defaultModelId)) {
-    store.state.defaultModelId = undefined;
-    if (config.defaultBrainModelId && !allModelIds.has(config.defaultBrainModelId)) {
-      config.defaultBrainModelId = undefined;
-    }
-  }
-  if (importedTheme !== undefined) store.state.theme = importedTheme;
-  if (Array.isArray(body.routines)) {
-    store.state.routines = body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }));
+    nextDefault = body.defaultModelId ?? undefined;
+    nextConfigDefault = body.defaultModelId ?? undefined;
   } else {
-    // Routines not carried by the import must not point at gone employees.
-    store.state.routines = store.state.routines.filter((r) => importedEmployeeIds.has(r.employeeId));
+    if (nextDefault && !allModelIds.has(nextDefault)) nextDefault = undefined;
+    if (nextConfigDefault && !allModelIds.has(nextConfigDefault)) nextConfigDefault = undefined;
   }
+  const previousConfigDefault = config.defaultBrainModelId;
+  config.defaultBrainModelId = nextConfigDefault;
+  try {
+    writeServicesToConfigFile(config);
+  } catch (err) {
+    config.defaultBrainModelId = previousConfigDefault;
+    return reply.code(500).send({
+      error: `Import not applied: could not save the default brain (${err instanceof Error ? err.message : 'write failed'})`,
+    });
+  }
+  if (typeof body.companyName === 'string' && body.companyName.trim()) {
+    store.state.companyName = body.companyName.trim();
+  }
+  store.state.departments = body.departments;
+  store.state.employees = scratch.employees;
+  store.state.models = scratch.models;
+  store.state.defaultModelId = nextDefault;
+  if (importedTheme !== undefined) store.state.theme = importedTheme;
+  store.state.routines = nextRoutines;
   store.audit(
     'config.imported',
     `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees`,
@@ -650,6 +673,11 @@ app.delete('/api/models/:id', async (req, reply) => {
   if (store.state.defaultModelId === id || config.defaultBrainModelId === id) {
     return reply.code(400).send({
       error: `"${model.name}" is the default brain for new employees; choose another default brain before deleting it.`,
+    });
+  }
+  if (id === 'mock' && isDemoMode(config)) {
+    return reply.code(400).send({
+      error: `"${model.name}" is the demo brain while demo mode is on; turn demo off before deleting it.`,
     });
   }
   const service = SERVICES.find((svc) => svc.modelId === id && svc.kind !== 'demo');
@@ -740,6 +768,10 @@ app.delete('/api/routines/:id', async (req, reply) => {
 app.post('/api/routines/:id/toggle', async (req, reply) => {
   const routine = store.state.routines.find((r) => r.id === (req.params as { id: string }).id);
   if (!routine) return reply.code(404).send({ error: 'Routine not found' });
+  if (!routine.enabled) {
+    const error = validateRoutine(routine);
+    if (error) return reply.code(400).send({ error: `Cannot turn on: ${error}` });
+  }
   routine.enabled = !routine.enabled;
   store.audit('routine.toggled', `"${routine.name}" ${routine.enabled ? 'enabled' : 'disabled'}`);
   store.save();

@@ -105,9 +105,22 @@ export function deleteDepartmentCascade(
   const employeeById = new Map(state.employees.map((e) => [e.id, e]));
   for (const task of state.tasks) {
     if (task.departmentId !== departmentId || memberIds.has(task.employeeId)) continue;
-    if (task.status !== 'queued' && task.status !== 'awaiting_approval') continue;
+    if (
+      task.status !== 'queued' &&
+      task.status !== 'awaiting_approval' &&
+      task.status !== 'needs_verification'
+    )
+      continue;
     const employee = employeeById.get(task.employeeId);
-    if (!employee) continue;
+    if (!employee) {
+      // Employee record already gone: cancel rather than strand (#35).
+      task.status = 'failed';
+      task.error = `Cancelled: department ${department.name} was deleted and its employee no longer exists.`;
+      task.updatedAt = now;
+      cancelledTasks.push(task.title);
+      audit('task.cancelled', `"${task.title}" cancelled: department ${department.name} deleted`);
+      continue;
+    }
     task.departmentId = employee.departmentId;
     if (department.confidentialOnlyInternal) task.confidential = true;
     task.updatedAt = now;

@@ -145,7 +145,7 @@ export function runTask(store: Store, config: AppConfig, taskId: string): Promis
       if (t && (t.status === 'running' || t.status === 'queued')) {
         // An outward execute phase that already started may have acted:
         // "check first", never plain "failed" inviting a resend (#44).
-        const mayHaveActed = t.outward && t.phase === 'execute' && t.executeAttempted;
+        const mayHaveActed = t.outward && t.executeAttempted;
         t.status = mayHaveActed ? 'needs_verification' : 'failed';
         t.error = mayHaveActed
           ? `Dispatch error after the execute phase started (${String(err instanceof Error ? err.message : err)}). The outward action may already have happened, so it was NOT retried automatically. Check whether it went through before approving or dispatching again.`
