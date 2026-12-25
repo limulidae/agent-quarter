@@ -19,8 +19,10 @@ export interface SchedulePicker {
   cron: string;
 }
 
-/** Match one cron field (supports *, numbers, ranges a-b, steps *\/n, lists a,b). */
-export function cronFieldMatches(field: string, value: number): boolean {
+/** Match one cron field (supports *, numbers, ranges a-b, steps, lists).
+ * For day-of-week, 7 means Sunday (0), as in most cron tools (#37). */
+export function cronFieldMatches(field: string, value: number, isDayOfWeek = false): boolean {
+  const norm = (n: number) => (isDayOfWeek && n === 7 ? 0 : n);
   return field.split(',').some((part) => {
     const [range, stepRaw] = part.split('/');
     const step = stepRaw ? Number(stepRaw) : 1;
@@ -28,9 +30,11 @@ export function cronFieldMatches(field: string, value: number): boolean {
     if (range === '*') return value % step === 0;
     if (range.includes('-')) {
       const [lo, hi] = range.split('-').map(Number);
-      return value >= lo && value <= hi && (value - lo) % step === 0;
+      if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return false;
+      for (let n = lo; n <= hi; n += step) if (norm(n) === value) return true;
+      return false;
     }
-    return Number(range) === value;
+    return norm(Number(range)) === value;
   });
 }
 
@@ -44,7 +48,7 @@ export function cronMatches(expr: string, date: Date): boolean {
     cronFieldMatches(hour, date.getHours()) &&
     cronFieldMatches(dom, date.getDate()) &&
     cronFieldMatches(month, date.getMonth() + 1) &&
-    cronFieldMatches(dow, date.getDay())
+    cronFieldMatches(dow, date.getDay(), true)
   );
 }
 
@@ -65,22 +69,46 @@ export function isValidCron(expr: string): boolean {
       if (stepRaw !== undefined && (!/^\d+$/.test(stepRaw) || Number(stepRaw) <= 0)) return false;
       if (range === '*') return true;
       const bounds = range.includes('-') ? range.split('-') : [range];
-      return bounds.every((b) => /^\d+$/.test(b) && Number(b) >= lo && Number(b) <= hi);
+      if (bounds.length > 2) return false;
+      if (!bounds.every((b) => /^\d+$/.test(b) && Number(b) >= lo && Number(b) <= hi)) return false;
+      // Reversed ranges such as 22-6 never match in cronMatches; refuse
+      // them at save time instead of saving a routine that never fires.
+      if (bounds.length === 2 && Number(bounds[0]) > Number(bounds[1])) return false;
+      return true;
     });
   });
 }
 
-/** Next time this cron fires after `from` (minute resolution, up to 366 days). */
+const nextRunCache = new Map<string, number | null>();
+
+/** Next time this cron fires after `from` (minute resolution, up to 366 days).
+ * Cached per cron text + minute: an impossible schedule (30 Feb) otherwise
+ * walks a whole year of minutes on every render (#37). */
 export function nextRunAt(expr: string, from: Date = new Date()): Date | null {
   if (!isValidCron(expr)) return null;
+  const minuteKey = Math.floor(from.getTime() / 60_000);
+  const cacheKey = `${expr}|${minuteKey}`;
+  const cached = nextRunCache.get(cacheKey);
+  if (cached !== undefined) return cached === null ? null : new Date(cached);
   const next = new Date(from);
   next.setSeconds(0, 0);
   next.setMinutes(next.getMinutes() + 1);
+  let found: Date | null = null;
   for (let i = 0; i < 366 * 24 * 60; i++) {
-    if (cronMatches(expr, next)) return new Date(next);
+    if (cronMatches(expr, next)) {
+      found = new Date(next);
+      break;
+    }
     next.setMinutes(next.getMinutes() + 1);
   }
-  return null;
+  if (nextRunCache.size > 500) nextRunCache.clear();
+  nextRunCache.set(cacheKey, found ? found.getTime() : null);
+  return found;
+}
+
+/** True when the schedule is well-formed AND actually fires within a year. */
+export function cronHasNextRun(expr: string, from: Date = new Date()): boolean {
+  return isValidCron(expr) && nextRunAt(expr, from) !== null;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -122,8 +150,13 @@ export function cronToPicker(expr: string): SchedulePicker {
   const time = `${pad(Number(hour))}:${pad(Number(minute))}`;
   if (dow === '*') return { ...fallback, frequency: 'daily', time };
   if (dow === '1-5') return { ...fallback, frequency: 'weekdays', time };
-  if (/^[0-6](,[0-6])*$/.test(dow)) {
-    return { ...fallback, frequency: 'weekly', time, weekdays: dow.split(',').map(Number) };
+  if (/^[0-7](,[0-7])*$/.test(dow)) {
+    return {
+      ...fallback,
+      frequency: 'weekly',
+      time,
+      weekdays: [...new Set(dow.split(',').map((d) => Number(d) % 7))].sort((a, b) => a - b),
+    };
   }
   return fallback;
 }

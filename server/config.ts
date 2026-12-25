@@ -53,6 +53,17 @@ export interface ServiceConnection {
   /** When the latest API test failed, and for which exact credentials. */
   testFailedAt?: string;
   testFailedFingerprint?: string;
+  /**
+   * User explicitly said this service runs on their own machines, so
+   * confidential work may use it (#42/#43). Absent/false = not internal:
+   * an outside address must never silently receive confidential work.
+   */
+  internal?: boolean;
+}
+
+/** Demo is a separate on/off switch (#47), never a setup replacement. */
+export function isDemoMode(config: AppConfig): boolean {
+  return config.demoMode === true || config.setup?.provider === 'demo';
 }
 
 export interface AppConfig {
@@ -96,6 +107,8 @@ export interface AppConfig {
   services?: Partial<Record<ServiceId, ServiceConnection>>;
   /** Model id new employees start with ("default brain"). */
   defaultBrainModelId?: string;
+  /** Demo switch: pretend answers for everyone; setup/keys/brains untouched. */
+  demoMode?: boolean;
 }
 
 /**
@@ -211,6 +224,7 @@ export function loadConfig(): AppConfig {
         verifiedFingerprint: str(raw.verifiedFingerprint),
         testFailedAt: str(raw.testFailedAt),
         testFailedFingerprint: str(raw.testFailedFingerprint),
+        internal: raw.internal === true ? true : raw.internal === false ? false : undefined,
       };
     }
   }
@@ -237,6 +251,7 @@ export function loadConfig(): AppConfig {
     devMode: process.env.AQ_DEV === '1' || process.env.NODE_ENV === 'development',
     configPath: localPath,
     setup,
+    demoMode: local.demoMode === true,
   };
 }
 

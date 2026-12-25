@@ -40,7 +40,7 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 
 **你的 key 只留在你的電腦上。** 它只存在本機檔案（`config.local.json`），
 不會上傳或分享，只會送到你選的那家 AI 服務商。隨時可以在設定裡移除。
-示範模式完全不用 key——所有員工都只會給清楚標示的假回覆，也不會真的寄出任何東西，可以先安心探索再花錢。
+示範模式完全不用 key——所有員工都只會給清楚標示的假回覆，也不會真的寄出任何東西，可以先安心探索再花錢。示範是獨立的開／關開關：開或關都不會動到你的真服務、金鑰、預設大腦或任何員工的大腦。
 
 > **Windows / Mac 第一次跳警告？** 啟動檔是未簽名的純文字腳本，所以
 > Windows SmartScreen 可能顯示「Windows 已保護您的電腦」（按
@@ -53,7 +53,7 @@ A pretty virtual office for your AI company — departments, a full org chart, a
 ![Agent Quarter 3D 辦公室](docs/screenshot.png)
 
 _正式版實機截圖，非示意圖。整間公司在一棟娃娃屋大樓裡：部門、員工、
-即時狀態。辦公室裡按「📸 分享快照」就能下載自己大樓的 PNG 貼到任何
+即時狀態。辦公室裡按「分享快照」就能下載自己大樓的 PNG 貼到任何
 地方。含深淺色切換與 Cmd/Ctrl+K 快速跳轉。AI 服務頁只顯示已加入的
 服務，按「＋ 加入 AI 服務」搜尋完整目錄（100+ connector 也找得到）。_
 
@@ -142,9 +142,11 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 **內部 model 必須先設定**：種子的內部 model 條目未設定（model 名稱空白），透過它們派工會被明確擋下——空名稱會落到 CLI 自己的預設，可能是外部 model。先在 Model 分頁填確切的內部 model 名稱（OpenAI 相容還要 endpoint）。API 也拒絕把內部 model 名稱清回空白。
 
+**「我自己的 AI 服務」／OpenCode 預設不是內部 AI**：網址或 OpenCode 設定可能指向外部供應商，所以機密工作只有在你勾選**「這跑在我自己的機器上，機密工作可以用它」**並填確切 model 名稱後才會用它們。OpenCode 沒填 model 名稱時，一般任務還是能用。
+
 ## 主動巡邏與批准
 
-- **Routines**：排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。「主動巡邏」分頁用看得懂的時間（「平日 9:00」）和視覺選擇器（頻率、時間、星期），原始 cron 只放在進階。用開關啟用，或在卡片上立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
+- **Routines**：排程自動派工（收信摘要、GitHub issues、code review、新聞巡邏已內建，預設停用）。「主動巡邏」分頁用看得懂的時間（「平日 9:00」）和視覺選擇器（頻率、時間、星期），原始 cron 只放在進階。時間以**伺服器時區**為準（頁面上會標示；「下次執行」由伺服器計算），因為巡邏就是在那個時間跑。永遠不會跑的排程（反向範圍、2 月 30 日）存檔時就會被拒絕；星期欄位 7 代表星期日。用開關啟用，或在卡片上立刻跑。員工實際能做什麼，取決於他的 runtime 工具（例如 Claude Code 的 MCP 連接器）。
 - **批准佇列（兩階段）**：對外動作（寄信、留言、合併、列印）先跑**草稿階段**，員工寫出確切草稿；佇列完整顯示草稿，你批准後才跑**執行階段**，拒絕則結束任務。絕不盲批。每階段都寫 audit log。
 - **草稿階段工具限制**（由 runtime 強制，不只靠提示詞）：mock 與 OpenAI 相容呼叫本身沒有工具。Claude Code 草稿唯讀執行：`--tools Read,Grep,Glob,Bash`、`--allowedTools` 只放唯讀工具與唯讀 `gh` 指令（`gh pr view/diff/list/checks`、`gh issue view/list`），讓 code review 草稿看得到 PR，另加 `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`、`--strict-mcp-config`、`--setting-sources ''`（不載入 user/project/local settings，allow 規則、hooks、plugins 無法放寬草稿）與 `--permission-mode dontAsk`（allowlist 以外一律拒絕；plan mode 對 Bash 不是唯讀，Claude Code 的 classifier 可能放行指令）——allowlist 可用本機設定 `draftReadOnlyTools` 覆寫。副作用：Claude 草稿不再自動載入 `CLAUDE.md`，只存在 Claude `settings.json` 的 API key 草稿也看不到（請改放 `adapters.claude-code.env`；一般的 `claude` 登入仍會讀）。Cursor 草稿用 `--mode ask --sandbox enabled`。Antigravity、Gemini 與 OpenCode 無法保證工具限制（Antigravity 的 allow 規則在每個模式都優先，plan 也不例外，且沒有已驗證可忽略使用者 settings 的方式；Gemini plan mode 是 preview；OpenCode 權限優先序與 MCP 覆蓋未文件化保證），所以它們的草稿階段**預設擋下**——在 `config.local.json` 設定唯讀的 `draftAdapters.<kind>` 指令，或明確把該 kind 列入 `acknowledgeDraftRisk` 接受風險。幫只有這類 runtime 的員工建立對外任務時會立刻警告，設定精靈也在 Antigravity、Gemini CLI 與 OpenCode 旁註明對外任務需這些額外設定（Claude Code 與 Cursor 可直接用）。草稿預設在員工工作目錄跑（有 allowlist 檢查），唯讀工具才有 repo context；設 `draftUseEmployeeWorkspace: false` 可改到 `data/draft-workspaces/` 隔離目錄。
 - **執行階段必須證明**：exit code 0 不是對外動作已發生的證據。執行提示詞要求最後一行 `AQ_RESULT: {"performed": true, "evidence": "<連結/id>"}`；沒有 `performed: true`，任務以 `needs_verification` 結束（永遠不標 `done`，也不自動換備援 model 重試，避免動作做兩次）。這是 agent 自報，不是獨立證明——請檢查 evidence，再到批准分頁選「已經發生了 — 標記完成」、「不做了 — 直接關閉」，或（只有確定沒發生時）「重新批准」同一份保留的草稿。示範模式的假草稿永遠不會被照樣執行：接上真的 AI 後批准它，會先寫一份真草稿讓你批准。執行階段中伺服器重啟也會以 `needs_verification` 結束（先確認）；已批准但還在排隊的任務則回到等待批准，因為什麼都還沒開始。如果根本沒有 runtime 能執行（純聊天 API 或示範模式），什麼都不會被嘗試：無工具的候選會被跳過、改用 CLI 備援；否則任務會回到等待批准並產生新的批准，讓你修好設定後重新批准。要讓員工真的能執行，在本機設定放行特定工具，例如 Claude Code：`"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`。

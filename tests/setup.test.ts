@@ -106,7 +106,7 @@ test('setup save: provider base URLs and model defaults; key kept when re-saving
   assert.throws(() => saveSetup(store, config, { provider: 'custom', model: 'm' }), /server address/);
 });
 
-test('demo mode and key deletion revert setup employees to mock and clear the key', () => {
+test('#47 demo is a separate switch; key deletion still clears the key', () => {
   const { store, config, configPath } = makeWorld();
   saveSetup(store, config, { provider: 'openai', apiKey: FAKE_KEY });
   assert.equal(store.state.employees.find((e) => e.id === 'admin-1')?.defaultModelId, 'setup-model');
@@ -114,15 +114,12 @@ test('demo mode and key deletion revert setup employees to mock and clear the ke
   const demo = saveSetup(store, config, { provider: 'demo' });
   assert.equal(demo.configured, true);
   assert.equal(demo.demo, true);
-  assert.equal(demo.keyMasked, undefined);
-  assert.ok(!readFileSync(configPath, 'utf8').includes(FAKE_KEY), 'demo drops the stored key');
-  assert.equal(store.state.employees.find((e) => e.id === 'admin-1')?.defaultModelId, 'mock');
-  assert.equal(
-    store.state.models.find((m) => m.id === 'setup-model'),
-    undefined,
-  );
+  // Demo must not overwrite the real setup/key or move anyone's brain.
+  assert.ok(readFileSync(configPath, 'utf8').includes(FAKE_KEY), 'demo keeps the stored key');
+  assert.equal(store.state.employees.find((e) => e.id === 'admin-1')?.defaultModelId, 'setup-model');
+  assert.ok(store.state.models.some((m) => m.id === 'setup-model'));
 
-  saveSetup(store, config, { provider: 'openai', apiKey: FAKE_KEY });
+  config.demoMode = false;
   const cleared = deleteSetupKey(store, config);
   assert.equal(cleared.configured, false);
   assert.equal(cleared.demo, false);

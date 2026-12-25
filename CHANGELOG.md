@@ -6,7 +6,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Issues #33–#50 hardening round.** Scenery colour drags preview locally,
+  save after a pause, and coalesce into one audit entry instead of erasing
+  history. Refused imports now validate everything (theme, default brain,
+  routines) before touching the company, honour the exported default brain,
+  and restore connected-service brains. Deleting a department moves waiting
+  tasks with employees who moved away (keeping confidentiality). Routine
+  "next run" is computed by the server with its time zone labelled; day-of-week
+  7 means Sunday, reversed ranges and impossible dates are refused, and
+  next-run results are cached. Choosing a catalog model as an employee's
+  default also allows it. The sticky topbar/toolbar work again
+  (`overflow-x: clip`, toolbar offset below the topbar) and tabs move to their
+  own row below 1200px with the active tab scrolled into view. First-time
+  users keep the company step after connecting a service (wizard mode frozen
+  at open; service entries no longer count as company data). "My own AI
+  service" and OpenCode are **not** internal by default — tick "This runs on
+  my own machines; confidential work may use it" (exact model name required);
+  OpenCode asks for its model name and works for ordinary tasks without one.
+  A failed "verified" bookkeeping write no longer loses a finished task, and
+  an outward execute that may have acted ends as needs-verification. Legacy
+  single-setup installs migrate into services at startup, so Remove really
+  deletes the key and Test/Edit/default-brain work. Editing a service or
+  re-running the wizard no longer resets the chosen model/address, and
+  unchanged joined services are not reconnected. Demo is a separate on/off
+  switch (with confirmation when real services exist) that leaves setup,
+  keys, default brain and employee brains untouched. Tests no longer depend
+  on whether Cursor is installed. On Windows the version probe uses
+  cross-spawn (paths with spaces) and `claude.cmd`-style commands are found
+  as given. The default brain and connected-service brains cannot be deleted
+  out from under new employees, and a new employee with a nonexistent brain
+  is refused.
+
 ### Added
+
+- **Next-level GUI round.** The 3D office is alive: employees show their
+  current task in a speech pill on the floor view, wave when they need
+  your approval, stretch and sip coffee when idle, and stroll the plaza
+  outside (paving rings, lamps, benches, a fountain); the elevator
+  carries a passenger with a warm glow, the roof sign glows at night,
+  and the meeting hub has laptops, papers, and a whiteboard easel.
+  Floor view camera is closer with readable nameplates. First run:
+  the wizard shows a live office preview that reacts to your template
+  and company name, celebrates on completion, and offers a one-click
+  free demo sample task so you see an employee work immediately.
+  Micro-polish: page transitions, spring drawers, toast notifications,
+  loading skeletons, illustrated empty states, a consistent inline SVG
+  icon set (no emoji icons), and a mobile bottom navigation with
+  touch-gesture hints. `prefers-reduced-motion` still respected.
 
 - **Scalable AI service picker.** The AI service tab now shows only the
   services you joined, plus a "+ Add AI service" button. The picker is a

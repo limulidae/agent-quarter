@@ -66,7 +66,11 @@ test('findOnPath + probeVersion: finds executable, version without a prompt', as
 test('status honesty: installed CLI is not "connected" until user connects it', async () => {
   const { store, config, binDir } = makeWorld();
   const claudePath = fakeCli(binDir, 'claude');
-  config.adapters = { 'claude-code': { command: claudePath, args: [], timeoutMs: 1000 } };
+  config.adapters = {
+    'claude-code': { command: claudePath, args: [], timeoutMs: 1000 },
+    // #48: never depend on whether cursor-agent exists on this computer.
+    cursor: { command: 'definitely-not-installed-xyz', args: [], timeoutMs: 1000 },
+  };
   let report = await serviceStatuses(config, store.state);
   const claude = report.services.find((s) => s.id === 'claude-code')!;
   assert.equal(claude.status, 'installed');

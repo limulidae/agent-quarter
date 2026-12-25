@@ -8,6 +8,7 @@ import {
   type AppConfig,
   type SetupConfig,
   type SetupProvider,
+  isDemoMode,
 } from './config.js';
 import { hasExistingData } from './seed.js';
 import type { Store } from './store.js';
@@ -103,8 +104,11 @@ export function setupStatus(config: AppConfig, state: OfficeState): SetupStatus 
   const setup = config.setup ?? null;
   const status: SetupStatus = {
     // Connected services (many at once) count as configured too.
-    configured: setup !== null || Object.values(config.services ?? {}).some((c) => Boolean(c?.connectedAt)),
-    demo: setup?.provider === 'demo',
+    configured:
+      setup !== null ||
+      isDemoMode(config) ||
+      Object.values(config.services ?? {}).some((c) => Boolean(c?.connectedAt)),
+    demo: isDemoMode(config),
     companyName: state.companyName,
     companyCreated: hasExistingData(state),
     existingInstall: hasExistingData(state),
@@ -158,11 +162,18 @@ export function resolveSetupInput(input: SetupInput, existing: SetupConfig | nul
     return { provider: 'cli', cliKind, model: input.model?.trim() || undefined };
   }
   // API-key providers (including custom OpenAI-compatible endpoints).
-  const baseUrl = input.baseUrl?.trim() ? normalizeBaseUrl(input.baseUrl) : PROVIDER_BASE_URLS[provider];
+  const baseUrl = input.baseUrl?.trim()
+    ? normalizeBaseUrl(input.baseUrl)
+    : existing?.provider === provider && existing.baseUrl
+      ? existing.baseUrl
+      : PROVIDER_BASE_URLS[provider];
   if (!baseUrl) {
     throw new Error('Please enter the server address (base URL) for your custom endpoint.');
   }
-  const model = input.model?.trim() || PROVIDER_DEFAULT_MODELS[provider];
+  const model =
+    input.model?.trim() ||
+    (existing?.provider === provider ? existing.model : undefined) ||
+    PROVIDER_DEFAULT_MODELS[provider];
   if (!model) {
     throw new Error('Please enter the model name your endpoint expects.');
   }
@@ -260,6 +271,35 @@ export function saveSetup(store: Store, config: AppConfig, input: SetupInput): S
   if (input.provider === 'demo' && input.fromSkip && hasExistingData(store.state)) {
     return { ok: true, ...setupStatus(config, store.state) };
   }
+  if (input.provider === 'demo') {
+    // Demo is a separate on/off switch (#47): turning it on must not
+    // overwrite the saved setup/key or move anyone's brain. Persist the
+    // switch alongside (never instead of) the existing local config.
+    const configPath = config.configPath ?? 'config.local.json';
+    let local: Record<string, unknown> = {};
+    if (existsSync(configPath)) {
+      try {
+        local = JSON.parse(readFileSync(configPath, 'utf8')) as Record<string, unknown>;
+      } catch {
+        throw new Error(
+          'Your config.local.json file could not be read. Please fix or remove it, then try again.',
+        );
+      }
+    }
+    local.demoMode = true;
+    const tmp = `${configPath}.tmp`;
+    writeFileSync(tmp, `${JSON.stringify(local, null, 2)}\n`, { mode: 0o600 });
+    renameSync(tmp, configPath);
+    try {
+      chmodSync(configPath, 0o600);
+    } catch {
+      /* Windows */
+    }
+    config.demoMode = true;
+    store.audit('service.connected', 'Demo mode turned on (pretend answers; real setup untouched)');
+    store.save();
+    return { ok: true, ...setupStatus(config, store.state) };
+  }
   const setup = resolveSetupInput(input, config.setup ?? null);
   writeSetupToConfigFile(config.configPath ?? 'config.local.json', setup);
   config.setup = setup;
@@ -267,9 +307,7 @@ export function saveSetup(store: Store, config: AppConfig, input: SetupInput): S
   // Audit names the provider/model only — never the key.
   store.audit(
     'setup.saved',
-    setup.provider === 'demo'
-      ? 'Demo mode enabled from setup wizard'
-      : `Setup saved: ${PROVIDER_LABELS[setup.provider]}${setup.model ? ` (${setup.model})` : ''}`,
+    `Setup saved: ${PROVIDER_LABELS[setup.provider]}${setup.model ? ` (${setup.model})` : ''}`,
   );
   store.save();
   return { ok: true, ...setupStatus(config, store.state) };
@@ -852,9 +890,11 @@ export function applyTemplate(
   const defaultModelId =
     config.defaultBrainModelId && store.state.models.some((m) => m.id === config.defaultBrainModelId)
       ? config.defaultBrainModelId
-      : setup && setup.provider !== 'demo'
+      : setup && setup.provider !== 'demo' && store.state.models.some((m) => m.id === SETUP_MODEL_ID)
         ? SETUP_MODEL_ID
-        : 'mock';
+        : store.state.models.some((m) => m.id === 'mock')
+          ? 'mock'
+          : (store.state.models[0]?.id ?? 'mock');
   const org = buildTemplateOrg(
     template,
     defaultModelId,

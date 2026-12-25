@@ -1989,7 +1989,10 @@ summary:focus-visible {
 }
 html,
 body {
-  overflow-x: hidden;
+  /* clip, not hidden (#39): hidden on both makes body a scroll container
+     that never scrolls, which breaks position: sticky for the topbar and
+     the settings toolbar. clip prevents sideways scroll without that. */
+  overflow-x: clip;
 }
 .office-main,
 .side,
@@ -2205,7 +2208,9 @@ button.floor-card {
     display: none;
   }
 }
-@media (max-width: 1020px) {
+/* Tabs get their own row before they can be cut off (#40): seven English
+   tabs do not fit beside brand + side controls below ~1200px. */
+@media (max-width: 1200px) {
   header.topbar {
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-areas:
@@ -2951,4 +2956,531 @@ html[data-theme='dark'] .pill.done {
   .palette-btn {
     display: none;
   }
+}
+
+/* ---- Next-level polish round ---- */
+.icon {
+  vertical-align: -3px;
+  flex: none;
+}
+button:has(> .icon),
+.stat-pill,
+.floor-card-title,
+.section-title,
+.wiz-logo,
+.demo-banner span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+h2 {
+  letter-spacing: -0.01em;
+}
+.panel-head h2,
+.card h3 {
+  font-weight: 800;
+}
+:focus-visible {
+  outline: 3px solid rgba(88, 160, 92, 0.55);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+/* Page transitions */
+.office-layout,
+main.panel {
+  animation: aq-page-in 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes aq-page-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Drawer spring */
+.drawer {
+  animation: aq-drawer-spring 0.42s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+@keyframes aq-drawer-spring {
+  from {
+    transform: translateX(56px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+/* Toast */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  transform: translateX(-50%);
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(92vw, 560px);
+  padding: 12px 16px;
+  border-radius: 16px;
+  background: #24351f;
+  color: #f2f7e8;
+  box-shadow: 0 18px 44px rgba(30, 45, 25, 0.35);
+  animation: aq-toast-in 0.38s cubic-bezier(0.22, 1.4, 0.36, 1);
+  font-weight: 600;
+}
+.toast .icon {
+  color: #a8d97a;
+}
+.toast button {
+  color: inherit;
+  border-color: rgba(255, 255, 255, 0.3);
+  background: transparent;
+}
+@keyframes aq-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 18px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+/* Loading skeleton */
+.loading {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 18px;
+}
+.skeleton-shell {
+  display: grid;
+  gap: 14px;
+}
+.skeleton-bar,
+.skeleton-card,
+.skeleton-stage {
+  border-radius: 18px;
+  background: linear-gradient(100deg, #e9e4d4 40%, #f7f2e2 50%, #e9e4d4 60%);
+  background-size: 220% 100%;
+  animation: aq-shimmer 1.5s ease-in-out infinite;
+}
+.skeleton-bar {
+  height: 58px;
+}
+.skeleton-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+}
+.skeleton-card {
+  height: 92px;
+}
+.skeleton-stage {
+  height: min(56vh, 520px);
+  display: grid;
+  place-items: center;
+}
+.skeleton-building {
+  width: 180px;
+  height: 150px;
+  border-radius: 14px;
+  background:
+    repeating-linear-gradient(180deg, rgba(79, 119, 45, 0.25) 0 26px, transparent 26px 42px),
+    linear-gradient(180deg, rgba(201, 168, 106, 0.35), rgba(88, 160, 92, 0.2));
+  animation: aq-float 2.6s ease-in-out infinite;
+}
+@keyframes aq-shimmer {
+  from {
+    background-position: 120% 0;
+  }
+  to {
+    background-position: -120% 0;
+  }
+}
+.loading-text {
+  margin-top: 16px;
+  font-weight: 700;
+}
+/* Empty-state illustration */
+.empty-art {
+  width: min(320px, 80vw);
+  height: auto;
+  margin: 0 auto 6px;
+  display: block;
+  animation: aq-float 4.2s ease-in-out infinite;
+}
+.ea-ground {
+  fill: #cfe3c8;
+}
+.ea-sun {
+  fill: #ffd98a;
+}
+.ea-frame {
+  fill: rgba(255, 255, 255, 0.55);
+  stroke: #b98a5e;
+  stroke-width: 5;
+}
+.ea-desk {
+  fill: #b98a5e;
+}
+.ea-leg {
+  stroke: #8a6844;
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.ea-screen {
+  fill: #33526b;
+}
+.ea-line {
+  stroke: #bfe0f0;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ea-head {
+  fill: #f6cfa8;
+}
+.ea-hair {
+  fill: #4a3226;
+}
+.ea-shirt {
+  fill: #63b08a;
+}
+.ea-leaf {
+  fill: #7fb069;
+}
+.ea-confetti {
+  stroke: #e5b84f;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+.ea-dot-a {
+  fill: #e07856;
+}
+.ea-dot-b {
+  fill: #5b8dd9;
+}
+.ea-scope {
+  fill: #7d9a68;
+}
+html[data-theme='dark'] .ea-frame {
+  fill: rgba(255, 255, 255, 0.08);
+}
+html[data-theme='dark'] .ea-ground {
+  fill: #2c3d2a;
+}
+/* Wizard live preview + celebration */
+.wiz-preview {
+  margin: 10px 0 14px;
+  text-align: center;
+}
+.wiz-preview .wiz-art {
+  transition: transform 0.35s cubic-bezier(0.22, 1.4, 0.36, 1);
+}
+.wiz-preview figcaption {
+  color: var(--muted);
+  font-size: 13.5px;
+  margin-top: 4px;
+}
+.wiz-person {
+  animation: aq-bob 1.9s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+@keyframes aq-bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2.6px);
+  }
+}
+.wiz-confetti {
+  animation: aq-confetti-fall 1.7s ease-in infinite;
+}
+.wiz-confetti.c1 {
+  animation-delay: 0.25s;
+}
+.wiz-confetti.c2 {
+  animation-delay: 0.5s;
+}
+.wiz-confetti.c3 {
+  animation-delay: 0.75s;
+}
+.wiz-confetti.c4 {
+  animation-delay: 1s;
+}
+@keyframes aq-confetti-fall {
+  0% {
+    transform: translateY(-8px) rotate(0deg);
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(34px) rotate(160deg);
+    opacity: 0;
+  }
+}
+.wiz-sample {
+  margin-bottom: 10px;
+}
+/* Touch hint only on coarse pointers */
+.office-hint-touch {
+  display: none;
+}
+@media (pointer: coarse) {
+  .office-hint-desktop {
+    display: none;
+  }
+  .office-hint-touch {
+    display: inline;
+  }
+}
+/* Mobile bottom nav */
+.bottom-nav {
+  display: none;
+}
+@media (max-width: 760px) {
+  .bottom-nav {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(10px + env(safe-area-inset-bottom));
+    z-index: 110;
+    display: flex;
+    justify-content: space-around;
+    padding: 8px 4px;
+    border-radius: 22px;
+    background: var(--glass);
+    border: 1px solid var(--glass-line);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 16px 40px rgba(30, 45, 25, 0.22);
+  }
+  .bottom-nav button {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    border: none;
+    background: transparent;
+    padding: 6px 10px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--muted);
+    border-radius: 14px;
+  }
+  .bottom-nav button.active {
+    background: rgba(88, 160, 92, 0.16);
+    color: var(--accent-dark);
+  }
+  .bottom-badge {
+    position: absolute;
+    top: 0;
+    right: 2px;
+    min-width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    background: #c0392b;
+    color: #fff;
+    font-size: 11px;
+    line-height: 18px;
+    text-align: center;
+    padding: 0 4px;
+  }
+  .app {
+    padding-bottom: 104px;
+  }
+  .toast {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
+  .floor-cards,
+  .dept-strip {
+    scroll-snap-type: x mandatory;
+  }
+  .floor-card,
+  .dept-chip {
+    scroll-snap-align: start;
+  }
+  .skeleton-row {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .office-layout,
+  main.panel,
+  .drawer,
+  .toast,
+  .empty-art,
+  .wiz-person,
+  .wiz-confetti,
+  .skeleton-bar,
+  .skeleton-card,
+  .skeleton-stage,
+  .skeleton-building {
+    animation: none;
+  }
+}
+
+/* Pass 2: best-in-class comparison fixes */
+.ea-window {
+  fill: #dff0f5;
+  stroke: #b98a5e;
+  stroke-width: 5;
+}
+.ea-window-bar {
+  stroke: #b98a5e;
+  stroke-width: 4;
+}
+html[data-theme='dark'] .ea-window {
+  fill: #24344a;
+}
+.kanban-col .col-empty {
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  padding: 22px 8px;
+  background-image: radial-gradient(rgba(107, 122, 104, 0.16) 1.2px, transparent 1.3px);
+  background-size: 14px 14px;
+}
+.empty-state {
+  padding-top: 26px;
+  padding-bottom: 30px;
+}
+@media (max-width: 760px) {
+  header.topbar nav {
+    display: none; /* bottom nav owns navigation on phones */
+  }
+  .bottom-nav button {
+    padding: 6px 4px;
+    font-size: 10.5px;
+    flex: 1;
+  }
+  .office-tools {
+    flex-wrap: wrap;
+  }
+  .office-tools .employee-search,
+  .office-tools input[type='search'] {
+    flex: 1 1 100%;
+    order: -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .bottom-nav button span {
+    white-space: nowrap;
+  }
+  .bottom-nav button {
+    min-width: 0;
+  }
+}
+
+/* Mobile org chart: readable focus, real contrast in both themes */
+.org-card {
+  color: var(--ink);
+}
+html[data-theme='dark'] .org-viewport {
+  background:
+    radial-gradient(circle, #2c3a2a 1px, transparent 1px) 0 0 / 26px 26px,
+    linear-gradient(180deg, #141c13, #10160f);
+}
+html[data-theme='dark'] .org-card {
+  background: #1e2a1c;
+  border-color: #3a4a36;
+  color: #eef3e6;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.45);
+}
+html[data-theme='dark'] .org-card.lead-card {
+  background: linear-gradient(180deg, #24331f, #1e2a1c);
+}
+html[data-theme='dark'] .org-card-main span,
+html[data-theme='dark'] .org-card-main small {
+  color: #b7c6ab;
+}
+html[data-theme='dark'] .boss-card {
+  background: #31572c;
+  border-color: #4f772d;
+  color: #ffffff;
+}
+html[data-theme='dark'] .boss-card small,
+html[data-theme='dark'] .boss-card .org-card-main span {
+  color: #d8e4cf;
+}
+html[data-theme='dark'] .hidden-reports {
+  background: #24331f;
+  color: #cfe6b4;
+}
+@media (max-width: 760px) {
+  .org-viewport {
+    height: calc(100dvh - 435px);
+    min-height: 380px;
+  }
+  .org-breadcrumb {
+    gap: 8px;
+  }
+  .org-breadcrumb .zoom-controls button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+.boss-card .org-card-main strong {
+  color: #ffffff;
+}
+.lead-badge {
+  background: #31572c;
+  color: #ffffff;
+}
+.org-mobile-hint {
+  display: none;
+}
+@media (max-width: 760px) {
+  .org-mobile-hint {
+    display: inline;
+    flex: 1 1 100%;
+  }
+}
+@media (max-width: 1560px) {
+  .topbar nav button {
+    padding: 7px 10px;
+    white-space: nowrap;
+  }
+  .header-side .palette-btn {
+    display: none;
+  }
+}
+
+/* ---- Issues #39/#40: sticky offsets below the sticky topbar ---- */
+.settings-toolbar {
+  top: 88px;
+  z-index: 30;
+}
+@media (max-width: 1200px) {
+  /* Topbar is two rows here (brand/side + tabs). */
+  .settings-toolbar {
+    top: 142px;
+  }
+}
+@media (max-width: 760px) {
+  /* Bottom nav owns navigation; topbar is one slim row again. */
+  .settings-toolbar {
+    top: 76px;
+  }
+}
+header.topbar nav {
+  scroll-behavior: smooth;
+}
+.svc-form label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.svc-form label.check input {
+  margin-top: 3px;
+  flex: none;
 }

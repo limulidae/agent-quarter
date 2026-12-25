@@ -125,6 +125,19 @@ export interface ServiceInfo {
   model?: string;
   baseUrl?: string;
   isDefaultBrain: boolean;
+  internal?: boolean;
+}
+
+export interface ScheduleInfo {
+  timeZone: string;
+  serverNow: string;
+  nextRuns: Record<string, string | null>;
+}
+
+export async function fetchScheduleInfo(): Promise<ScheduleInfo> {
+  const res = await fetch('/api/routines/schedule-info', { headers: headers() });
+  if (!res.ok) throw new Error(`schedule-info ${res.status}`);
+  return (await res.json()) as ScheduleInfo;
 }
 
 export interface ServicesReport {

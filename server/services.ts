@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn } from 'cross-spawn';
 import { createHash } from 'node:crypto';
 import {
   accessSync,
@@ -19,16 +19,8 @@ import {
   type ServiceStatus,
 } from '../shared/services.js';
 import type { ModelConfig, OfficeState } from '../shared/types.js';
-import type { AppConfig, ServiceConnection } from './config.js';
-import {
-  applySetupToState,
-  deleteSetupKey,
-  maskKey,
-  saveSetup,
-  testSetupConnection,
-  writeSetupToConfigFile,
-  type SetupInput,
-} from './setup.js';
+import { isDemoMode, SETUP_MODEL_ID, type AppConfig, type ServiceConnection } from './config.js';
+import { maskKey, testSetupConnection, writeSetupToConfigFile, type SetupInput } from './setup.js';
 import type { Store } from './store.js';
 
 /**
@@ -56,6 +48,8 @@ export interface ServiceInfo {
   baseUrl?: string;
   /** True when this service provides the default brain for new employees. */
   isDefaultBrain: boolean;
+  /** User said it runs on their own machines; confidential work may use it. */
+  internal?: boolean;
 }
 
 export interface ServicesReport {
@@ -91,8 +85,12 @@ export function findOnPath(
       return existsSync(command) ? command : null;
     }
   }
-  const exts =
-    platform === 'win32' ? (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean) : [''];
+  const pathext = (process.env.PATHEXT ?? '.EXE;.CMD;.BAT;.COM').split(';').filter(Boolean);
+  // A command already carrying an executable extension (claude.cmd) is
+  // tried as given, not only as claude.cmd.exe / claude.cmd.cmd (#49).
+  const alreadyHasExt =
+    platform === 'win32' && pathext.some((ext) => command.toLowerCase().endsWith(ext.toLowerCase()));
+  const exts = platform === 'win32' ? (alreadyHasExt ? [''] : pathext) : [''];
   for (const dir of pathEnv.split(delimiter).filter(Boolean)) {
     for (const ext of exts) {
       const candidate = join(dir, command + ext.toLowerCase());
@@ -130,10 +128,9 @@ export function probeVersion(
     };
     let child;
     try {
-      child = spawn(commandPath, ['--version'], {
-        stdio: ['ignore', 'pipe', 'pipe'],
-        shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(commandPath),
-      });
+      // cross-spawn quotes .cmd/.bat paths correctly on Windows, including
+      // user folders with spaces; a bare shell spawn did not (#49).
+      child = spawn(commandPath, ['--version'], { stdio: ['ignore', 'pipe', 'pipe'] });
     } catch {
       return done({ ok: false });
     }
@@ -153,7 +150,7 @@ export function probeVersion(
       clearTimeout(timer);
       done({ ok: false });
     });
-    child.on('close', (code) => {
+    child.on('close', (code: number | null) => {
       clearTimeout(timer);
       const firstLine = out.trim().split('\n')[0]?.trim().slice(0, 80);
       done(code === 0 ? { ok: true, version: firstLine || undefined } : { ok: false });
@@ -214,12 +211,14 @@ export async function serviceStatuses(
       isDefaultBrain: defaultBrain === def.modelId,
     };
     if (def.kind === 'demo') {
-      info.status = config.setup?.provider === 'demo' ? 'demo' : 'not-joined';
+      info.status = isDemoMode(config) ? 'demo' : 'not-joined';
     } else if (def.kind === 'cli') {
       const found = findOnPath(cliCommandFor(config, def));
       info.installed = Boolean(found);
       if (found && opts.probe !== false) info.version = await cliVersion(found);
-      info.model = connection?.model;
+      info.model = connection?.model ?? (legacy === def.id ? config.setup?.model : undefined);
+      info.internal =
+        connection?.internal ?? state.models.find((m) => m.id === def.modelId)?.internal ?? false;
       // Legacy single-setup and seed brains never prove anything: at most
       // "joined, sign-in unverified". Verified needs a real task.
       if (isJoined(connection) || legacy === def.id) {
@@ -230,6 +229,8 @@ export async function serviceStatuses(
       const key = connection?.apiKey ?? legacyHere?.apiKey;
       info.model = connection?.model ?? legacyHere?.model ?? def.defaultModel;
       info.baseUrl = connection?.baseUrl ?? legacyHere?.baseUrl ?? def.baseUrl;
+      info.internal =
+        connection?.internal ?? state.models.find((m) => m.id === def.modelId)?.internal ?? false;
       if (key) info.keyMasked = maskKey(key);
       if (isJoined(connection) || legacyHere) {
         const fp = credentialFingerprint(key ?? '', info.baseUrl ?? '', info.model ?? '');
@@ -272,6 +273,8 @@ export function writeServicesToConfigFile(config: AppConfig): void {
   else delete local.services;
   if (config.defaultBrainModelId) local.defaultBrainModelId = config.defaultBrainModelId;
   else delete local.defaultBrainModelId;
+  if (config.demoMode) local.demoMode = true;
+  else delete local.demoMode;
   const tmp = `${configPath}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(local, null, 2)}\n`, { mode: 0o600 });
   renameSync(tmp, configPath);
@@ -282,22 +285,35 @@ export function writeServicesToConfigFile(config: AppConfig): void {
   }
 }
 
-function serviceModelEntry(def: ServiceDef, connection: ServiceConnection): ModelConfig {
+function serviceModelEntry(
+  def: ServiceDef,
+  connection: ServiceConnection,
+  existing?: ModelConfig,
+): ModelConfig {
+  // Internal is never assumed from the service kind (#42/#43): a custom
+  // address or OpenCode may point at an outside provider. It is true only
+  // when the user explicitly said "runs on my own machines" (or a previous
+  // catalog edit set it and this reconnect did not change it) AND an exact
+  // model name is known — an empty name would fall back to a runtime
+  // default that may be external, and routing refuses such entries anyway.
+  const modelName = connection.model ?? (def.kind === 'api' ? (def.defaultModel ?? '') : '');
+  const wantsInternal = connection.internal ?? existing?.internal ?? false;
+  const internal = wantsInternal && modelName.trim() !== '';
   if (def.kind === 'cli') {
     return {
       id: def.modelId,
       name: connection.model ? `${def.name} · ${connection.model}` : def.name,
       adapter: def.adapter,
       model: connection.model ?? '',
-      internal: def.id === 'opencode',
+      internal,
     };
   }
   return {
     id: def.modelId,
     name: `${def.name} · ${connection.model ?? def.defaultModel ?? ''}`.trim(),
     adapter: 'openai-compatible',
-    model: connection.model ?? def.defaultModel ?? '',
-    internal: def.id === 'custom',
+    model: modelName,
+    internal,
     endpoint: connection.baseUrl ?? def.baseUrl ?? '',
     apiKeyEnv: serviceKeySentinel(def.id),
   };
@@ -305,8 +321,8 @@ function serviceModelEntry(def: ServiceDef, connection: ServiceConnection): Mode
 
 /** Make sure the brain entry exists and every employee may use it. */
 function ensureBrainEntry(state: OfficeState, def: ServiceDef, connection: ServiceConnection): void {
-  const entry = serviceModelEntry(def, connection);
   const existing = state.models.findIndex((m) => m.id === def.modelId);
+  const entry = serviceModelEntry(def, connection, existing >= 0 ? state.models[existing] : undefined);
   if (existing >= 0) state.models[existing] = entry;
   else state.models.push(entry);
   for (const employee of state.employees) {
@@ -335,6 +351,75 @@ export interface ConnectInput {
   apiKey?: string;
   baseUrl?: string;
   model?: string;
+  /** "This runs on my own machines; confidential work may use it." */
+  internal?: boolean;
+}
+
+/**
+ * One-time migration of a legacy single `setup` into `services` (#45).
+ * Employees on `setup-model` move to the service brain, the key moves with
+ * it, and `setup` is cleared — so Remove/Test/Edit/default-brain all work
+ * on the same record the card shows. A legacy demo setup becomes the
+ * separate demo switch (#47) without touching anyone's brain.
+ * Returns true when anything was migrated.
+ */
+export function migrateLegacySetup(store: Store, config: AppConfig): boolean {
+  const setup = config.setup;
+  if (!setup) return false;
+  if (setup.provider === 'demo') {
+    config.demoMode = true;
+    config.setup = null;
+    writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
+    writeServicesToConfigFile(config);
+    store.audit('config.migrated', 'Legacy demo setup moved to the separate demo switch');
+    store.save();
+    return true;
+  }
+  const id = legacyServiceId(config);
+  const def = id ? serviceDef(id) : undefined;
+  if (!def || def.kind === 'demo') return false;
+  const existing = config.services?.[def.id];
+  if (!isJoined(existing)) {
+    const connection: ServiceConnection = {
+      ...existing,
+      apiKey: setup.apiKey ?? existing?.apiKey,
+      baseUrl: setup.baseUrl ?? existing?.baseUrl,
+      model: setup.model ?? existing?.model,
+      connectedAt: existing?.connectedAt ?? new Date().toISOString(),
+    };
+    config.services = { ...config.services, [def.id]: connection };
+    ensureBrainEntry(store.state, def, connection);
+  } else {
+    ensureBrainEntry(store.state, def, existing!);
+  }
+  for (const employee of store.state.employees) {
+    if (employee.defaultModelId === SETUP_MODEL_ID) employee.defaultModelId = def.modelId;
+    employee.allowedModelIds = [
+      ...new Set(employee.allowedModelIds.map((m) => (m === SETUP_MODEL_ID ? def.modelId : m))),
+    ];
+    employee.fallbackModelIds = [
+      ...new Set(employee.fallbackModelIds.map((m) => (m === SETUP_MODEL_ID ? def.modelId : m))),
+    ];
+    if (!employee.allowedModelIds.includes(def.modelId)) employee.allowedModelIds.push(def.modelId);
+  }
+  if (store.state.defaultModelId === SETUP_MODEL_ID) store.state.defaultModelId = def.modelId;
+  if (config.defaultBrainModelId === SETUP_MODEL_ID) config.defaultBrainModelId = def.modelId;
+  store.state.models = store.state.models.filter((m) => m.id !== SETUP_MODEL_ID);
+  config.setup = null;
+  writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
+  writeServicesToConfigFile(config);
+  store.audit('config.migrated', `Legacy setup moved into AI services: ${def.name}`);
+  store.save();
+  return true;
+}
+
+/** Recreate brains for connected services missing from the catalog (#50, e.g. after import). */
+export function restoreConnectedServiceBrains(state: OfficeState, config: AppConfig): void {
+  for (const def of SERVICES) {
+    if (def.kind === 'demo') continue;
+    const connection = config.services?.[def.id];
+    if (isJoined(connection)) ensureBrainEntry(state, def, connection!);
+  }
 }
 
 export async function connectService(
@@ -344,21 +429,39 @@ export async function connectService(
 ): Promise<ServicesReport> {
   const def = serviceDef(input.id ?? '');
   if (!def) throw new Error('Please choose which AI service to connect.');
+  // Legacy setup becomes a normal service first, so reconnecting edits the
+  // same record (and keeps its saved key/address/model) instead of a
+  // parallel one (#45/#46). Demo migration likewise preserves real setup.
+  migrateLegacySetup(store, config);
   if (def.kind === 'demo') {
-    saveSetup(store, config, { provider: 'demo' });
+    // Separate on/off switch (#47): setup, keys, default brain and every
+    // employee's brain stay exactly as they are. Dispatch forces mock
+    // while it is on; turning it off restores real answers as-is.
+    config.demoMode = true;
+    writeServicesToConfigFile(config);
+    store.audit('service.connected', 'Demo mode turned on (pretend answers; real setup untouched)');
+    store.save();
     return serviceStatuses(config, store.state);
   }
   const existing = config.services?.[def.id];
   const connection: ServiceConnection = { ...existing, connectedAt: new Date().toISOString() };
+  if (input.internal !== undefined) connection.internal = input.internal;
   if (def.kind === 'cli') {
     if (!findOnPath(cliCommandFor(config, def))) {
       throw new Error(
         `${def.name} was not found on this computer yet. Install it, sign in once, then come back and press Connect.`,
       );
     }
-    connection.model = input.model?.trim() || existing?.model || undefined;
+    // An explicitly sent empty model clears it; an absent field keeps the
+    // saved one (#46). The wizard/cards always send the field they show.
+    connection.model =
+      input.model !== undefined ? input.model.trim() || undefined : existing?.model || undefined;
   } else {
-    const baseUrl = input.baseUrl?.trim() ? normalizeBaseUrl(input.baseUrl) : def.baseUrl;
+    // Empty address/model fields fall back to the saved ones, then the
+    // catalog default — editing only a key must not reset the model (#46).
+    const baseUrl = input.baseUrl?.trim()
+      ? normalizeBaseUrl(input.baseUrl)
+      : existing?.baseUrl || def.baseUrl;
     if (!baseUrl) throw new Error('Please paste the service address (it starts with http).');
     const model = input.model?.trim() || existing?.model || def.defaultModel;
     if (!model) throw new Error('Please enter the model name your service expects.');
@@ -380,21 +483,20 @@ export async function connectService(
       connection.testFailedFingerprint = undefined;
     }
   }
+  if (connection.internal && !(connection.model ?? '').trim()) {
+    throw new Error(
+      `Please enter the exact model name before marking ${def.name} as running on your own machines — confidential work must never fall back to a runtime default that may be external.`,
+    );
+  }
   config.services = { ...config.services, [def.id]: connection };
   writeServicesToConfigFile(config);
-  // A real service connected while in demo mode ends demo mode: employees
-  // must never keep giving pretend answers after the user connected a brain.
-  if (config.setup?.provider === 'demo') {
-    writeSetupToConfigFile(config.configPath ?? 'config.local.json', null);
-    config.setup = null;
-    applySetupToState(store.state, null);
-    writeServicesToConfigFile(config);
-  }
   ensureBrainEntry(store.state, def, connection);
   // First real brain while the default is still pretend demo: make it the
   // default and move demo employees onto it — joining must just work.
+  // (The demo switch itself is left alone; the wizard turns it off when the
+  // user picks real services there, and the banner/card show it meanwhile.)
   const currentDefault = config.defaultBrainModelId ?? store.state.defaultModelId ?? 'mock';
-  if (currentDefault === 'mock') {
+  if (currentDefault === 'mock' && !isDemoMode(config)) {
     config.defaultBrainModelId = def.modelId;
     store.state.defaultModelId = def.modelId;
     for (const employee of store.state.employees) {
@@ -414,20 +516,40 @@ export async function disconnectService(
 ): Promise<ServicesReport> {
   const def = serviceDef(id);
   if (!def) throw new Error('Please choose which AI service to disconnect.');
+  migrateLegacySetup(store, config);
   if (def.kind === 'demo') {
-    deleteSetupKey(store, config);
+    // Only the switch goes off; setup/keys/brains were never touched (#47).
+    config.demoMode = false;
+    writeServicesToConfigFile(config);
+    store.audit('service.disconnected', 'Demo mode turned off');
+    store.save();
     return serviceStatuses(config, store.state);
   }
+  const previousServices = config.services;
+  const previousDefault = config.defaultBrainModelId;
   const services = { ...config.services };
   delete services[def.id];
   config.services = services;
   if (config.defaultBrainModelId === def.modelId) config.defaultBrainModelId = undefined;
-  writeServicesToConfigFile(config);
+  try {
+    // The key must actually leave the file before success is reported (#45).
+    writeServicesToConfigFile(config);
+  } catch (err) {
+    config.services = previousServices;
+    config.defaultBrainModelId = previousDefault;
+    throw err;
+  }
   // Nobody may keep pointing at a brain whose key/connection is gone.
+  const fallbackBrain = store.state.models.some((m) => m.id === 'mock')
+    ? 'mock'
+    : (store.state.models.find((m) => m.id !== def.modelId)?.id ?? 'mock');
   for (const employee of store.state.employees) {
-    if (employee.defaultModelId === def.modelId) employee.defaultModelId = 'mock';
+    if (employee.defaultModelId === def.modelId) employee.defaultModelId = fallbackBrain;
     employee.allowedModelIds = employee.allowedModelIds.filter((m) => m !== def.modelId);
     employee.fallbackModelIds = employee.fallbackModelIds.filter((m) => m !== def.modelId);
+    if (!employee.allowedModelIds.includes(employee.defaultModelId)) {
+      employee.allowedModelIds.push(employee.defaultModelId);
+    }
   }
   if (store.state.defaultModelId === def.modelId) store.state.defaultModelId = undefined;
   store.state.models = store.state.models.filter((m) => m.id !== def.modelId);
@@ -484,11 +606,14 @@ export async function testService(
     custom: 'custom',
   };
   const existing = config.services?.[def.id];
+  // Legacy single-setup installs: Test uses the saved key/address/model
+  // instead of demanding the key again (#45).
+  const legacy = legacyServiceId(config) === def.id ? config.setup : null;
   const setupInput: SetupInput = {
     provider: providerMap[def.id],
-    apiKey: input.apiKey?.trim() || existing?.apiKey,
-    baseUrl: input.baseUrl?.trim() || existing?.baseUrl || def.baseUrl,
-    model: input.model?.trim() || existing?.model || def.defaultModel,
+    apiKey: input.apiKey?.trim() || existing?.apiKey || legacy?.apiKey,
+    baseUrl: input.baseUrl?.trim() || existing?.baseUrl || legacy?.baseUrl || def.baseUrl,
+    model: input.model?.trim() || existing?.model || legacy?.model || def.defaultModel,
   };
   const result = await testSetupConnection(setupInput, null, fetchFn);
   // Record the outcome against the exact credentials tested, so status can
@@ -550,6 +675,7 @@ export async function setDefaultBrain(
   config: AppConfig,
   modelId: string,
 ): Promise<ServicesReport> {
+  migrateLegacySetup(store, config);
   const model = store.state.models.find((m) => m.id === modelId);
   if (!model) throw new Error('Please choose a connected AI service as the default brain.');
   config.defaultBrainModelId = modelId;

@@ -33,6 +33,12 @@ export class Store {
   }
 
   audit(action: string, detail: string): void {
+    // Coalesce repeated scenery edits (#33): a colour-picker drag must not
+    // flood the 500-entry log and push out approvals/execute history.
+    if (action === 'theme.updated' && this.state.audit[0]?.action === 'theme.updated') {
+      this.state.audit[0] = { ...this.state.audit[0], at: new Date().toISOString(), detail };
+      return;
+    }
     this.state.audit.unshift({
       id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
       at: new Date().toISOString(),

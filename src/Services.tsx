@@ -104,15 +104,43 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(info?.baseUrl ?? def.baseUrl ?? '');
   const [model, setModel] = useState(info?.model ?? def.defaultModel ?? '');
+  const [internal, setInternal] = useState(Boolean(info?.internal));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [messageOk, setMessageOk] = useState(false);
 
-  const users = state.employees.filter((e) => e.defaultModelId === def.modelId);
+  // Legacy installs (pre-migration) count setup-model users on their card.
+  const users = state.employees.filter(
+    (e) =>
+      e.defaultModelId === def.modelId ||
+      (e.defaultModelId === 'setup-model' &&
+        isJoinedStatus(info?.status) &&
+        !state.models.some((m) => m.id === def.modelId)),
+  );
   const joined = isJoinedStatus(info?.status) || info?.status === 'demo';
+  const hasForm = def.kind === 'api' || def.id === 'opencode';
+  // Fill fields from the CURRENT service info when Edit opens (#46): the
+  // card first renders before the service list loads, so initial state
+  // holds catalog defaults that must not overwrite the chosen model.
+  const openEdit = () => {
+    setBaseUrl(info?.baseUrl ?? def.baseUrl ?? '');
+    setModel(info?.model ?? def.defaultModel ?? '');
+    setInternal(Boolean(info?.internal));
+    setApiKey('');
+    setOpen(true);
+  };
   const payload = () => ({
     id: def.id,
-    ...(def.kind === 'api' ? { apiKey: apiKey.trim(), baseUrl: baseUrl.trim(), model: model.trim() } : {}),
+    ...(def.kind === 'api'
+      ? {
+          apiKey: apiKey.trim(),
+          baseUrl: baseUrl.trim(),
+          model: model.trim(),
+          ...(def.id === 'custom' ? { internal } : {}),
+        }
+      : def.id === 'opencode'
+        ? { model: model.trim(), internal }
+        : {}),
   });
   const act = async (fn: () => Promise<ServicesReport>, okMessage?: string) => {
     setBusy(true);
@@ -164,7 +192,8 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
       <p className="tile-meta">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
       {info?.version && <p className="tile-meta">{info.version}</p>}
       {info?.keyMasked && <p className="tile-meta">{t.aiKeySaved(info.keyMasked)}</p>}
-      {def.outwardNeedsSetup && <p className="tile-meta">⚠️ {t.svcOutwardNote}</p>}
+      {def.outwardNeedsSetup && <p className="tile-meta">{t.svcOutwardNote}</p>}
+      {def.kind === 'demo' && <p className="tile-meta">{t.svcDemoNote}</p>}
       <button type="button" className="link svc-users" onClick={() => setShowUsers(!showUsers)}>
         {t.svcUsedBy(users.length)}
         {users.length > 0 ? (showUsers ? ' ▾' : ' ▸') : ''}
@@ -172,25 +201,29 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
       {showUsers && users.length > 0 && <p className="tile-meta">{users.map((u) => u.name).join(' · ')}</p>}
       {info?.isDefaultBrain && <p className="tile-meta svc-default-tag">{t.svcDefaultBrain}</p>}
       {message && <p className={messageOk ? 'success' : 'error'}>{message}</p>}
-      {open && def.kind === 'api' && (
+      {open && hasForm && (
         <div className="svc-form">
-          <label>
-            {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
-            <input
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder}
-            />
-          </label>
-          {def.keyUrl && (
-            <p className="hint">
-              <a href={def.keyUrl} target="_blank" rel="noreferrer">
-                {t.wizKeyWhere}
-              </a>{' '}
-              {t.wizKeyPrivacy}
-            </p>
+          {def.kind === 'api' && (
+            <>
+              <label>
+                {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder}
+                />
+              </label>
+              {def.keyUrl && (
+                <p className="hint">
+                  <a href={def.keyUrl} target="_blank" rel="noreferrer">
+                    {t.wizKeyWhere}
+                  </a>{' '}
+                  {t.wizKeyPrivacy}
+                </p>
+              )}
+            </>
           )}
           {def.id === 'custom' && (
             <label>
@@ -203,7 +236,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
             </label>
           )}
           <label>
-            {t.svcModelLabel}
+            {def.id === 'opencode' ? t.svcCliModelLabel : t.svcModelLabel}
             <input value={model} onChange={(e) => setModel(e.target.value)} list={`svc-models-${def.id}`} />
             <datalist id={`svc-models-${def.id}`}>
               {(def.modelSuggestions ?? []).filter(Boolean).map((m) => (
@@ -211,10 +244,20 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
               ))}
             </datalist>
           </label>
+          {def.id === 'opencode' && <p className="hint">{t.svcCliModelHint}</p>}
+          {(def.id === 'custom' || def.id === 'opencode') && (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />{' '}
+                {t.svcInternalOwn}
+              </label>
+              <p className="hint">{t.svcInternalOwnHint}</p>
+            </>
+          )}
         </div>
       )}
       <div className="tile-actions svc-actions">
-        {open && def.kind === 'api' ? (
+        {open && hasForm ? (
           <>
             <button disabled={busy} onClick={() => void test()}>
               {busy ? t.svcTesting : t.svcTest}
@@ -232,22 +275,25 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
           </>
         ) : (
           <>
-            {!joined && def.kind === 'api' && (
-              <button className="primary" disabled={busy} onClick={() => setOpen(true)}>
+            {!joined && hasForm && (
+              <button className="primary" disabled={busy} onClick={openEdit}>
                 {t.svcConnect}
               </button>
             )}
-            {!joined && def.kind !== 'api' && (
+            {!joined && !hasForm && (
               <button
                 className="primary"
                 disabled={busy}
-                onClick={() => void act(() => postJson('/api/services/connect', payload()))}
+                onClick={() => {
+                  if (def.kind === 'demo' && !window.confirm(t.svcDemoConfirm)) return;
+                  void act(() => postJson('/api/services/connect', payload()));
+                }}
               >
-                {t.svcConnect}
+                {def.kind === 'demo' ? t.svcTurnOn : t.svcConnect}
               </button>
             )}
-            {joined && def.kind === 'api' && (
-              <button disabled={busy} onClick={() => setOpen(true)}>
+            {joined && hasForm && (
+              <button disabled={busy} onClick={openEdit}>
                 {t.edit}
               </button>
             )}
@@ -269,7 +315,7 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged }: CardP
                 disabled={busy}
                 onClick={() => void act(() => postJson('/api/services/disconnect', { id: def.id }))}
               >
-                {t.svcDisconnect}
+                {def.kind === 'demo' ? t.svcTurnOff : t.svcDisconnect}
               </button>
             )}
           </>
@@ -305,11 +351,13 @@ function PickerRow({
   onExpand,
   onReport,
   onChanged,
+  hasReal,
 }: {
   def: ServiceDef;
   info: ServiceInfo | undefined;
   t: Messages;
   locale: Locale;
+  hasReal: boolean;
   expanded: boolean;
   onExpand: () => void;
   onReport: (report: ServicesReport) => void;
@@ -318,15 +366,27 @@ function PickerRow({
   const [apiKey, setApiKey] = useState('');
   const [baseUrl, setBaseUrl] = useState(info?.baseUrl ?? def.baseUrl ?? '');
   const [model, setModel] = useState(info?.model ?? def.defaultModel ?? '');
+  const [internal, setInternal] = useState(Boolean(info?.internal));
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [messageOk, setMessageOk] = useState(false);
   const joined = isJoinedStatus(info?.status) || info?.status === 'demo';
+  const hasForm = def.kind === 'api' || def.id === 'opencode';
   const payload = () => ({
     id: def.id,
-    ...(def.kind === 'api' ? { apiKey: apiKey.trim(), baseUrl: baseUrl.trim(), model: model.trim() } : {}),
+    ...(def.kind === 'api'
+      ? {
+          apiKey: apiKey.trim(),
+          baseUrl: baseUrl.trim(),
+          model: model.trim(),
+          ...(def.id === 'custom' ? { internal } : {}),
+        }
+      : def.id === 'opencode'
+        ? { model: model.trim(), internal }
+        : {}),
   });
   const connect = async () => {
+    if (def.kind === 'demo' && hasReal && !window.confirm(t.svcDemoConfirm)) return;
     setBusy(true);
     setMessage('');
     try {
@@ -373,54 +433,64 @@ function PickerRow({
         </span>
         {joined ? (
           <span className="svc-added">{t.svcAdded}</span>
-        ) : def.kind === 'api' ? (
+        ) : hasForm ? (
           <button
             type="button"
             className="primary"
             disabled={busy}
-            onClick={onExpand}
+            onClick={() => {
+              // Fill from current info on open, not stale initial state (#46).
+              setBaseUrl(info?.baseUrl ?? def.baseUrl ?? '');
+              setModel(info?.model ?? def.defaultModel ?? '');
+              setInternal(Boolean(info?.internal));
+              onExpand();
+            }}
             aria-expanded={expanded}
           >
             {t.svcConnect}
           </button>
         ) : (
           <button type="button" className="primary" disabled={busy} onClick={() => void connect()}>
-            {t.svcConnect}
+            {def.kind === 'demo' ? t.svcTurnOn : t.svcConnect}
           </button>
         )}
       </div>
-      {expanded && !joined && def.kind === 'api' && (
+      {expanded && !joined && hasForm && (
         <div className="svc-form svc-row-form">
-          <label>
-            {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
-            <input
-              type="password"
-              autoComplete="off"
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              placeholder={info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder}
-            />
-          </label>
-          {def.keyUrl && (
-            <p className="hint">
-              <a href={def.keyUrl} target="_blank" rel="noreferrer">
-                {t.wizKeyWhere}
-              </a>{' '}
-              {t.wizKeyPrivacy}
-            </p>
+          {def.kind === 'api' && (
+            <>
+              <label>
+                {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
+                <input
+                  type="password"
+                  autoComplete="off"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder}
+                />
+              </label>
+              {def.keyUrl && (
+                <p className="hint">
+                  <a href={def.keyUrl} target="_blank" rel="noreferrer">
+                    {t.wizKeyWhere}
+                  </a>{' '}
+                  {t.wizKeyPrivacy}
+                </p>
+              )}
+              {def.id === 'custom' && (
+                <label>
+                  {t.svcAddressLabel}
+                  <input
+                    value={baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                    placeholder="http://localhost:11434/v1"
+                  />
+                </label>
+              )}
+            </>
           )}
-          {def.id === 'custom' && (
-            <label>
-              {t.svcAddressLabel}
-              <input
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="http://localhost:11434/v1"
-              />
-            </label>
-          )}
           <label>
-            {t.svcModelLabel}
+            {def.id === 'opencode' ? t.svcCliModelLabel : t.svcModelLabel}
             <input value={model} onChange={(e) => setModel(e.target.value)} list={`pick-models-${def.id}`} />
             <datalist id={`pick-models-${def.id}`}>
               {(def.modelSuggestions ?? []).filter(Boolean).map((m) => (
@@ -428,6 +498,16 @@ function PickerRow({
               ))}
             </datalist>
           </label>
+          {def.id === 'opencode' && <p className="hint">{t.svcCliModelHint}</p>}
+          {(def.id === 'custom' || def.id === 'opencode') && (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={internal} onChange={(e) => setInternal(e.target.checked)} />{' '}
+                {t.svcInternalOwn}
+              </label>
+              <p className="hint">{t.svcInternalOwnHint}</p>
+            </>
+          )}
           <div className="tile-actions svc-actions">
             <button type="button" disabled={busy} onClick={() => void test()}>
               {busy ? t.svcTesting : t.svcTest}
@@ -542,6 +622,7 @@ export function ServicePicker({
               onExpand={() => setExpandedId(expandedId === def.id ? null : def.id)}
               onReport={onReport}
               onChanged={onChanged}
+              hasReal={(report?.joinedCount ?? 0) > 0}
             />
           ))}
           {results.length > visible && (
@@ -623,7 +704,7 @@ export function SubscriptionsPanel({
           </ol>
           <div className="svc-empty">
             <div className="svc-empty-art" aria-hidden>
-              🧠✨
+              ✦
             </div>
             <h3>{t.svcEmptyTitle}</h3>
             <p className="hint">{t.svcEmptyBody}</p>
@@ -724,7 +805,7 @@ export function DefaultBrainPicker({
   );
   return (
     <article className="card ai-card svc-default">
-      <h3>⭐ {t.svcDefaultTitle}</h3>
+      <h3>{t.svcDefaultTitle}</h3>
       <p className="hint">{t.svcDefaultHint}</p>
       <label>
         {t.defaultModel}

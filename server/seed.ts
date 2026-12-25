@@ -462,7 +462,17 @@ export function hasExistingData(state: OfficeState): boolean {
   if (state.tasks.length > 0 || state.approvals.length > 0) return true;
   // Migration and wizard key-save entries alone do not make a company:
   // during a true first run the key is saved before the template step.
-  if (state.audit.some((a) => a.action !== 'config.migrated' && a.action !== 'setup.saved')) return true;
+  if (
+    state.audit.some(
+      (a) =>
+        a.action !== 'config.migrated' &&
+        a.action !== 'setup.saved' &&
+        // Connecting services / choosing a default brain during the wizard
+        // is not company data yet (#41).
+        !a.action.startsWith('service.'),
+    )
+  )
+    return true;
   const fingerprint = (s: OfficeState) =>
     JSON.stringify({
       departments: s.departments.map((d) => [d.id, d.name, d.floor, d.confidentialOnlyInternal]),
@@ -474,11 +484,13 @@ export function hasExistingData(state: OfficeState): boolean {
         e.managerId,
         // The wizard moves mock-default employees onto the setup model when
         // a key is saved; that alone is still the untouched seed company.
-        e.defaultModelId === 'setup-model' ? 'mock' : e.defaultModelId,
+        e.defaultModelId === 'setup-model' || e.defaultModelId.startsWith('svc-') ? 'mock' : e.defaultModelId,
         e.workspace,
       ]),
       routines: s.routines.map((r) => [r.id, r.name, r.cron, r.employeeId, r.enabled]),
-      models: s.models.filter((m) => m.id !== 'setup-model').map((m) => [m.id, m.adapter, m.model]),
+      models: s.models
+        .filter((m) => m.id !== 'setup-model' && !m.id.startsWith('svc-'))
+        .map((m) => [m.id, m.adapter, m.model]),
     });
   const current = fingerprint(state);
   return current !== fingerprint(seedState('en')) && current !== fingerprint(seedState('zh-TW'));

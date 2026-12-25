@@ -1149,6 +1149,42 @@ function buildArm(side: -1 | 1, shirt: string, skin: string): THREE.Group {
   return arm;
 }
 
+function buildWalker(shirt: string, seed: number): THREE.Group {
+  const skin = SKIN_TONES[seed % SKIN_TONES.length];
+  const pants = PANTS_COLORS[(seed >> 2) % PANTS_COLORS.length];
+  const g = new THREE.Group();
+  for (const side of [-1, 1] as const) {
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.13, 0.82, 0);
+    leg.add(capsule(0.09, 0.5, pants, 0, -0.36, 0));
+    leg.add(box(0.13, 0.08, 0.27, '#f2ede2', 0, -0.78, -0.05));
+    g.add(leg);
+    g.userData[side < 0 ? 'legL' : 'legR'] = leg;
+  }
+  g.add(sphere(0.22, pants, 0, 0.88, 0, { sy: 0.78 }));
+  const torso = capsule(0.225, 0.32, shirt, 0, 1.24, 0, { roughness: 0.9 });
+  g.add(torso);
+  g.add(sphere(0.24, shirt, 0, 1.45, 0, { sx: 1.18, sy: 0.72, roughness: 0.9 }));
+  for (const side of [-1, 1] as const) {
+    const arm = buildArm(side, shirt, skin);
+    arm.position.y = 1.45;
+    arm.rotation.x = 0;
+    const forearm = arm.children[1] as THREE.Group;
+    forearm.rotation.x = 0.25;
+    g.add(arm);
+    g.userData[side < 0 ? 'armL' : 'armR'] = arm;
+  }
+  const head = new THREE.Group();
+  head.position.set(0, 1.79, 0);
+  head.add(cylinder(0.075, 0.085, 0.14, skin, 0, -0.24, 0));
+  head.add(sphere(0.255, skin, 0, 0, 0, { sy: 0.96, roughness: 0.65 }));
+  head.add(buildHair(seed % 6, HAIR_COLORS[(seed >> 3) % HAIR_COLORS.length]));
+  g.add(head);
+  // coffee cup in hand
+  g.add(cylinder(0.05, 0.042, 0.11, '#ffffff', 0.34, 0.82, -0.12, { cast: false }));
+  return g;
+}
+
 function buildMonitor(variant: number, status: Employee['status'], x: number, ry: number): THREE.Group {
   const monitor = new THREE.Group();
   monitor.position.set(x, 0, -0.26);
@@ -1166,7 +1202,11 @@ function buildMonitor(variant: number, status: Employee['status'], x: number, ry
   return monitor;
 }
 
-function buildEmployee(employee: Employee, selected: boolean): THREE.Group {
+function buildEmployee(
+  employee: Employee,
+  selected: boolean,
+  opts: { detail?: boolean; taskTitle?: string } = {},
+): THREE.Group {
   const group = new THREE.Group();
   const seed = hashOf(employee.id + employee.name);
   const skin = SKIN_TONES[seed % SKIN_TONES.length];
@@ -1435,7 +1475,8 @@ function buildEmployee(employee: Employee, selected: boolean): THREE.Group {
     if (selected) group.userData.selectedRing = ring;
   }
 
-  if (employee.status !== 'idle') {
+  const showTask = opts.detail && employee.status === 'working' && opts.taskTitle;
+  if (employee.status !== 'idle' && !showTask) {
     const bubble = speechBubble(employee.status);
     bubble.position.set(0.58, 1.86, 0.62);
     group.add(bubble);
@@ -1443,13 +1484,21 @@ function buildEmployee(employee: Employee, selected: boolean): THREE.Group {
   }
   const label = labelSprite(
     employee.isLead ? `★ ${employee.name}` : employee.name,
-    1.12,
+    opts.detail ? 1.42 : 1.04,
     'rgba(255,253,247,0.96)',
     '#2f3a2e',
     STATUS_COLOR[employee.status],
   );
-  label.position.set(0, 2.22, 0.72);
+  label.position.set(0, opts.detail ? 2.3 : 2.2, 0.72);
   group.add(label);
+  if (showTask) {
+    const title = opts.taskTitle!.length > 16 ? `${opts.taskTitle!.slice(0, 16)}…` : opts.taskTitle!;
+    const pill = labelSprite(title, 0.98, 'rgba(63,107,79,0.96)', '#ffffff');
+    pill.position.set(0, 2.78, 0.72);
+    group.add(pill);
+    group.userData.bubble = pill;
+    group.userData.bubbleBaseY = 2.78;
+  }
 
   group.userData.employeeId = employee.id;
   group.userData.person = person;
@@ -1458,6 +1507,7 @@ function buildEmployee(employee: Employee, selected: boolean): THREE.Group {
   group.userData.armR = armR;
   group.userData.status = employee.status;
   group.userData.phase = (seed % 628) / 100;
+  group.userData.variant = seed % 4;
   return group;
 }
 
@@ -1470,6 +1520,8 @@ function buildPod(
   employees: Employee[],
   selectedId: string | null,
   ceilingY: number,
+  detail = false,
+  taskTitles: Map<string, string> = new Map(),
 ): THREE.Group {
   const pod = new THREE.Group();
   const seed = hashOf(department.id);
@@ -1590,7 +1642,10 @@ function buildPod(
   employees.forEach((employee, i) => {
     const col = i % cols;
     const row = Math.floor(i / cols);
-    const desk = buildEmployee(employee, employee.id === selectedId);
+    const desk = buildEmployee(employee, employee.id === selectedId, {
+      detail,
+      taskTitle: taskTitles.get(employee.id),
+    });
     desk.position.set(-((cols - 1) * 2.08) / 2 + col * 2.08, 0.05, -d / 2 + 1.72 + row * 2.18);
     pod.add(desk);
   });
@@ -1617,6 +1672,8 @@ interface SceneRefs {
   framedFloor: number | 'all' | null;
   aspect: number;
   elevatorCabin: THREE.Object3D | null;
+  elevatorGlow: THREE.Object3D | null;
+  walkers: THREE.Group[];
   scene: THREE.Scene;
   renderer: THREE.WebGLRenderer;
   hemi: THREE.HemisphereLight;
@@ -1731,6 +1788,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       framedFloor: null,
       aspect: 1.8,
       elevatorCabin: null,
+      elevatorGlow: null,
+      walkers: [],
       scene,
       renderer,
       hemi,
@@ -1863,12 +1922,36 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
           }
         }
         if (armL && armR) {
+          const variant = (person.userData.variant as number) ?? 0;
+          armL.rotation.z = 0;
+          armR.rotation.z = 0;
           if (status === 'working') {
-            armL.rotation.x = 0.72 + Math.sin(t * 11 + phase) * 0.13;
-            armR.rotation.x = 0.72 + Math.sin(t * 11 + phase + Math.PI) * 0.13;
+            const speed = 9 + variant * 1.6;
+            armL.rotation.x = 0.72 + Math.sin(t * speed + phase) * 0.13;
+            armR.rotation.x = 0.72 + Math.sin(t * speed + phase + Math.PI) * 0.13;
+            // Occasional mouse reach with the right hand.
+            if (variant === 2) armR.rotation.z = -0.18 + Math.sin(t * 0.9 + phase) * 0.12;
           } else if (status === 'error') {
             armL.rotation.x = 0.35;
             armR.rotation.x = 0.35 + Math.sin(t * 2.4 + phase) * 0.05;
+          } else if (status === 'waiting') {
+            // Raised hand wave: "boss, I need you".
+            armL.rotation.x = 0.68;
+            armR.rotation.x = 2.65 + Math.sin(t * 6 + phase) * 0.16;
+            armR.rotation.z = -0.35 + Math.sin(t * 6 + phase) * 0.22;
+          } else if (variant === 1) {
+            // Periodic stretch, both arms up.
+            const stretch = Math.max(0, Math.sin(t * 0.45 + phase)) ** 6;
+            armL.rotation.x = 0.68 + stretch * 1.9;
+            armR.rotation.x = 0.68 + stretch * 1.9;
+            armL.rotation.z = stretch * 0.4;
+            armR.rotation.z = -stretch * 0.4;
+          } else if (variant === 3) {
+            // Coffee sip rhythm.
+            const sip = Math.max(0, Math.sin(t * 0.6 + phase)) ** 4;
+            armL.rotation.x = 0.68;
+            armR.rotation.x = 0.68 + sip * 0.85;
+            armR.rotation.z = -sip * 0.3;
           } else {
             armL.rotation.x = 0.68 + Math.sin(t * 1.7 + phase) * 0.03;
             armR.rotation.x = 0.68 + Math.cos(t * 1.5 + phase) * 0.03;
@@ -1876,7 +1959,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         }
         const bubble = person.userData.bubble as THREE.Group | undefined;
         if (bubble) {
-          bubble.position.y = 1.86 + Math.sin(t * 2.2 + phase) * 0.035;
+          bubble.position.y =
+            ((person.userData.bubbleBaseY as number) ?? 1.86) + Math.sin(t * 2.2 + phase) * 0.035;
           const dots = bubble.userData.dots as THREE.Mesh[] | undefined;
           dots?.forEach((dot, i) => {
             const bounce = Math.max(0, Math.sin(t * 5 - i * 0.9 + phase));
@@ -1903,6 +1987,26 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         const clamped = Math.min(1, Math.max(0, (tri - 0.1) / 0.8));
         const eased = clamped * clamped * (3 - 2 * clamped);
         refs.elevatorCabin.position.y = 1.15 + eased * Math.max(0, refs.elevatorTop - 1.15);
+        if (refs.elevatorGlow) refs.elevatorGlow.position.y = refs.elevatorCabin.position.y;
+      }
+      for (const walker of refs.walkers) {
+        const speed = (walker.userData.speed as number) ?? 0.55;
+        const offset = (walker.userData.offset as number) ?? 0;
+        const cycle = (((t * speed + offset) % 2) + 2) % 2;
+        const going = cycle < 1;
+        const u = going ? cycle : 2 - cycle;
+        walker.position.x = -7.4 + u * 14.8;
+        walker.position.y = -0.24 + Math.abs(Math.sin(t * 7 + offset * 9)) * 0.045;
+        walker.rotation.y = going ? Math.PI / 2 : -Math.PI / 2;
+        const legL = walker.userData.legL as THREE.Group | undefined;
+        const legR = walker.userData.legR as THREE.Group | undefined;
+        const wArmL = walker.userData.armL as THREE.Group | undefined;
+        const wArmR = walker.userData.armR as THREE.Group | undefined;
+        const swing = Math.sin(t * 7 + offset * 9) * 0.55;
+        if (legL) legL.rotation.x = swing;
+        if (legR) legR.rotation.x = -swing;
+        if (wArmL) wArmL.rotation.x = -swing * 0.7;
+        if (wArmR) wArmR.rotation.x = swing * 0.7;
       }
       for (const cloud of refs.clouds) {
         cloud.position.x =
@@ -1970,7 +2074,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
               polar: 1.09,
               targetY: ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 - 0.15,
             }
-          : { distance: 13.4 * narrowBoost, polar: 1.0, targetY: 0.72 };
+          : { distance: 10.6 * Math.min(narrowBoost, 1.08), polar: 0.94, targetY: 1.05 };
       if (firstFrame || refs.reducedMotion) {
         Object.assign(refs.orbit, goal);
         refs.camGoal = null;
@@ -2095,7 +2199,19 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         const accent = THEME.accentPalette.length
           ? THEME.accentPalette[state.departments.indexOf(department) % THEME.accentPalette.length]
           : department.color;
-        const pod = buildPod({ ...department, color: accent }, employees, selectedId, ceilingY);
+        const taskTitles = new Map(
+          state.tasks
+            .filter((task) => task.status === 'running' || task.status === 'awaiting_approval')
+            .map((task) => [task.employeeId, task.title]),
+        );
+        const pod = buildPod(
+          { ...department, color: accent },
+          employees,
+          selectedId,
+          ceilingY,
+          floor !== 'all',
+          taskTitles,
+        );
         const cell = cells[i] ?? { x: 0, z: 0, w: 5.25, d: 6.55 };
         const size = pod.userData.size as { w: number; d: number };
         const fit = Math.min(cell.w / size.w, cell.d / size.d, 1.16);
@@ -2162,6 +2278,45 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
           chairG.add(cylinder(0.28, 0.32, 0.045, '#4a5568', 0, 0.025, 0.02));
           floorGroup.add(chairG);
         }
+        for (let i = 0; i < 3; i++) {
+          const angle = i * 2.2 + floorNo + 0.9;
+          const lx = Math.cos(angle) * 0.72;
+          const lz = 3.15 + Math.sin(angle) * 0.72;
+          const laptop = new THREE.Group();
+          laptop.position.set(lx, 0.715, lz);
+          laptop.rotation.y = -angle - Math.PI / 2;
+          laptop.add(box(0.34, 0.025, 0.24, '#3c4650', 0, 0.012, 0));
+          const lid = box(0.34, 0.24, 0.02, '#26313b', 0, 0.12, 0.12);
+          lid.rotation.x = -0.28;
+          laptop.add(lid);
+          const scr = texturedPlane(0.3, 0.2, screenTexture(i + floorNo, 'working'), 0, 0.125, 0.105, {
+            basic: true,
+          });
+          scr.rotation.x = -0.28;
+          scr.rotation.y = Math.PI;
+          laptop.add(scr);
+          floorGroup.add(laptop);
+          floorGroup.add(
+            box(
+              0.3,
+              0.012,
+              0.42,
+              '#fffdf7',
+              Math.cos(angle + 0.7) * 0.62,
+              0.715,
+              3.15 + Math.sin(angle + 0.7) * 0.62,
+              {
+                ry: angle,
+                cast: false,
+              },
+            ),
+          );
+        }
+        const easel = makeWhiteboard('#7d9a68', floorNo * 7 + 3);
+        easel.position.set(-2.85, 0, 2.35);
+        easel.rotation.y = 0.65;
+        easel.scale.setScalar(0.82);
+        floorGroup.add(easel);
         const hubLabel = labelSprite('Hub', 1.0, 'rgba(49,87,44,0.94)', '#ffffff');
         hubLabel.position.set(0, 1.62, 3.15);
         floorGroup.add(hubLabel);
@@ -2222,7 +2377,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       [9, buildingHeight + 4.6, -18, 1.4],
       [17, buildingHeight + 2.6, -12, 0.9],
     ];
-    cloudSpots.forEach(([cx, cy, cz, cs], ci) => {
+    (floor === 'all' ? cloudSpots : []).forEach(([cx, cy, cz, cs], ci) => {
       const cloud = new THREE.Group();
       cloud.position.set(cx, cy, cz);
       cloud.userData.baseX = cx;
@@ -2325,13 +2480,19 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         emissiveIntensity: 1.2,
       }),
     );
+    cabin.add(sphere(0.17, '#f2c9a4', 0.28, 0.28, 0.45, { cast: false }));
+    cabin.add(capsule(0.16, 0.3, '#5b8dd9', 0.28, -0.18, 0.45, { cast: false }));
     cabin.position.set(0, 1.15, 0);
+    const elevatorGlow = glowSprite('#ffd98a', 2.6, THEME.lighting === 'day' ? 0.1 : 0.34);
+    elevatorGlow.position.set(0, 1.15, 1.15);
+    elevator.add(elevatorGlow);
     elevator.add(cabin);
     const elevatorSign = labelSprite('Elevator', 0.92, 'rgba(49,87,44,0.94)', '#ffffff');
     elevatorSign.position.set(0, buildingHeight + 0.5, 0);
     elevator.add(elevatorSign);
     world.add(elevator);
     refs.elevatorCabin = cabin;
+    refs.elevatorGlow = elevatorGlow;
     refs.elevatorTop = buildingHeight - 1.45;
 
     /* Roof frame + pergola + string lights (whole building) */
@@ -2362,8 +2523,15 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         THEME.roofSignColor,
         '#ffffff',
       );
-      roofSign.position.set(0, buildingHeight + 0.72, -4.7);
+      roofSign.position.set(0, buildingHeight + 0.52, -4.7);
       world.add(roofSign);
+      const signGlow = glowSprite(
+        THEME.roofSignColor,
+        7.5,
+        THEME.lighting === 'night' ? 0.5 : THEME.lighting === 'sunset' ? 0.28 : 0.07,
+      );
+      signGlow.position.set(0, buildingHeight + 0.52, -4.4);
+      world.add(signGlow);
       // rooftop planters
       for (const px of [-6.8, 6.8]) {
         world.add(box(1.7, 0.42, 0.6, '#a26769', px, beamY + 0.1, 4.6));
@@ -2422,6 +2590,66 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       );
     }
 
+    /* Plaza: paving rings, lamps, benches, fountain, strolling people */
+    const walkers: THREE.Group[] = [];
+    if (floor === 'all') {
+      for (const [rx, rz, rr, rc] of [
+        [0, 6.35, 1.55, THEME.lighting === 'night' ? '#39406b' : '#e3d3ae'],
+        [0, 6.35, 1.18, THEME.lighting === 'night' ? '#454d7d' : '#d8c49a'],
+        [-5.6, 6.15, 0.85, THEME.lighting === 'night' ? '#39406b' : '#e3d3ae'],
+        [5.6, 6.15, 0.85, THEME.lighting === 'night' ? '#39406b' : '#e3d3ae'],
+      ] as [number, number, number, string][]) {
+        const disc = new THREE.Mesh(
+          sharedGeo('disc', () => new THREE.CircleGeometry(1, 40)),
+          mat(rc, { roughness: 1 }),
+        );
+        disc.rotation.x = -Math.PI / 2;
+        disc.scale.setScalar(rr);
+        disc.position.set(rx, -0.225, rz);
+        disc.receiveShadow = true;
+        world.add(disc);
+      }
+      // fountain
+      world.add(cylinder(0.78, 0.88, 0.3, '#b9c4bb', 5.6, -0.1, 6.15));
+      world.add(cylinder(0.66, 0.66, 0.06, '#8fc7dd', 5.6, 0.06, 6.15, { cast: false, roughness: 0.15 }));
+      world.add(cylinder(0.09, 0.14, 0.5, '#9fb0a2', 5.6, 0.22, 6.15));
+      world.add(sphere(0.16, '#cfeaf5', 5.6, 0.55, 6.15, { cast: false, opacity: 0.85 }));
+      for (const lx of [-3.4, 3.4, -8.6, 8.6]) {
+        world.add(cylinder(0.035, 0.05, 1.7, '#3c4a3e', lx, 0.6, 6.55));
+        world.add(
+          sphere(0.13, '#ffe2a8', lx, 1.52, 6.55, {
+            cast: false,
+            emissive: '#d99a2e',
+            emissiveIntensity: THEME.lighting === 'day' ? 0.5 : 1.6,
+          }),
+        );
+        const lampGlow = glowSprite('#ffd98a', 1.15, THEME.lighting === 'day' ? 0.12 : 0.45);
+        lampGlow.position.set(lx, 1.52, 6.55);
+        world.add(lampGlow);
+      }
+      for (const bx of [-5.6, -1.9, 1.9]) {
+        const bench = new THREE.Group();
+        bench.position.set(bx, -0.24, 6.95);
+        bench.add(box(1.5, 0.08, 0.42, '#b98a5e', 0, 0.42, 0));
+        bench.add(box(1.5, 0.34, 0.07, '#a87f52', 0, 0.68, 0.22, { rx: 0.12 }));
+        for (const side of [-1, 1]) bench.add(box(0.08, 0.42, 0.4, '#4a5568', side * 0.62, 0.21, 0));
+        world.add(bench);
+      }
+      const walkerA = buildWalker('#e07856', 5);
+      walkerA.userData.speed = 0.045;
+      walkerA.userData.offset = 0.15;
+      walkerA.position.z = 6.35;
+      world.add(walkerA);
+      walkers.push(walkerA);
+      const walkerB = buildWalker('#5b8dd9', 11);
+      walkerB.userData.speed = 0.036;
+      walkerB.userData.offset = 1.25;
+      walkerB.position.z = 5.72;
+      walkerB.scale.setScalar(0.94);
+      world.add(walkerB);
+      walkers.push(walkerB);
+    }
+    refs.walkers = walkers;
     refs.people = people;
     refs.clouds = clouds;
   }, [state, floor, selectedId]);

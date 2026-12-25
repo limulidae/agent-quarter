@@ -33,6 +33,7 @@ export interface DepartmentDeletionSummary {
   departmentName: string;
   deletedEmployees: string[];
   cancelledTasks: string[];
+  movedTasks: string[];
   disabledRoutines: string[];
   reassignedReports: string[];
 }
@@ -65,7 +66,9 @@ export function deleteDepartmentCascade(
   const members = state.employees.filter((e) => e.departmentId === departmentId);
   const memberIds = new Set(members.map((e) => e.id));
 
-  const running = state.tasks.filter((t) => memberIds.has(t.employeeId) && t.status === 'running');
+  const running = state.tasks.filter(
+    (t) => (memberIds.has(t.employeeId) || t.departmentId === departmentId) && t.status === 'running',
+  );
   if (running.length > 0) {
     const names = running.map((t) => `"${t.title}"`).join(', ');
     return {
@@ -92,6 +95,28 @@ export function deleteDepartmentCascade(
       }
       audit('task.cancelled', `"${task.title}" cancelled: department ${department.name} deleted`);
     }
+  }
+
+  // Tasks created in this department whose employee has since moved away
+  // (#35): follow the employee to their present department instead of
+  // stranding an awaiting-approval draft in a deleted department. Leaving
+  // a confidential department keeps the internal-only rule on the task.
+  const movedTasks: string[] = [];
+  const employeeById = new Map(state.employees.map((e) => [e.id, e]));
+  for (const task of state.tasks) {
+    if (task.departmentId !== departmentId || memberIds.has(task.employeeId)) continue;
+    if (task.status !== 'queued' && task.status !== 'awaiting_approval') continue;
+    const employee = employeeById.get(task.employeeId);
+    if (!employee) continue;
+    task.departmentId = employee.departmentId;
+    if (department.confidentialOnlyInternal) task.confidential = true;
+    task.updatedAt = now;
+    movedTasks.push(task.title);
+    audit(
+      'task.reassigned',
+      `"${task.title}" moved with ${employee.name} out of deleted department ${department.name}` +
+        (department.confidentialOnlyInternal ? ' (kept confidential: internal models only)' : ''),
+    );
   }
 
   const disabledRoutines: string[] = [];
@@ -131,6 +156,7 @@ export function deleteDepartmentCascade(
     departmentName: department.name,
     deletedEmployees: members.map((m) => m.name),
     cancelledTasks,
+    movedTasks,
     disabledRoutines,
     reassignedReports,
   };
@@ -139,6 +165,7 @@ export function deleteDepartmentCascade(
     `Deleted department ${department.name} with ${members.length} employee(s)` +
       (members.length ? ` (${summary.deletedEmployees.join(', ')})` : '') +
       (cancelledTasks.length ? `; cancelled ${cancelledTasks.length} task(s)` : '') +
+      (movedTasks.length ? `; moved ${movedTasks.length} task(s) with their employees` : '') +
       (disabledRoutines.length ? `; disabled ${disabledRoutines.length} routine(s)` : ''),
   );
   return { summary };

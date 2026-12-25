@@ -25,8 +25,8 @@ import type {
 import {
   cronToPicker,
   describeCron,
+  cronHasNextRun,
   isValidCron,
-  nextRunAt,
   pickerToCron,
   type ScheduleFrequency,
   type SchedulePicker,
@@ -35,7 +35,9 @@ import { ancestorsOf, buildOrgChildren, focusedSubtreeIds, reportCount, BOSS_ID 
 import {
   deleteJson,
   fetchExport,
+  fetchScheduleInfo,
   fetchSetupStatus,
+  type ScheduleInfo,
   fetchState,
   patchJson,
   postJson,
@@ -55,6 +57,208 @@ import {
 } from '../shared/theme';
 
 type Tab = 'office' | 'org' | 'tasks' | 'routines' | 'approvals' | 'models' | 'settings';
+
+/* Inline SVG icon set — one consistent stroke style, no emoji icons. */
+const ICON_PATHS: Record<string, ReactNode> = {
+  building: (
+    <>
+      <path d="M4 21V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v16" />
+      <path d="M16 9h3a1 1 0 0 1 1 1v11" />
+      <path d="M2 21h20" />
+      <path d="M8 7h2M8 11h2M8 15h2M12 7h0M12 11h0M12 15h0" />
+    </>
+  ),
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </>
+  ),
+  gear: (
+    <>
+      <circle cx="12" cy="12" r="3.2" />
+      <path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1" />
+    </>
+  ),
+  hand: (
+    <>
+      <path d="M8 12V5.5a1.5 1.5 0 0 1 3 0V11m0-6.5v-1a1.5 1.5 0 0 1 3 0V11m0-6a1.5 1.5 0 0 1 3 0v7m0-4a1.5 1.5 0 0 1 3 0v5a7 7 0 0 1-7 7h-1a7 7 0 0 1-6-3.3L4.6 13a1.6 1.6 0 0 1 2.7-1.6L8 13" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.8-3.8" />
+    </>
+  ),
+  check: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m8.5 12.5 2.5 2.5 4.5-5" />
+    </>
+  ),
+  alert: (
+    <>
+      <path d="M12 3 2.5 20h19Z" />
+      <path d="M12 10v4M12 17.5h0" />
+    </>
+  ),
+  send: (
+    <>
+      <path d="M21 3 10 14" />
+      <path d="M21 3 14 21l-4-7-7-4Z" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="11" width="14" height="9" rx="2" />
+      <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </>
+  ),
+  seat: (
+    <>
+      <path d="M6 11V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v5" />
+      <path d="M4 13a2 2 0 0 1 4 0v1h8v-1a2 2 0 0 1 4 0v3a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2Z" />
+      <path d="M6 20v1M18 20v1" />
+    </>
+  ),
+  palette: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="8.5" cy="10" r="1" fill="currentColor" />
+      <circle cx="12" cy="7.5" r="1" fill="currentColor" />
+      <circle cx="15.5" cy="10" r="1" fill="currentColor" />
+      <path d="M12 21a2.5 2.5 0 0 1 0-5h2a4 4 0 0 0 4-4" />
+    </>
+  ),
+  camera: (
+    <>
+      <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z" />
+      <circle cx="12" cy="14" r="3.5" />
+    </>
+  ),
+  moon: (
+    <>
+      <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" />
+    </>
+  ),
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.5 4.5l1.4 1.4M18.1 18.1l1.4 1.4M19.5 4.5l-1.4 1.4M5.9 18.1l-1.4 1.4" />
+    </>
+  ),
+  mask: (
+    <>
+      <path d="M3 5c3 1.5 6 2 9 2s6-.5 9-2c0 7-3 13-9 15C6 18 3 12 3 5Z" />
+      <path d="M7.5 10h.01M16.5 10h.01M9 15c1.8 1.2 4.2 1.2 6 0" />
+    </>
+  ),
+  clipboard: (
+    <>
+      <rect x="5" y="4" width="14" height="17" rx="2" />
+      <path d="M9 4a3 3 0 0 1 6 0" />
+      <path d="M9 11h6M9 15h4" />
+    </>
+  ),
+  telescope: (
+    <>
+      <path d="m14 4 6 6-9 3-3-3Z" />
+      <path d="m11 13-4 8M14 14l3 7M8 16l-3 5" />
+    </>
+  ),
+  party: (
+    <>
+      <path d="M5 21 8 10l6 6Z" />
+      <path d="M14 4h.01M19 7h.01M16 11h.01M21 13h.01M11 2h.01" />
+      <path d="M15 7c1.5.5 2.5-.5 3-2M18 12c1.5.5 2.5-.5 3-2" />
+    </>
+  ),
+  brain: (
+    <>
+      <path d="M12 4a4 4 0 0 1 4 4c2 .5 3 2 3 4a5 5 0 0 1-3 4.6V19a2 2 0 0 1-2 2h-2Z" />
+      <path d="M12 4a4 4 0 0 0-4 4c-2 .5-3 2-3 4a5 5 0 0 0 3 4.6V19a2 2 0 0 0 2 2h2Z" />
+    </>
+  ),
+  sprout: (
+    <>
+      <path d="M12 21v-8" />
+      <path d="M12 13C12 9 9 6 4.5 6c0 4.5 3 7 7.5 7Z" />
+      <path d="M12 11c0-4 3-7 7.5-7 0 4.5-3 7-7.5 7Z" />
+    </>
+  ),
+  store: (
+    <>
+      <path d="M4 10v10h16V10" />
+      <path d="M3 6l1.5-3h15L21 6c0 2-1.5 3.5-3.5 3.5S14 8 12 8s-3.5 1.5-5.5 1.5S3 8 3 6Z" />
+      <path d="M9 20v-6h6v6" />
+    </>
+  ),
+  news: (
+    <>
+      <rect x="3" y="5" width="15" height="14" rx="2" />
+      <path d="M18 9h2a1 1 0 0 1 1 1v8a2 2 0 0 1-2 2" />
+      <path d="M7 9h7M7 13h7M7 17h4" />
+    </>
+  ),
+  code: (
+    <>
+      <rect x="3" y="4" width="18" height="13" rx="2" />
+      <path d="m9 9-2.5 2L9 13M15 9l2.5 2L15 13M8 21h8" />
+    </>
+  ),
+  square: (
+    <>
+      <rect x="4" y="4" width="16" height="16" rx="3" strokeDasharray="4 3" />
+    </>
+  ),
+  star: (
+    <>
+      <path d="m12 3 2.7 5.6 6.1.8-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.4l6.1-.8Z" />
+    </>
+  ),
+  home: (
+    <>
+      <path d="m3 11 9-8 9 8" />
+      <path d="M5 10v10h14V10" />
+    </>
+  ),
+  cloud: (
+    <>
+      <path d="M7 18a4.5 4.5 0 0 1-.4-9A6 6 0 0 1 18.3 11 3.8 3.8 0 0 1 17.5 18Z" />
+    </>
+  ),
+  play: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="m10 8.5 6 3.5-6 3.5Z" />
+    </>
+  ),
+  sparkle: (
+    <>
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z" />
+      <path d="M19 15l.9 2.6L22.5 18.5l-2.6.9L19 22l-.9-2.6-2.6-.9 2.6-.9Z" />
+    </>
+  ),
+};
+export function Icon({ name, size = 16 }: { name: string; size?: number }) {
+  return (
+    <svg
+      className="icon"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {ICON_PATHS[name] ?? ICON_PATHS.sparkle}
+    </svg>
+  );
+}
 
 const LocaleContext = createContext<Messages>(MESSAGES.en);
 const useT = () => useContext(LocaleContext);
@@ -101,6 +305,11 @@ export default function App() {
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
   });
   const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(''), 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
     localStorage.setItem('aq-dark', dark ? '1' : '0');
@@ -163,6 +372,10 @@ export default function App() {
     () => (state ? [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b) : []),
     [state],
   );
+  const navRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    navRef.current?.querySelector('button.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
   const pendingApprovals = state?.approvals.filter((a) => a.status === 'pending').length ?? 0;
   const selected = state?.employees.find((e) => e.id === selectedId) ?? null;
 
@@ -173,8 +386,20 @@ export default function App() {
 
   if (!state) {
     return (
-      <div className="loading">
-        {t.loading}
+      <div className="loading" role="status" aria-label={t.loading}>
+        <div className="skeleton-shell" aria-hidden="true">
+          <div className="skeleton-bar wide" />
+          <div className="skeleton-row">
+            <div className="skeleton-card" />
+            <div className="skeleton-card" />
+            <div className="skeleton-card" />
+            <div className="skeleton-card" />
+          </div>
+          <div className="skeleton-stage">
+            <span className="skeleton-building" />
+          </div>
+        </div>
+        <p className="loading-text">{t.loading}</p>
         {error && <p className="error">{error}</p>}
       </div>
     );
@@ -195,7 +420,7 @@ export default function App() {
         <header className="topbar">
           <div className="brand">
             <span className="brand-mark" aria-hidden="true">
-              🏢
+              <Icon name="building" size={22} />
             </span>
             <div className="brand-text">
               <h1>Agent Quarter</h1>
@@ -205,7 +430,7 @@ export default function App() {
               </p>
             </div>
           </div>
-          <nav>
+          <nav ref={navRef}>
             {(
               [
                 ['office', t.tabOffice],
@@ -227,8 +452,12 @@ export default function App() {
               className={`stat-pill pending${pendingApprovals > 0 ? ' alert' : ''}`}
               onClick={() => setTab('approvals')}
             >
-              <span className="pending-full">⏳ {t.statPending(pendingApprovals)}</span>
-              <span className="pending-short">⏳ {pendingApprovals}</span>
+              <span className="pending-full">
+                <Icon name="clock" /> {t.statPending(pendingApprovals)}
+              </span>
+              <span className="pending-short">
+                <Icon name="clock" /> {pendingApprovals}
+              </span>
             </button>
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
@@ -237,7 +466,7 @@ export default function App() {
               {t.paletteOpen}
             </button>
             <button type="button" className="ghost" aria-pressed={dark} onClick={() => setDark(!dark)}>
-              {dark ? t.themeToggleLight : t.themeToggleDark}
+              <Icon name={dark ? 'sun' : 'moon'} /> {dark ? t.themeToggleLight : t.themeToggleDark}
             </button>
             <select
               aria-label="Language"
@@ -258,27 +487,81 @@ export default function App() {
           </p>
         )}
         {notice && (
-          <p className="notice banner" role="status">
-            {notice}{' '}
-            <button type="button" className="ghost small" onClick={() => setNotice('')}>
+          <div className="toast" role="status">
+            <Icon name="check" size={18} />
+            <span>{notice}</span>
+            <button type="button" className="ghost small" onClick={() => setNotice('')} aria-label={t.close}>
               ✕
             </button>
-          </p>
+          </div>
         )}
         {setup?.demo && (
           <div className="demo-banner">
-            <span>🎭 {t.demoBanner}</span>
+            <span>
+              <Icon name="mask" /> {t.demoBanner}
+            </span>
             <button className="primary small" onClick={() => setWizardOpen(true)}>
               {t.demoBannerAction}
             </button>
           </div>
         )}
+        <nav className="bottom-nav" aria-label="Primary">
+          {(
+            [
+              ['office', 'building', t.tabOffice],
+              ['org', 'seat', t.tabOrg],
+              ['tasks', 'clipboard', t.tabTasks],
+              ['approvals', 'hand', t.tabApprovals],
+              ['models', 'brain', t.tabModels],
+              ['routines', 'telescope', t.tabRoutines],
+              ['settings', 'gear', t.tabSettings],
+            ] as [Tab, string, string][]
+          ).map(([key, icon, label]) => (
+            <button
+              key={key}
+              className={tab === key ? 'active' : ''}
+              onClick={() => setTab(key)}
+              aria-current={tab === key ? 'page' : undefined}
+            >
+              <Icon name={icon} size={21} />
+              <span>{label}</span>
+              {key === 'approvals' && pendingApprovals > 0 && (
+                <span className="bottom-badge">{pendingApprovals}</span>
+              )}
+            </button>
+          ))}
+        </nav>
         {wizardOpen && (
           <SetupWizard
             setup={setup}
             hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
             existingInstall={Boolean(setup?.existingInstall)}
             onClose={() => setWizardOpen(false)}
+            canSample={state.models.some((m) => m.adapter === 'mock') && state.employees.length > 0}
+            onSampleTask={async () => {
+              const mock = state.models.find((m) => m.adapter === 'mock');
+              const employee = state.employees[0];
+              setWizardOpen(false);
+              setTab('office');
+              setFloor('all');
+              if (mock && employee) {
+                setSelectedId(employee.id);
+                try {
+                  await postJson('/api/tasks', {
+                    title: t.wizSampleTitle,
+                    prompt: t.wizSampleTitle,
+                    employeeId: employee.id,
+                    outward: false,
+                    confidential: false,
+                    modelOverrideId: mock.id,
+                  });
+                  setNotice(t.dispatched);
+                } catch (err) {
+                  setError(String(err instanceof Error ? err.message : err));
+                }
+                await refresh();
+              }
+            }}
             onDone={async () => {
               localStorage.removeItem('aq-setup-skipped');
               await refreshSetup();
@@ -295,7 +578,9 @@ export default function App() {
                   className={`floor-card whole${floor === 'all' ? ' active' : ''}`}
                   onClick={() => setFloor('all')}
                 >
-                  <span className="floor-card-title">🏢 {t.allFloors}</span>
+                  <span className="floor-card-title">
+                    <Icon name="building" /> {t.allFloors}
+                  </span>
                   <span className="floor-card-meta">
                     {t.statFloors(floors.length)} · {t.statDepartments(state.departments.length)} ·{' '}
                     {t.floorWorking(state.employees.filter((e) => e.status === 'working').length)}
@@ -342,16 +627,17 @@ export default function App() {
               <div className="office-tools">
                 <EmployeeSearch state={state} onPick={jumpToEmployee} />
                 <button type="button" className="ghost theme-open" onClick={() => setThemeOpen(true)}>
-                  {t.themeStudio}
+                  <Icon name="palette" /> {t.themeStudio}
                 </button>
                 <button
                   type="button"
                   className="ghost"
                   onClick={() => window.dispatchEvent(new CustomEvent('aq-snapshot'))}
                 >
-                  {t.shareSnapshot}
+                  <Icon name="camera" /> {t.shareSnapshot}
                 </button>
-                <span className="hint">{t.officeHint}</span>
+                <span className="hint office-hint-desktop">{t.officeHint}</span>
+                <span className="hint office-hint-touch">{t.officeGestureHint}</span>
               </div>
               <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
               <div className="dept-strip" aria-label={t.departments(state.departments.length, floors.length)}>
@@ -678,13 +964,18 @@ function EmployeeCard({
       <label>
         {t.defaultModel}
         <select
-          value={employee.defaultModelId}
+          value={state.models.some((m) => m.id === employee.defaultModelId) ? employee.defaultModelId : ''}
           onChange={(e) =>
             void patchJson(`/api/employees/${employee.id}`, { defaultModelId: e.target.value }).then(
               onChanged,
             )
           }
         >
+          {!state.models.some((m) => m.id === employee.defaultModelId) && (
+            <option value="" disabled>
+              {employee.defaultModelId}
+            </option>
+          )}
           {state.models.map((m) => (
             <option key={m.id} value={m.id}>
               {m.name}
@@ -774,7 +1065,7 @@ function TaskForm({
             aria-pressed={outward}
             onClick={() => setOutward(!outward)}
           >
-            📤 {t.outward}
+            <Icon name="send" /> {t.outward}
           </button>
           <button
             type="button"
@@ -782,7 +1073,7 @@ function TaskForm({
             aria-pressed={confidential}
             onClick={() => setConfidential(!confidential)}
           >
-            🔒 {t.confidential}
+            <Icon name="lock" /> {t.confidential}
           </button>
         </div>
       </details>
@@ -908,48 +1199,43 @@ function OrgChart({
 
   const nodeById = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
-  const fit = useCallback(() => {
+  // Readable-first framing: never shrink cards below a legible size to
+  // fit the whole subtree. On phones the focused node sits centered at
+  // a readable scale and the rest is a swipe away (focus mode: one
+  // node + two levels, pan to explore, tap to drill).
+  const frameReadable = useCallback(() => {
     const vp = viewportRef.current;
     if (!vp) return;
-    const scale = Math.min(
+    const fitScale = Math.min(
       1,
       (vp.clientWidth - 32) / Math.max(width, 1),
       (vp.clientHeight - 32) / Math.max(height, 1),
     );
+    const minReadable = vp.clientWidth <= 760 ? 0.85 : 0.55;
+    const scale = Math.max(Math.min(fitScale, 1), minReadable);
+    const focusNode = nodes.find((n) => n.id === effectiveFocus);
+    const focusCenter = focusNode ? focusNode.x + focusNode.w / 2 : width / 2;
     setTransform({
-      scale: Math.max(scale, 0.15),
-      x: (vp.clientWidth - width * scale) / 2,
-      y: 16,
+      scale,
+      x: scale <= fitScale ? (vp.clientWidth - width * scale) / 2 : vp.clientWidth / 2 - focusCenter * scale,
+      y: 18,
     });
-  }, [width, height]);
+  }, [width, height, nodes, effectiveFocus]);
 
-  // Initial view: fit the whole focused subtree so no edge card is
-  // clipped; only a truly huge team (fit below 38%) starts centered
-  // and pans instead of shrinking cards to illegible.
+  const fit = frameReadable;
+
   useEffect(() => {
     if (!fittedRef.current && width > 0) {
       fittedRef.current = true;
-      const vp = viewportRef.current;
-      if (!vp) return;
-      const fitScale = Math.min(
-        1,
-        (vp.clientWidth - 32) / Math.max(width, 1),
-        (vp.clientHeight - 32) / Math.max(height, 1),
-      );
-      const scale = Math.max(Math.min(fitScale, 1), 0.38);
-      setTransform({
-        scale,
-        x: (vp.clientWidth - width * scale) / 2,
-        y: 16,
-      });
+      frameReadable();
     }
-  }, [width, height]);
+  }, [width, height, frameReadable]);
 
   const zoomBy = (factor: number) => {
     const vp = viewportRef.current;
     if (!vp) return;
     setTransform((prev) => {
-      const scale = Math.min(1.6, Math.max(0.15, prev.scale * factor));
+      const scale = Math.min(1.6, Math.max(vp.clientWidth <= 760 ? 0.6 : 0.3, prev.scale * factor));
       const cx = vp.clientWidth / 2;
       const cy = vp.clientHeight / 2;
       return {
@@ -990,7 +1276,7 @@ function OrgChart({
       <div className="org-breadcrumb" aria-label={t.orgChart}>
         {breadcrumb.map((id, i) => {
           const person = id === BOSS_ID ? null : state.employees.find((e) => e.id === id);
-          const label = id === BOSS_ID ? `🏢 ${t.boss}` : (person?.name ?? id);
+          const label = id === BOSS_ID ? t.boss : (person?.name ?? id);
           const isLast = i === breadcrumb.length - 1;
           return (
             <span key={id} className="crumb-wrap">
@@ -1015,6 +1301,7 @@ function OrgChart({
           </>
         )}
         <span className="hint org-focus-hint">{t.orgFocusHint}</span>
+        <span className="hint org-mobile-hint">{t.orgMobileHint}</span>
         <input
           className="search-input"
           type="search"
@@ -1203,7 +1490,7 @@ function OrgChart({
                   }}
                   onPointerDown={(e) => e.stopPropagation()}
                 >
-                  🪑
+                  <Icon name="seat" size={17} />
                 </button>
                 {node.subtreeReports > node.childIds.length && (
                   <span className="hidden-reports">
@@ -1239,6 +1526,40 @@ function OrgChart({
 /* cards on the page, full forms in drawers.                           */
 /* ------------------------------------------------------------------ */
 
+function EmptyArt({ kind }: { kind: string }) {
+  // Small illustrated scene per empty state — a desk, a plant, a sun —
+  // instead of a lone emoji on a blank panel.
+  return (
+    <svg className="empty-art" viewBox="0 0 220 120" role="img" aria-hidden="true">
+      <ellipse cx="110" cy="106" rx="86" ry="9" className="ea-ground" />
+      <circle cx="182" cy="26" r="13" className="ea-sun" />
+      <rect x="26" y="34" width="58" height="52" rx="6" className="ea-window" />
+      <path d="M55 34v52M26 60h58" className="ea-window-bar" />
+      <circle cx="41" cy="47" r="6" className="ea-sun" />
+      <rect x="104" y="72" width="72" height="7" rx="3" className="ea-desk" />
+      <path d="M112 79v24M168 79v24" className="ea-leg" />
+      <rect x="122" y="48" width="36" height="25" rx="3" className="ea-screen" />
+      <path d="M128 57h24M128 64h16" className="ea-line" />
+      <circle cx="140" cy="40" r="9" className="ea-head" />
+      <path d="M131 40a9 9 0 0 1 18 0Z" className="ea-hair" />
+      <path d="M128 72c1-9 6-14 12-14s11 5 12 14Z" className="ea-shirt" />
+      <path d="M52 106V88" className="ea-leg" />
+      <path
+        d="M52 92c0-8-6-13-14-13 0 8 6 13 14 13ZM52 88c0-8 6-13 14-13 0 8-6 13-14 13Z"
+        className="ea-leaf"
+      />
+      {kind === 'party' && (
+        <>
+          <path d="M96 22l3 7M118 14l1 8M140 20l-3 7" className="ea-confetti" />
+          <circle cx="106" cy="34" r="2.6" className="ea-dot-a" />
+          <circle cx="130" cy="30" r="2.6" className="ea-dot-b" />
+        </>
+      )}
+      {kind === 'telescope' && <path d="m158 30 22 14-6 8-20-12Z" className="ea-scope" />}
+    </svg>
+  );
+}
+
 function EmptyState({
   icon,
   title,
@@ -1252,9 +1573,7 @@ function EmptyState({
 }) {
   return (
     <div className="empty-state">
-      <div className="empty-icon" aria-hidden="true">
-        {icon}
-      </div>
+      <EmptyArt kind={icon} />
       <h3>{title}</h3>
       <p>{body}</p>
       {action}
@@ -1300,16 +1619,16 @@ const TASK_COLUMNS: {
   label: (t: Messages) => string;
   icon: string;
 }[] = [
-  { key: 'queued', statuses: ['queued'], label: (t) => t.colQueued, icon: '🕐' },
-  { key: 'running', statuses: ['running'], label: (t) => t.colRunning, icon: '⚙️' },
-  { key: 'awaiting', statuses: ['awaiting_approval'], label: (t) => t.colAwaiting, icon: '✋' },
-  { key: 'check', statuses: ['needs_verification'], label: (t) => t.colNeedsCheck, icon: '🔍' },
-  { key: 'done', statuses: ['done'], label: (t) => t.colDone, icon: '✅' },
+  { key: 'queued', statuses: ['queued'], label: (t) => t.colQueued, icon: 'clock' },
+  { key: 'running', statuses: ['running'], label: (t) => t.colRunning, icon: 'gear' },
+  { key: 'awaiting', statuses: ['awaiting_approval'], label: (t) => t.colAwaiting, icon: 'hand' },
+  { key: 'check', statuses: ['needs_verification'], label: (t) => t.colNeedsCheck, icon: 'search' },
+  { key: 'done', statuses: ['done'], label: (t) => t.colDone, icon: 'check' },
   {
     key: 'failed',
     statuses: ['failed', 'rejected', 'closed', 'interrupted'],
     label: (t) => t.colFailed,
-    icon: '⚠️',
+    icon: 'alert',
   },
 ];
 
@@ -1359,7 +1678,7 @@ function TasksPanel({
       </div>
       {state.tasks.length === 0 ? (
         <EmptyState
-          icon="📋"
+          icon="clipboard"
           title={t.emptyTasksTitle}
           body={t.emptyTasksBody}
           action={
@@ -1375,7 +1694,7 @@ function TasksPanel({
             return (
               <section key={col.key} className={`kanban-col col-${col.key}`}>
                 <header>
-                  <span aria-hidden="true">{col.icon}</span> {col.label(t)}
+                  <Icon name={col.icon} /> {col.label(t)}
                   <span className="col-count">{tasks.length}</span>
                 </header>
                 <div className="kanban-cards">
@@ -1394,8 +1713,22 @@ function TasksPanel({
                         <span className="task-card-meta">
                           <Avatar employee={employee} size={20} /> {employee?.name ?? t.deletedEmployee}
                           {task.outward ? ` · ${task.phase === 'draft' ? t.phaseDraft : t.phaseExecute}` : ''}
-                          {task.confidential ? ` · 🔒` : ''}
-                          {task.resultIsMock || task.draftIsMock ? ` · 🎭` : ''}
+                          {task.confidential ? (
+                            <>
+                              {' '}
+                              · <Icon name="lock" size={12} />
+                            </>
+                          ) : (
+                            ''
+                          )}
+                          {task.resultIsMock || task.draftIsMock ? (
+                            <>
+                              {' '}
+                              · <Icon name="mask" size={12} />
+                            </>
+                          ) : (
+                            ''
+                          )}
                         </span>
                         <span className="task-card-meta dim">
                           {modelName(task.modelUsedId ?? task.modelOverrideId)} ·{' '}
@@ -1499,6 +1832,20 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
   const t = useT();
   const [editing, setEditing] = useState<Routine | 'new' | null>(null);
   const [message, setMessage] = useState('');
+  // Next runs come from the server (its time zone is when routines fire).
+  const [scheduleInfo, setScheduleInfo] = useState<ScheduleInfo | null>(null);
+  const routinesKey = state.routines.map((r) => `${r.id}:${r.cron}:${r.enabled}`).join('|');
+  useEffect(() => {
+    let cancelled = false;
+    fetchScheduleInfo()
+      .then((info) => {
+        if (!cancelled) setScheduleInfo(info);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [routinesKey]);
   const act = async (fn: () => Promise<unknown>) => {
     try {
       await fn();
@@ -1514,6 +1861,7 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
         <div>
           <h2>{t.routines}</h2>
           <p className="hint">{t.routinesHint}</p>
+          {scheduleInfo && <p className="hint">{t.scheduleServerTz(scheduleInfo.timeZone)}</p>}
         </div>
         <span className="toolbar-spacer" />
         <button className="primary" onClick={() => setEditing('new')}>
@@ -1523,7 +1871,7 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
       {message && <p className="error banner">{message}</p>}
       {state.routines.length === 0 ? (
         <EmptyState
-          icon="🔭"
+          icon="telescope"
           title={t.emptyRoutinesTitle}
           body={t.emptyRoutinesBody}
           action={
@@ -1537,7 +1885,8 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
           {state.routines.map((routine) => {
             const employee = state.employees.find((e) => e.id === routine.employeeId);
             const dept = state.departments.find((d) => d.id === employee?.departmentId);
-            const next = routine.enabled ? nextRunAt(routine.cron) : null;
+            const nextIso = routine.enabled ? scheduleInfo?.nextRuns[routine.id] : null;
+            const next = nextIso ? new Date(nextIso) : null;
             const lastTask = state.tasks.find((x) => x.routineId === routine.id);
             return (
               <article
@@ -1557,11 +1906,13 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                     <span className="switch-label">{routine.enabled ? t.routineOn : t.routineOff}</span>
                   </label>
                 </div>
-                <p className="schedule-line">🕐 {describeCron(routine.cron, scheduleWords(t))}</p>
+                <p className="schedule-line">
+                  <Icon name="clock" size={13} /> {describeCron(routine.cron, scheduleWords(t))}
+                </p>
                 <p className="task-card-meta">
                   <Avatar employee={employee} size={22} /> {employee?.name ?? t.deletedEmployee}
                   {dept ? ` · ${dept.name}` : ''}
-                  {routine.outward ? ` · ✋ ${t.outwardApproval}` : ''}
+                  {routine.outward ? ` · ${t.outwardApproval}` : ''}
                 </p>
                 <p className="tile-desc">{routine.prompt}</p>
                 <p className="tile-meta">
@@ -1574,7 +1925,7 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                 </p>
                 <div className="tile-actions">
                   <button onClick={() => void act(() => postJson(`/api/routines/${routine.id}/run`, {}))}>
-                    ▶ {t.runNow}
+                    <Icon name="play" size={13} /> {t.runNow}
                   </button>
                   <button className="tile-edit" onClick={() => setEditing(routine)}>
                     {t.edit}
@@ -1589,6 +1940,7 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
         <Drawer title={editing === 'new' ? t.newRoutine : t.editRoutine} onClose={() => setEditing(null)}>
           <RoutineForm
             state={state}
+            serverTimeZone={scheduleInfo?.timeZone}
             routine={editing === 'new' ? null : editing}
             onDone={async () => {
               setEditing(null);
@@ -1604,11 +1956,13 @@ function RoutinesPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
 function RoutineForm({
   state,
   routine,
+  serverTimeZone,
   onDone,
   onCancel,
 }: {
   state: OfficeState;
   routine: Routine | null;
+  serverTimeZone?: string;
   onDone: () => void;
   onCancel?: () => void;
 }) {
@@ -1626,8 +1980,8 @@ function RoutineForm({
   const cron = pickerToCron(picker);
   const save = async () => {
     if (busy) return;
-    if (picker.frequency === 'custom' && !isValidCron(picker.cron)) {
-      setError(t.schedCustom(picker.cron));
+    if (!isValidCron(cron) || !cronHasNextRun(cron)) {
+      setError(t.schedNeverRuns);
       return;
     }
     setBusy(true);
@@ -1758,7 +2112,10 @@ function RoutineForm({
               ))}
             </div>
           )}
-          <p className="schedule-preview">🕐 {describeCron(cron, scheduleWords(t))}</p>
+          <p className="schedule-preview">
+            <Icon name="clock" size={13} /> {describeCron(cron, scheduleWords(t))}
+            {serverTimeZone ? ` · ${t.scheduleServerTz(serverTimeZone)}` : ''}
+          </p>
           <details className="advanced-inline">
             <summary>{t.advancedCron}</summary>
             <input
@@ -1869,13 +2226,15 @@ function ApprovalsPanel({
         </div>
       </div>
       {pending.length === 0 && needsCheck.length === 0 ? (
-        <EmptyState icon="🎉" title={t.approvalsEmptyTitle} body={t.approvalsEmptyBody} />
+        <EmptyState icon="party" title={t.approvalsEmptyTitle} body={t.approvalsEmptyBody} />
       ) : (
         <>
           {pending.length > 0 && <div className="card-grid">{pending.map(approvalCard)}</div>}
           {needsCheck.length > 0 && (
             <>
-              <h3 className="section-title">🔍 {t.needsVerificationQueue}</h3>
+              <h3 className="section-title">
+                <Icon name="search" /> {t.needsVerificationQueue}
+              </h3>
               <p className="hint">{t.approveAgainHint}</p>
               <div className="card-grid">
                 {needsCheck.map((task) => (
@@ -2004,7 +2363,7 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
         ))}
       </div>
       {models.length === 0 ? (
-        <EmptyState icon="🧠" title={t.emptyModelsTitle} body={t.emptyModelsBody} />
+        <EmptyState icon="brain" title={t.emptyModelsTitle} body={t.emptyModelsBody} />
       ) : (
         <div className="card-grid">
           {models.map((model) => {
@@ -2014,12 +2373,30 @@ function ModelsPanel({ state, onChanged }: { state: OfficeState; onChanged: () =
                 <div className="row">
                   <h3>{model.name}</h3>
                   <span className={`pill ${configured ? 'done' : 'failed'}`}>
-                    {configured ? `✅ ${t.modelConfigured}` : `⚠️ ${t.modelNeedsSetup}`}
+                    {configured ? (
+                      <>
+                        <Icon name="check" size={13} /> {t.modelConfigured}
+                      </>
+                    ) : (
+                      <>
+                        <Icon name="alert" size={13} /> {t.modelNeedsSetup}
+                      </>
+                    )}
                   </span>
                 </div>
                 <p className="tile-meta">
                   <span className="runtime-badge">{model.adapter}</span>
-                  {model.internal ? ` 🏠 ${t.filterInternal}` : ` ☁️ ${t.filterExternal}`}
+                  {model.internal ? (
+                    <>
+                      {' '}
+                      <Icon name="home" size={13} /> {t.filterInternal}
+                    </>
+                  ) : (
+                    <>
+                      {' '}
+                      <Icon name="cloud" size={13} /> {t.filterExternal}
+                    </>
+                  )}
                   {model.model ? ` · ${model.model}` : ''}
                 </p>
                 {!configured && <p className="error">{t.internalUnconfigured}</p>}
@@ -2777,9 +3154,12 @@ function EmployeeForm({
   const [title, setTitle] = useState(employee?.title ?? '');
   const [departmentId, setDepartmentId] = useState(employee?.departmentId ?? state.departments[0]?.id ?? '');
   const [managerId, setManagerId] = useState(employee?.managerId ?? '');
-  const [defaultModelId, setDefaultModelId] = useState(
-    employee?.defaultModelId ?? state.defaultModelId ?? 'mock',
-  );
+  const [defaultModelId, setDefaultModelId] = useState(() => {
+    // Never start from a default brain that no longer exists (#50).
+    const wanted = employee?.defaultModelId ?? state.defaultModelId ?? 'mock';
+    if (state.models.some((m) => m.id === wanted)) return wanted;
+    return state.models.find((m) => m.id === 'mock')?.id ?? state.models[0]?.id ?? wanted;
+  });
   const { report: servicesReport } = useServices();
   const brainGroups = groupBrains(state.models, servicesReport);
   const brainOption = (m: ModelConfig) => (
@@ -2898,7 +3278,14 @@ function EmployeeForm({
           </label>
           <label>
             {t.defaultModel}
-            <select value={defaultModelId} onChange={(e) => setDefaultModelId(e.target.value)}>
+            <select
+              value={defaultModelId}
+              onChange={(e) => {
+                setDefaultModelId(e.target.value);
+                // Choosing a default also allows it (#38).
+                setAllowed((prev) => (prev.includes(e.target.value) ? prev : [...prev, e.target.value]));
+              }}
+            >
               {brainGroups.joined.length > 0 && (
                 <optgroup label={t.brainConnectedGroup}>{brainGroups.joined.map(brainOption)}</optgroup>
               )}
@@ -3003,7 +3390,25 @@ function EmployeeForm({
 
 type TemplateId = 'solo' | 'small-business' | 'newsroom' | 'software' | 'blank';
 
-function OfficeIllustration() {
+const TEMPLATE_PREVIEW: Record<string, { floors: number; people: number; accent: string }> = {
+  solo: { floors: 1, people: 3, accent: '#63b08a' },
+  'small-business': { floors: 2, people: 4, accent: '#e5b84f' },
+  newsroom: { floors: 2, people: 4, accent: '#e07856' },
+  software: { floors: 3, people: 4, accent: '#5b8dd9' },
+  blank: { floors: 1, people: 1, accent: '#9db08f' },
+};
+
+function OfficeIllustration({
+  template = 'software',
+  companyName = '',
+  celebrate = false,
+}: {
+  template?: string;
+  companyName?: string;
+  celebrate?: boolean;
+}) {
+  const preview = TEMPLATE_PREVIEW[template] ?? TEMPLATE_PREVIEW.software;
+  const floorRows = Array.from({ length: preview.floors }, (_, i) => i);
   return (
     <svg className="wiz-art" viewBox="0 0 320 190" role="img" aria-label="Agent Quarter office">
       <defs>
@@ -3015,17 +3420,17 @@ function OfficeIllustration() {
       <rect width="320" height="190" rx="18" fill="url(#wizSky)" />
       <circle cx="272" cy="34" r="16" fill="#ffd98a" />
       <ellipse cx="160" cy="176" rx="140" ry="12" fill="#cfe3c8" />
-      {[0, 1, 2].map((f) => (
+      {floorRows.map((f) => (
         <g key={f}>
           <rect x="62" y={128 - f * 42} width="196" height="9" rx="3" fill="#b98a5e" />
           <rect x="66" y={96 - f * 42} width="188" height="32" rx="4" fill="#ffffff" opacity="0.55" />
-          {[0, 1, 2, 3].map((i) => {
+          {Array.from({ length: preview.people }, (_, i) => i).map((i) => {
             const x = 86 + i * 46;
             const y = 128 - f * 42;
             const shirts = ['#e07856', '#5b8dd9', '#63b08a', '#e5b84f'];
             const hairs = ['#4a3226', '#222222', '#8a5a2b', '#c94f4f'];
             return (
-              <g key={i}>
+              <g key={i} className="wiz-person" style={{ animationDelay: `${(i + f) * 0.18}s` }}>
                 <rect x={x - 13} y={y - 8} width="26" height="5" rx="2" fill="#d9b48c" />
                 <rect x={x - 7} y={y - 20} width="14" height="13" rx="5" fill={shirts[(i + f) % 4]} />
                 <circle cx={x} cy={y - 27} r="7.5" fill="#f6cfa8" />
@@ -3038,7 +3443,35 @@ function OfficeIllustration() {
       ))}
       <rect x="56" y="34" width="8" height="104" rx="3" fill="#8a6844" />
       <rect x="256" y="34" width="8" height="104" rx="3" fill="#8a6844" />
-      <path d="M48 40 L160 14 L272 40 L258 40 L160 22 L62 40 Z" fill="#3f6b4f" />
+      <path d="M48 40 L160 14 L272 40 L258 40 L160 22 L62 40 Z" fill={preview.accent} />
+      {companyName.trim() && (
+        <g>
+          <rect
+            x={160 - Math.min(90, 26 + companyName.trim().length * 7)}
+            y="6"
+            width={Math.min(180, 52 + companyName.trim().length * 14)}
+            height="24"
+            rx="12"
+            fill={preview.accent}
+          />
+          <text x="160" y="164" textAnchor="middle" fontSize="13" fontWeight="700" fill="#ffffff">
+            {companyName.trim().slice(0, 14)}
+          </text>
+        </g>
+      )}
+      {celebrate &&
+        [70, 110, 150, 195, 235].map((x, i) => (
+          <g key={x} className={`wiz-confetti c${i}`}>
+            <rect
+              x={x}
+              y={18 + (i % 3) * 10}
+              width="7"
+              height="11"
+              rx="2"
+              fill={['#e07856', '#5b8dd9', '#63b08a', '#e5b84f', '#b56576'][i]}
+            />
+          </g>
+        ))}
       <circle cx="38" cy="150" r="15" fill="#7fb069" />
       <rect x="35" y="160" width="6" height="16" fill="#8a6844" />
       <circle cx="288" cy="146" r="18" fill="#95c184" />
@@ -3049,20 +3482,33 @@ function OfficeIllustration() {
 
 function SetupWizard({
   setup,
-  hasCompany,
-  existingInstall,
+  hasCompany: hasCompanyProp,
+  existingInstall: existingInstallProp,
   onClose,
   onDone,
+  canSample,
+  onSampleTask,
 }: {
   setup: SetupStatus | null;
   hasCompany: boolean;
   existingInstall: boolean;
   onClose: () => void;
   onDone: () => Promise<void>;
+  canSample?: boolean;
+  onSampleTask?: () => Promise<void>;
 }) {
   // Changing services on an existing setup must never flow into the
-  // create-company template step.
-  const changeMode = Boolean(setup?.configured && !setup.demo);
+  // create-company template step. Freeze the mode at open (#41): adding a
+  // service mid-wizard makes the install "configured", but a first-time
+  // user must still reach the company step in this same run.
+  const [frozen] = useState(() => ({
+    changeMode: Boolean(setup?.configured && !setup.demo),
+    hasCompany: hasCompanyProp,
+    existingInstall: existingInstallProp,
+  }));
+  const changeMode = frozen.changeMode;
+  const hasCompany = frozen.hasCompany;
+  const existingInstall = frozen.existingInstall;
   const t = useT();
   const locale: Locale = t === MESSAGES['zh-TW'] ? 'zh-TW' : 'en';
   const { report } = useServices();
@@ -3083,9 +3529,9 @@ function SetupWizard({
       return [];
     }
   });
-  const [fields, setFields] = useState<Record<string, { apiKey: string; baseUrl: string; model: string }>>(
-    {},
-  );
+  const [fields, setFields] = useState<
+    Record<string, { apiKey: string; baseUrl: string; model: string; internal: boolean }>
+  >({});
   const [defaultBrain, setDefaultBrain] = useState(saved.defaultBrain ?? '');
   const [companyName, setCompanyName] = useState(saved.companyName ?? '');
   const [template, setTemplate] = useState<TemplateId>((saved.template as TemplateId) || 'small-business');
@@ -3131,15 +3577,24 @@ function SetupWizard({
     setSelected(next);
     persist({ selected: JSON.stringify(next) });
   };
-  const field = (id: ServiceId) =>
-    fields[id] ?? {
-      apiKey: '',
-      baseUrl: SERVICES.find((s) => s.id === id)?.baseUrl ?? '',
-      model: SERVICES.find((s) => s.id === id)?.defaultModel ?? '',
-    };
-  const setField = (id: ServiceId, patch: Partial<{ apiKey: string; baseUrl: string; model: string }>) =>
-    setFields((prev) => ({ ...prev, [id]: { ...field(id), ...patch } }));
   const infoFor = (id: ServiceId) => report?.services.find((s) => s.id === id);
+  const field = (id: ServiceId) => {
+    if (fields[id]) return fields[id];
+    // Start from the saved service info, not catalog defaults (#46):
+    // re-running the wizard must not reset a chosen model/address.
+    const info = infoFor(id);
+    const def = SERVICES.find((s) => s.id === id);
+    return {
+      apiKey: '',
+      baseUrl: info?.baseUrl ?? def?.baseUrl ?? '',
+      model: info?.model ?? def?.defaultModel ?? '',
+      internal: Boolean(info?.internal),
+    };
+  };
+  const setField = (
+    id: ServiceId,
+    patch: Partial<{ apiKey: string; baseUrl: string; model: string; internal: boolean }>,
+  ) => setFields((prev) => ({ ...prev, [id]: { ...field(id), ...patch } }));
   const realSelected = selected.filter((id) => id !== 'demo');
 
   const testOne = async (id: ServiceId) => {
@@ -3152,6 +3607,7 @@ function SetupWizard({
         apiKey: f.apiKey.trim(),
         baseUrl: f.baseUrl.trim(),
         model: f.model.trim(),
+        internal: f.internal,
       });
       setMessageOk(res.ok);
       setMessage(res.message);
@@ -3176,14 +3632,37 @@ function SetupWizard({
       for (const id of realSelected) {
         const def = SERVICES.find((s) => s.id === id)!;
         const f = field(id);
+        const info = infoFor(id);
+        const alreadyJoined = ['verified', 'joined-unverified', 'test-failed'].includes(info?.status ?? '');
+        // Already added and untouched in this wizard: do not reconnect
+        // (reconnecting with catalog defaults reset the model, #46).
+        const untouched =
+          alreadyJoined &&
+          !f.apiKey.trim() &&
+          f.baseUrl.trim() === (info?.baseUrl ?? def.baseUrl ?? '') &&
+          f.model.trim() === (info?.model ?? def.defaultModel ?? '') &&
+          f.internal === Boolean(info?.internal);
+        if (untouched) continue;
         await postJson('/api/services/connect', {
           id,
           ...(def.kind === 'api'
-            ? { apiKey: f.apiKey.trim(), baseUrl: f.baseUrl.trim(), model: f.model.trim() }
-            : {}),
+            ? {
+                apiKey: f.apiKey.trim(),
+                baseUrl: f.baseUrl.trim(),
+                model: f.model.trim(),
+                ...(def.id === 'custom' ? { internal: f.internal } : {}),
+              }
+            : def.id === 'opencode'
+              ? { model: f.model.trim(), internal: f.internal }
+              : {}),
         });
       }
-      if (realSelected.length === 0) await postJson('/api/services/connect', { id: 'demo' });
+      if (realSelected.length === 0) {
+        await postJson('/api/services/connect', { id: 'demo' });
+      } else if (infoFor('demo')?.status === 'demo') {
+        // Picking real services in the wizard means use them: demo off.
+        await postJson('/api/services/disconnect', { id: 'demo' });
+      }
       await onDone();
       const firstBrain =
         realSelected.length > 0
@@ -3262,18 +3741,20 @@ function SetupWizard({
     onClose();
   };
   const templates: { id: TemplateId; icon: string; name: string; desc: string }[] = [
-    { id: 'solo', icon: '🌱', name: t.tplSolo, desc: t.tplSoloDesc },
-    { id: 'small-business', icon: '🏪', name: t.tplSmall, desc: t.tplSmallDesc },
-    { id: 'newsroom', icon: '📰', name: t.tplNews, desc: t.tplNewsDesc },
-    { id: 'software', icon: '💻', name: t.tplSoftware, desc: t.tplSoftwareDesc },
-    { id: 'blank', icon: '⬜', name: t.tplBlank, desc: t.tplBlankDesc },
+    { id: 'solo', icon: 'sprout', name: t.tplSolo, desc: t.tplSoloDesc },
+    { id: 'small-business', icon: 'store', name: t.tplSmall, desc: t.tplSmallDesc },
+    { id: 'newsroom', icon: 'news', name: t.tplNews, desc: t.tplNewsDesc },
+    { id: 'software', icon: 'code', name: t.tplSoftware, desc: t.tplSoftwareDesc },
+    { id: 'blank', icon: 'square', name: t.tplBlank, desc: t.tplBlankDesc },
   ];
 
   return (
     <div className="wiz-overlay" role="dialog" aria-modal="true">
       <div className="wiz-card">
         <div className="wiz-head">
-          <span className="wiz-logo">🏢 Agent Quarter</span>
+          <span className="wiz-logo">
+            <Icon name="building" size={18} /> Agent Quarter
+          </span>
           <span className="hint">{t.wizStep(Math.min(step, totalSteps), totalSteps)}</span>
           <button className="link" onClick={() => void skip()} aria-label={t.close}>
             ✕
@@ -3342,20 +3823,22 @@ function SetupWizard({
                       <span className="pill">{statusText(t, info, def)}</span>
                     </label>
                     <p className="hint">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
-                    {on && def.kind === 'api' && (
+                    {on && (def.kind === 'api' || def.id === 'opencode') && (
                       <div className="svc-form">
-                        <label>
-                          {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
-                          <input
-                            type="password"
-                            autoComplete="off"
-                            value={f.apiKey}
-                            onChange={(e) => setField(def.id, { apiKey: e.target.value })}
-                            placeholder={
-                              info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder
-                            }
-                          />
-                        </label>
+                        {def.kind === 'api' && (
+                          <label>
+                            {def.id === 'custom' ? t.wizKeyOptional : t.svcKeyLabel}
+                            <input
+                              type="password"
+                              autoComplete="off"
+                              value={f.apiKey}
+                              onChange={(e) => setField(def.id, { apiKey: e.target.value })}
+                              placeholder={
+                                info?.keyMasked ? t.wizKeySaved(info.keyMasked) : t.wizKeyPlaceholder
+                              }
+                            />
+                          </label>
+                        )}
                         {def.keyUrl && (
                           <p className="hint">
                             <a href={def.keyUrl} target="_blank" rel="noreferrer">
@@ -3375,7 +3858,7 @@ function SetupWizard({
                           </label>
                         )}
                         <label>
-                          {t.svcModelLabel}
+                          {def.id === 'opencode' ? t.svcCliModelLabel : t.svcModelLabel}
                           <input
                             value={f.model}
                             onChange={(e) => setField(def.id, { model: e.target.value })}
@@ -3387,12 +3870,30 @@ function SetupWizard({
                             ))}
                           </datalist>
                         </label>
+                        {def.id === 'opencode' && <p className="hint">{t.svcCliModelHint}</p>}
+                        {(def.id === 'custom' || def.id === 'opencode') && (
+                          <>
+                            <label className="check">
+                              <input
+                                type="checkbox"
+                                checked={f.internal}
+                                onChange={(e) => setField(def.id, { internal: e.target.checked })}
+                              />{' '}
+                              {t.svcInternalOwn}
+                            </label>
+                            <p className="hint">{t.svcInternalOwnHint}</p>
+                          </>
+                        )}
                         <button type="button" disabled={busy} onClick={() => void testOne(def.id)}>
                           {busy ? t.svcTesting : t.svcTest}
                         </button>
                       </div>
                     )}
-                    {on && def.outwardNeedsSetup && <p className="hint">⚠️ {t.svcOutwardNote}</p>}
+                    {on && def.outwardNeedsSetup && (
+                      <p className="hint">
+                        <Icon name="alert" size={13} /> {t.svcOutwardNote}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -3455,6 +3956,12 @@ function SetupWizard({
             </label>
             <h3>{t.wizTemplateTitle}</h3>
             <p className="hint">{t.wizTemplateHint}</p>
+            <figure className="wiz-preview">
+              <OfficeIllustration template={template} companyName={companyName} />
+              <figcaption>
+                <strong>{t.wizPreviewTitle}</strong> · {t.wizPreviewHint}
+              </figcaption>
+            </figure>
             <div className="wiz-templates">
               {templates.map((tpl) => (
                 <button
@@ -3465,7 +3972,9 @@ function SetupWizard({
                     persist({ template: tpl.id });
                   }}
                 >
-                  <span className="wiz-provider-icon">{tpl.icon}</span>
+                  <span className="wiz-provider-icon">
+                    <Icon name={tpl.icon} size={22} />
+                  </span>
                   <strong>{tpl.name}</strong>
                   <small>{tpl.desc}</small>
                 </button>
@@ -3500,10 +4009,21 @@ function SetupWizard({
 
         {step >= 5 && (
           <div className="wiz-body center">
-            <OfficeIllustration />
+            <OfficeIllustration template={template} companyName={companyName} celebrate />
             <h2>{t.wizDoneTitle}</h2>
             <p>{t.wizDoneBody}</p>
-            <button className="primary big" onClick={() => void finish()}>
+            {canSample && onSampleTask && (
+              <button
+                className="primary big wiz-sample"
+                onClick={() => {
+                  localStorage.removeItem('aq-wizard');
+                  void onSampleTask();
+                }}
+              >
+                <Icon name="sparkle" size={18} /> {t.wizSampleTask}
+              </button>
+            )}
+            <button className={canSample ? 'ghost big' : 'primary big'} onClick={() => void finish()}>
               {t.wizDoneButton}
             </button>
           </div>
@@ -3560,7 +4080,8 @@ function Swatches({
 }: {
   value: string;
   options: string[];
-  onPick: (color: string) => void;
+  /** continuous=true while dragging the colour picker (debounced save). */
+  onPick: (color: string, continuous?: boolean) => void;
 }) {
   return (
     <span className="swatches">
@@ -3580,10 +4101,47 @@ function Swatches({
         className="swatch-input"
         value={value}
         title="Custom color"
-        onChange={(event) => onPick(event.target.value)}
+        onChange={(event) => onPick(event.target.value, true)}
       />
     </span>
   );
+}
+
+function useThemeSaver(onError: (message: string) => void) {
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSave = useRef<OfficeTheme | null>(null);
+  const flushSave = useCallback(async () => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const next = pendingSave.current;
+    pendingSave.current = null;
+    if (!next) return;
+    try {
+      await patchJson('/api/theme', next);
+    } catch (error) {
+      onError((error as Error).message);
+    }
+  }, [onError]);
+  useEffect(
+    () => () => {
+      void flushSave();
+    },
+    [flushSave],
+  );
+  const queueSave = useCallback(
+    (next: OfficeTheme, continuous: boolean) => {
+      pendingSave.current = next;
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      if (continuous) {
+        saveTimer.current = setTimeout(() => void flushSave(), 600);
+      } else {
+        void flushSave();
+      }
+    },
+    [flushSave],
+  );
+  const pendingTheme = useCallback(() => pendingSave.current, []);
+  return { queueSave, pendingTheme, flushSave };
 }
 
 function ThemeStudio({
@@ -3600,18 +4158,35 @@ function ThemeStudio({
   onNotice: (message: string) => void;
 }) {
   const t = useT();
-  const theme = themeFromState(state.theme);
+  const serverTheme = themeFromState(state.theme);
+  // Local preview while dragging a colour (#33): the picker fires
+  // continuously, so preview locally and save once after a short pause
+  // instead of rewriting state + audit + broadcast on every drag step.
+  const [theme, setTheme] = useState<OfficeTheme>(serverTheme);
   const [pasteText, setPasteText] = useState('');
-  const [signText, setSignText] = useState(theme.roofSignText);
-  const save = async (next: OfficeTheme) => {
-    try {
-      await patchJson('/api/theme', next);
-    } catch (error) {
-      onError((error as Error).message);
-    }
-  };
-  const patch = (partial: Partial<OfficeTheme>) => void save({ ...theme, ...partial, presetId: 'custom' });
-  const colorRow = (label: string, value: string, options: string[], apply: (color: string) => void) => (
+  const [signText, setSignText] = useState(serverTheme.roofSignText);
+  const { queueSave, pendingTheme, flushSave } = useThemeSaver(onError);
+  const save = useCallback(
+    async (next: OfficeTheme) => {
+      setTheme(next);
+      queueSave(next, false);
+    },
+    [queueSave],
+  );
+  const patch = useCallback(
+    (partial: Partial<OfficeTheme>, continuous = false) => {
+      const next = { ...(pendingTheme() ?? theme), ...partial, presetId: 'custom' as const };
+      setTheme(next);
+      queueSave(next, continuous);
+    },
+    [pendingTheme, queueSave, theme],
+  );
+  const colorRow = (
+    label: string,
+    value: string,
+    options: string[],
+    apply: (color: string, continuous?: boolean) => void,
+  ) => (
     <div className="theme-row">
       <span>{label}</span>
       <Swatches value={value} options={options} onPick={apply} />
@@ -3643,10 +4218,19 @@ function ThemeStudio({
     <aside className="drawer theme-studio" aria-label={t.themeTitle}>
       <div className="drawer-head">
         <div>
-          <h3>🎨 {t.themeTitle}</h3>
+          <h3>
+            <Icon name="palette" /> {t.themeTitle}
+          </h3>
           <p className="muted">{t.themeHint}</p>
         </div>
-        <button type="button" className="ghost" onClick={onClose}>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            void flushSave();
+            onClose();
+          }}
+        >
           ✕
         </button>
       </div>
@@ -3688,7 +4272,7 @@ function ThemeStudio({
         t.themeFrame,
         theme.frameColor,
         ['#31572c', '#2f3742', '#8a6f4d', '#e8e2d4', '#7c5cff', '#b5654d', '#1f6f8b'],
-        (frameColor) => patch({ frameColor }),
+        (frameColor, continuous) => patch({ frameColor }, continuous),
       )}
       {segment(
         t.themeFloor,
@@ -3704,25 +4288,25 @@ function ThemeStudio({
         '↳',
         theme.floorColor,
         ['#cfa878', '#a87f52', '#e8e2d4', '#9aa0a6', '#5b7a6b', '#3a4470', '#e8b4c8'],
-        (floorColor) => patch({ floorColor, floorOverrides: {} }),
+        (floorColor, continuous) => patch({ floorColor, floorOverrides: {} }, continuous),
       )}
       {colorRow(
         t.themeGlass,
         theme.glassTint,
         ['#c4dde8', '#ffd9ec', '#b8e6ff', '#2a3560', '#d8f3dc', '#ffe5b4'],
-        (glassTint) => patch({ glassTint }),
+        (glassTint, continuous) => patch({ glassTint }, continuous),
       )}
       {colorRow(
         t.themeGround,
         theme.groundColor,
         ['#b9cfa4', '#e8e6df', '#2a3560', '#f3d9e2', '#a8d8ea', '#8a8d8f'],
-        (groundColor) => patch({ groundColor }),
+        (groundColor, continuous) => patch({ groundColor }, continuous),
       )}
       {colorRow(
         t.themeTrees,
         theme.treeColor,
         ['#4f772d', '#e88ca0', '#2e8b7a', '#7fb069', '#b5654d', '#5a8a3f'],
-        (treeColor) => patch({ treeColor }),
+        (treeColor, continuous) => patch({ treeColor }, continuous),
       )}
       {segment(
         t.themeFurniture,
@@ -3792,7 +4376,7 @@ function ThemeStudio({
         '↳',
         theme.roofSignColor,
         ['#31572c', '#2f3742', '#7c5cff', '#e88ca0', '#1f6f8b', '#b5654d'],
-        (roofSignColor) => patch({ roofSignColor }),
+        (roofSignColor, continuous) => patch({ roofSignColor }, continuous),
       )}
       <div className="drawer-actions wrap">
         <button type="button" className="ghost" onClick={() => void save({ ...DEFAULT_THEME })}>

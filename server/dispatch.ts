@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import type { ModelConfig, Task, TaskPhase } from '../shared/types.js';
 import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
 import { markServiceVerified } from './services.js';
-import { isInsideAllowlist, type AppConfig } from './config.js';
+import { isDemoMode, isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
 import type { Store } from './store.js';
 
@@ -89,7 +89,7 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     // default (Antigravity/Gemini/OpenCode, #29), instead of failing
     // right after creation or after approval.
     const department = store.state.departments.find((d) => d.id === employee.departmentId);
-    const demoMode = config.setup?.provider === 'demo';
+    const demoMode = isDemoMode(config);
     const { candidates, error: routingError } = department
       ? resolveCandidates(employee, department, task, store.state.models)
       : { candidates: [] as ModelConfig[], error: 'Department not found' };
@@ -143,15 +143,20 @@ export function runTask(store: Store, config: AppConfig, taskId: string): Promis
     .catch((err) => {
       const t = store.state.tasks.find((x) => x.id === taskId);
       if (t && (t.status === 'running' || t.status === 'queued')) {
-        t.status = 'failed';
-        t.error = `Dispatch error: ${String(err instanceof Error ? err.message : err)}`;
+        // An outward execute phase that already started may have acted:
+        // "check first", never plain "failed" inviting a resend (#44).
+        const mayHaveActed = t.outward && t.phase === 'execute' && t.executeAttempted;
+        t.status = mayHaveActed ? 'needs_verification' : 'failed';
+        t.error = mayHaveActed
+          ? `Dispatch error after the execute phase started (${String(err instanceof Error ? err.message : err)}). The outward action may already have happened, so it was NOT retried automatically. Check whether it went through before approving or dispatching again.`
+          : `Dispatch error: ${String(err instanceof Error ? err.message : err)}`;
         t.updatedAt = new Date().toISOString();
         const employee = store.state.employees.find((e) => e.id === t.employeeId);
         if (employee && employee.currentTaskId === t.id) {
           employee.status = 'error';
           employee.currentTaskId = null;
         }
-        store.audit('task.failed', `"${t.title}": ${t.error}`);
+        store.audit(mayHaveActed ? 'task.needs_verification' : 'task.failed', `"${t.title}": ${t.error}`);
         store.save();
       }
     })
@@ -231,7 +236,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     store.save();
   };
 
-  const demoMode = config.setup?.provider === 'demo';
+  const demoMode = isDemoMode(config);
   let { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
   if (demoMode) {
     // Demo mode must never run a real agent, spend quota, or act outward,
@@ -338,6 +343,19 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   store.save();
 
   const failures: string[] = [];
+  // Marking a service verified writes config.local.json; a failure there
+  // must never lose a finished result or mislabel an outward action (#44).
+  // It runs only after the result is stored, and errors are logged only.
+  const markVerifiedSafely = (modelId: string, isMock: boolean) => {
+    if (isMock) return;
+    try {
+      markServiceVerified(config, modelId);
+    } catch (err) {
+      console.error(
+        `Could not mark service verified for ${modelId}: ${String(err instanceof Error ? err.message : err)}`,
+      );
+    }
+  };
   for (const model of candidates) {
     task.modelUsedId = model.id;
     if (outwardExecute) task.executeAttempted = true;
@@ -345,9 +363,6 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
       const isMock = model.adapter === 'mock';
-      // A real task completing is the proof a CLI is signed in / an API
-      // key works — only now may the service call itself verified.
-      if (!isMock) markServiceVerified(config, model.id);
       // Mock output is always labeled, and a mock fallback after a real
       // failure says so explicitly — never a silent fake completion.
       const mockNote =
@@ -376,6 +391,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
           `"${task.title}" draft ready (${model.name}${isMock ? ', mock' : ''}), awaiting approval`,
         );
         store.save();
+        markVerifiedSafely(model.id, isMock);
         return;
       }
       if (task.outward) {
@@ -398,6 +414,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
           task.updatedAt = new Date().toISOString();
           store.audit('task.needs_verification', `"${task.title}": ${task.error}`);
           store.save();
+          markVerifiedSafely(model.id, isMock);
           return;
         }
       }
@@ -417,6 +434,9 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
         `"${task.title}" completed by ${employee.name} via ${model.name}${isMock ? ' (mock, fake)' : ''}`,
       );
       store.save();
+      // A real task completing is the proof a CLI is signed in / an API
+      // key works — only now may the service call itself verified.
+      markVerifiedSafely(model.id, isMock);
       return;
     }
     const message = `${model.name}: ${result.error ?? 'adapter failed'}`;
@@ -500,7 +520,7 @@ export function decideApproval(store: Store, config: AppConfig, taskId: string, 
     // and the boss approves that draft before anything is sent.
     // Without one, the task waits in the approval queue with the
     // reason visible instead of spending the approval.
-    const demoMode = config.setup?.provider === 'demo';
+    const demoMode = isDemoMode(config);
     const { candidates, error: routingError } = resolveCandidates(
       employee!,
       department!,

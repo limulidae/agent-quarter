@@ -28,19 +28,30 @@ import type {
   OfficeState,
   Routine,
 } from '../shared/types.js';
-import { isValidCron } from '../shared/schedule.js';
+import { cronHasNextRun, isValidCron, nextRunAt } from '../shared/schedule.js';
 import { validateTheme } from '../shared/theme.js';
 import {
   connectService,
   disconnectService,
+  migrateLegacySetup,
+  restoreConnectedServiceBrains,
   serviceStatuses,
   setDefaultBrain,
   testService,
   type ConnectInput,
 } from './services.js';
+import { SERVICES } from '../shared/services.js';
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
+// Legacy single-setup installs become normal services at startup (#45), so
+// every card button works on the record it shows. A migration failure is
+// logged, not fatal: the legacy-aware status/test paths still work.
+try {
+  migrateLegacySetup(store, config);
+} catch (err) {
+  console.error(`Legacy setup migration failed: ${String(err instanceof Error ? err.message : err)}`);
+}
 const app = Fastify({ logger: false });
 
 // Cross-site / DNS-rebinding guard for every API route, including the
@@ -73,6 +84,17 @@ app.addHook('onRequest', async (req, reply) => {
 
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
 app.get('/api/state', async () => store.state);
+
+// Next runs are computed on the server, in the scheduler's own time zone
+// (#36): the browser may be elsewhere, and its clock must not move a
+// routine. The client renders the ISO instant and labels the server zone.
+app.get('/api/routines/schedule-info', async () => ({
+  timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? 'local',
+  serverNow: new Date().toISOString(),
+  nextRuns: Object.fromEntries(
+    store.state.routines.map((r) => [r.id, r.enabled ? (nextRunAt(r.cron)?.toISOString() ?? null) : null]),
+  ),
+}));
 
 // First-run setup wizard. All routes sit behind the same Origin/Host guard
 // and optional AQ_TOKEN as every other /api route (onRequest hook above).
@@ -254,6 +276,12 @@ app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);
   if (!employee) return reply.code(404).send({ error: 'Employee not found' });
   const body = req.body as Partial<Employee>;
+  if (body.departmentId !== undefined && !store.state.departments.some((d) => d.id === body.departmentId)) {
+    return reply.code(400).send({ error: 'That department does not exist.' });
+  }
+  if (body.defaultModelId !== undefined && !store.state.models.some((m) => m.id === body.defaultModelId)) {
+    return reply.code(400).send({ error: 'That AI brain does not exist. Choose one from the catalog.' });
+  }
   if (body.managerId !== undefined) {
     const simulated = store.state.employees.map((e) =>
       e.id === employee.id ? { ...e, managerId: body.managerId ?? null } : e,
@@ -273,8 +301,15 @@ app.patch('/api/employees/:id', async (req, reply) => {
   ] as const) {
     if (body[key] !== undefined) Object.assign(employee, { [key]: body[key] });
   }
-  if (body.allowedModelIds) employee.allowedModelIds = body.allowedModelIds;
-  if (body.fallbackModelIds) employee.fallbackModelIds = body.fallbackModelIds;
+  const modelIds = new Set(store.state.models.map((m) => m.id));
+  if (body.allowedModelIds) employee.allowedModelIds = body.allowedModelIds.filter((id) => modelIds.has(id));
+  if (body.fallbackModelIds)
+    employee.fallbackModelIds = body.fallbackModelIds.filter((id) => modelIds.has(id));
+  // Choosing a default brain also allows it (#38): a catalog model added
+  // after this employee must not fail every task as "not allowed".
+  if (!employee.allowedModelIds.includes(employee.defaultModelId)) {
+    employee.allowedModelIds.push(employee.defaultModelId);
+  }
   store.audit('employee.updated', `${employee.name} settings updated`);
   store.save();
   return employee;
@@ -287,6 +322,25 @@ app.post('/api/employees', async (req, reply) => {
   if (body.managerId && !store.state.employees.some((e) => e.id === body.managerId)) {
     return reply.code(400).send({ error: 'That manager does not exist.' });
   }
+  if (!store.state.departments.some((d) => d.id === body.departmentId)) {
+    return reply.code(400).send({ error: 'That department does not exist.' });
+  }
+  const modelIds = new Set(store.state.models.map((m) => m.id));
+  if (body.defaultModelId !== undefined && !modelIds.has(body.defaultModelId)) {
+    return reply.code(400).send({ error: 'That AI brain does not exist. Choose one from the catalog.' });
+  }
+  const defaultModelId =
+    body.defaultModelId ??
+    (store.state.defaultModelId && modelIds.has(store.state.defaultModelId)
+      ? store.state.defaultModelId
+      : modelIds.has('mock')
+        ? 'mock'
+        : store.state.models[0]?.id);
+  if (!defaultModelId) return reply.code(400).send({ error: 'Add an AI brain first.' });
+  const allowedModelIds = (body.allowedModelIds ?? store.state.models.map((m) => m.id)).filter((id) =>
+    modelIds.has(id),
+  );
+  if (!allowedModelIds.includes(defaultModelId)) allowedModelIds.push(defaultModelId);
   const employee: Employee = {
     id: newId('emp'),
     name: body.name,
@@ -294,10 +348,10 @@ app.post('/api/employees', async (req, reply) => {
     departmentId: body.departmentId,
     managerId: body.managerId ?? null,
     isLead: body.isLead ?? false,
-    defaultModelId: body.defaultModelId ?? 'mock',
-    allowedModelIds: body.allowedModelIds ?? store.state.models.map((m) => m.id),
+    defaultModelId,
+    allowedModelIds,
     // No implicit mock fallback: a failed real run must fail visibly.
-    fallbackModelIds: body.fallbackModelIds ?? [],
+    fallbackModelIds: (body.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),
     workspace: body.workspace ?? '',
     status: 'idle',
     currentTaskId: null,
@@ -397,6 +451,7 @@ app.get('/api/config/export', async () => buildConfigExport(store.state));
 app.post('/api/config/import', async (req, reply) => {
   const body = req.body as {
     companyName?: string;
+    defaultModelId?: string;
     departments?: Department[];
     employees?: Employee[];
     models?: ModelConfig[];
@@ -441,26 +496,85 @@ app.post('/api/config/import', async (req, reply) => {
         )}); resolve or reject them before importing an organization without their employee/department`,
     });
   }
+  // Validate EVERYTHING before the first assignment (#34): a refused
+  // import must leave the company exactly as it was.
+  let importedTheme: OfficeState['theme'];
+  if (body.theme !== undefined) {
+    const themeResult = validateTheme(body.theme);
+    if ('error' in themeResult)
+      return reply.code(400).send({ error: `Invalid import: ${themeResult.error}` });
+    importedTheme = themeResult.theme;
+  }
+  if (
+    body.defaultModelId !== undefined &&
+    body.defaultModelId !== null &&
+    !modelIds.has(body.defaultModelId)
+  ) {
+    return reply
+      .code(400)
+      .send({ error: `Invalid import: default brain does not exist in the import: ${body.defaultModelId}` });
+  }
+  if (Array.isArray(body.routines)) {
+    for (const r of body.routines) {
+      if (!importedEmployeeIds.has(r.employeeId)) {
+        return reply.code(400).send({
+          error: `Invalid import: routine "${r.name}" references missing employee: ${r.employeeId}`,
+        });
+      }
+      if (!isValidCron(r.cron) || !cronHasNextRun(r.cron)) {
+        return reply
+          .code(400)
+          .send({ error: `Invalid import: routine "${r.name}" has a schedule that never runs: ${r.cron}` });
+      }
+    }
+  }
   // Preserve locally configured endpoints/keys-env by model id; import never carries secrets.
   const existingModels = new Map(store.state.models.map((m) => [m.id, m]));
   if (typeof body.companyName === 'string' && body.companyName.trim()) {
     store.state.companyName = body.companyName.trim();
   }
   store.state.departments = body.departments;
-  store.state.employees = body.employees.map((e) => ({ ...e, status: 'idle' as const, currentTaskId: null }));
+  store.state.employees = body.employees.map((e) => {
+    const allowedModelIds = (e.allowedModelIds ?? []).filter((id) => modelIds.has(id));
+    if (!allowedModelIds.includes(e.defaultModelId)) allowedModelIds.push(e.defaultModelId);
+    return {
+      ...e,
+      status: 'idle' as const,
+      currentTaskId: null,
+      allowedModelIds,
+      fallbackModelIds: (e.fallbackModelIds ?? []).filter((id) => modelIds.has(id)),
+    };
+  });
   store.state.models = body.models.map((m) => ({
     ...m,
     endpoint: existingModels.get(m.id)?.endpoint ?? '',
     apiKeyEnv: existingModels.get(m.id)?.apiKeyEnv,
   }));
-  if (body.theme !== undefined) {
-    const themeResult = validateTheme(body.theme);
-    if ('error' in themeResult)
-      return reply.code(400).send({ error: `Invalid import: ${themeResult.error}` });
-    store.state.theme = themeResult.theme;
+  // Connected services keep their brains even if the import dropped them,
+  // and the exported default brain is honoured (#50). Without an exported
+  // default, keep the current one only if it still exists.
+  restoreConnectedServiceBrains(store.state, config);
+  const allModelIds = new Set(store.state.models.map((m) => m.id));
+  for (const e of store.state.employees) {
+    for (const id of allModelIds) {
+      if (id.startsWith('svc-') && !e.allowedModelIds.includes(id)) e.allowedModelIds.push(id);
+    }
   }
+  if (body.defaultModelId !== undefined) {
+    store.state.defaultModelId = body.defaultModelId ?? undefined;
+    config.defaultBrainModelId = body.defaultModelId ?? undefined;
+  } else if (store.state.defaultModelId && !allModelIds.has(store.state.defaultModelId)) {
+    store.state.defaultModelId = undefined;
+    if (config.defaultBrainModelId && !allModelIds.has(config.defaultBrainModelId)) {
+      config.defaultBrainModelId = undefined;
+    }
+  }
+  if (importedTheme !== undefined) store.state.theme = importedTheme;
   if (Array.isArray(body.routines)) {
     store.state.routines = body.routines.map((r) => ({ ...r, lastRunMinute: null, lastRunAt: null }));
+  } else {
+    // Routines not carried by the import must not point at gone employees.
+    store.state.routines = store.state.routines.filter((r) => importedEmployeeIds.has(r.employeeId));
   }
   store.audit(
     'config.imported',
@@ -533,6 +647,22 @@ app.delete('/api/models/:id', async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const model = store.state.models.find((m) => m.id === id);
   if (!model) return reply.code(404).send({ error: 'Model not found' });
+  if (store.state.defaultModelId === id || config.defaultBrainModelId === id) {
+    return reply.code(400).send({
+      error: `"${model.name}" is the default brain for new employees; choose another default brain before deleting it.`,
+    });
+  }
+  const service = SERVICES.find((svc) => svc.modelId === id && svc.kind !== 'demo');
+  if (service && (config.services?.[service.id]?.connectedAt || id === 'setup-model')) {
+    return reply.code(400).send({
+      error: `"${model.name}" belongs to the connected ${service.name} service; remove that service on the AI service page instead of deleting its brain.`,
+    });
+  }
+  if (id === 'setup-model' && config.setup && config.setup.provider !== 'demo') {
+    return reply.code(400).send({
+      error: `"${model.name}" belongs to your saved setup; remove it on the AI service page instead.`,
+    });
+  }
   const users = store.state.employees.filter((e) => e.defaultModelId === id);
   if (users.length > 0) {
     return reply.code(400).send({
@@ -555,6 +685,9 @@ function validateRoutine(body: Partial<Routine>): string | null {
     return 'Choose who runs this routine.';
   }
   if (!body.cron || !isValidCron(body.cron)) return 'That schedule is not valid.';
+  if (!cronHasNextRun(body.cron)) {
+    return 'That schedule never runs (check the day and month). Pick a date that exists.';
+  }
   return null;
 }
 

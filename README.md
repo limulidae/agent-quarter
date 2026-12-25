@@ -54,7 +54,9 @@ Then:
 (`config.local.json`) that is never uploaded or shared, and it is only ever
 sent to the AI provider you chose. You can remove it any time in setup.
 Demo mode needs no key at all — every employee answers with clearly labeled fake replies and nothing is ever sent out, so you
-can explore safely before spending anything.
+can explore safely before spending anything. Demo is a separate on/off
+switch: turning it on or off never touches your real services, keys, default
+brain, or any employee's brain.
 
 > **Windows / Mac warning on first launch?** The start files are plain,
 > unsigned scripts, so Windows SmartScreen may say "Windows protected your
@@ -69,7 +71,7 @@ can explore safely before spending anything.
 
 _The real app, captured from a local run — no mockups. Your whole
 company in one dollhouse building: departments, employees, live status.
-Press **📸 Share snapshot** in the office to download a PNG of your own
+Press **Share snapshot** in the office to download a PNG of your own
 building and post it anywhere. Dark/light toggle and Cmd/Ctrl+K jump
 palette included._
 
@@ -157,11 +159,17 @@ Optional local access token: set the `AQ_TOKEN` environment variable; the API th
 
 **Cross-site protection**: every `/api/*` route (including the WebSocket upgrade) validates `Host` and `Origin`. Host must be `localhost`/`127.0.0.1`/`[::1]`; a browser `Origin`, when present, must be the same local origin on the server's port (the Vite dev origin on 5173 is allowed only with `AQ_DEV=1`). A malicious webpage therefore cannot read state or approve tasks through your browser, even without a token. Extra hosts/origins can be allowlisted via `allowedHosts`/`allowedOrigins` in `config.local.json`.
 
+**"My own AI service" / OpenCode are not internal by default**: an address or
+OpenCode setup may point at an outside provider, so confidential work only
+uses them after you tick **"This runs on my own machines; confidential work
+may use it"** and enter the exact model name. OpenCode without a model name
+still works for ordinary tasks.
+
 **Internal models must be configured**: seed internal entries start unconfigured (empty model name) and dispatch through them is refused with a clear error — an empty name would fall back to the CLI's own default, which may be an external model. Set the exact internal model name (and endpoint for OpenAI-compatible) in the Models tab first. The API also refuses to clear an internal model's name back to empty.
 
 ## Proactive routines and approvals
 
-- **Routines**: scheduled automatic dispatch (email digest, GitHub issues, code review, and news patrol are built in, disabled by default). The Routines tab shows human schedules ("Weekdays 9:00") with a visual picker — frequency, time, weekday chips; raw cron lives only under Advanced. Enable with the switch or run now from the card. What an employee can actually do depends on their runtime's tools (e.g. Claude Code MCP connectors).
+- **Routines**: scheduled automatic dispatch (email digest, GitHub issues, code review, and news patrol are built in, disabled by default). The Routines tab shows human schedules ("Weekdays 9:00") with a visual picker — frequency, time, weekday chips; raw cron lives only under Advanced. Times are in the **server's time zone** (labelled on the page; "next run" is computed by the server), because that is when routines fire. Schedules that never run (reversed ranges, 30 February) are refused at save time; day-of-week 7 means Sunday. Enable with the switch or run now from the card. What an employee can actually do depends on their runtime's tools (e.g. Claude Code MCP connectors).
 - **Approval queue (two-phase)**: outward actions (sending mail, commenting, merging, printing) first run in **draft phase** — the agent produces the exact draft/plan; the queue shows it verbatim; approving runs the **execute phase** with the approved draft, rejecting ends the task. You never approve blind. Every phase is written to the audit log.
 - **Draft-phase tool restriction** (enforced by the runtime, not just the prompt): mock and OpenAI-compatible calls have no tools at all. Claude Code drafts run read-only with `--tools Read,Grep,Glob,Bash`, an `--allowedTools` list of the read tools plus read-only `gh` commands (`gh pr view/diff/list/checks`, `gh issue view/list`) so a code-review draft can see the PR, `--disallowedTools Edit Write NotebookEdit WebFetch WebSearch`, `--strict-mcp-config`, `--setting-sources ''` (no user/project/local settings are loaded, so allow rules, hooks, and plugins cannot widen the draft) and `--permission-mode dontAsk` (anything outside the allowlist is denied; plan mode is not read-only for Bash, since Claude Code's classifier can approve commands there) — allowlist overridable via `draftReadOnlyTools` in local config. Side effects: Claude drafts no longer auto-load `CLAUDE.md`, and an API key that exists only in Claude's `settings.json` is not seen by drafts (put it in `adapters.claude-code.env`; a normal `claude` login is still read). Cursor drafts use `--mode ask --sandbox enabled`. For Antigravity, Gemini and OpenCode, tool restriction cannot be guaranteed (Antigravity allow rules take precedence in every mode, plan included, with no verified way to ignore user settings; Gemini plan mode is preview; OpenCode permission precedence and MCP coverage are not documented as enforceable), so their draft phase is **blocked by default** — configure a read-only `draftAdapters.<kind>` command in `config.local.json`, or explicitly list the kind in `acknowledgeDraftRisk` there to accept the risk. Creating an outward task for an employee with only such runtimes warns immediately, and the setup wizard notes beside Antigravity, Gemini CLI and OpenCode that outward tasks need these extra settings (Claude Code and Cursor work out of the box). Drafts run in the employee workspace (allowlist-checked) so read-only tools have repo context; set `draftUseEmployeeWorkspace: false` to isolate drafts in `data/draft-workspaces/` instead.
 - **Execute phase must prove it**: exit code 0 is not proof an outward action happened. The execute prompt requires a final `AQ_RESULT: {"performed": true, "evidence": "<link/id>"}` line; without `performed: true` the task ends as `needs_verification` (never `done`, and never auto-retried on a fallback model, which could act twice). This is the agent's self-report, not independent proof — check the evidence, then in the Approvals tab choose **It already happened — mark as done**, **Close without doing it**, or **Approve again** (only if it did not happen) to re-approve the same preserved draft. A pretend demo draft is never executed as written: approving it after connecting a real service writes a real draft first for your approval. A server restart during the execute phase also ends as `needs_verification` (check first); an approved task that was only queued returns to awaiting approval, since nothing had started. If no runtime can execute at all (chat-only API or demo mode), nothing is attempted: tool-less candidates are skipped in favor of a CLI fallback, and otherwise the task returns to awaiting approval with a fresh approval so you can fix the setup and approve again. To let an employee actually perform actions, allow the specific tools in local config, e.g. Claude Code: `"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`.

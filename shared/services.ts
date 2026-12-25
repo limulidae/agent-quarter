@@ -260,7 +260,7 @@ export const SERVICES: ServiceDef[] = [
     popularRank: 11,
     name: 'Demo',
     nameZh: '示範模式',
-    icon: '🎭',
+    icon: '◐',
     modelId: 'mock',
     adapter: 'mock',
     descEn: 'Pretend answers for looking around. No account, no cost, nothing real happens.',
