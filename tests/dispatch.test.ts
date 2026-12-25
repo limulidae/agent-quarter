@@ -181,7 +181,7 @@ test('CLI timeout kills the process tree promptly', async () => {
     { prompt: '', model: '', cwd: tmpdir(), employee: 'test' },
   );
   assert.equal(result.ok, false);
-  assert.ok(result.error?.includes('timed out'));
+  assert.ok(result.error?.includes('took too long'));
   assert.ok(Date.now() - start < 5000);
 });
 

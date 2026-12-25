@@ -35,7 +35,7 @@ const en = {
   fallback: 'Fallback',
   fullSettings: 'Full settings are in Organization.',
   dispatch: 'Give a task',
-  taskPlaceholder: 'Task, e.g. summarize today’s news highlights',
+  taskPlaceholder: 'Task, e.g. summarize today’s news',
   employee: 'Employee',
   modelOverride: 'AI brain (leave blank for their usual one)',
   outward: 'Send it out for me (show me a draft first)',
@@ -65,6 +65,7 @@ const en = {
   noApprovals: 'Nothing waiting for approval.',
   draftBy: 'Draft by',
   approveDraft: 'Approve draft & execute',
+  approveMockDraft: 'Approve — write a real draft first',
   approveAgain: 'Approve again',
   approveAgainHint:
     'First check whether the action already happened. If it did, mark it done; if you no longer want it, close it; only approve again if it did not happen.',
@@ -534,7 +535,7 @@ const zh: Messages = {
   fallback: '備援',
   fullSettings: '完整設定在「組織設定」。',
   dispatch: '交辦任務',
-  taskPlaceholder: '任務內容，例如：整理今天的新聞重點',
+  taskPlaceholder: '任務內容，例如：整理今天新聞',
   employee: '員工',
   modelOverride: 'AI 大腦（不選就用他平常用的）',
   outward: '幫我寄出去／發出去（先給我看草稿）',
@@ -562,6 +563,7 @@ const zh: Messages = {
   noApprovals: '目前沒有待批准項目。',
   draftBy: '草稿作者',
   approveDraft: '批准草稿並執行',
+  approveMockDraft: '批准——先寫一份真的草稿',
   approveAgain: '重新批准',
   approveAgainHint:
     '先確認動作是不是已經發生了。如果已經發生，標記完成；如果不想做了，直接關閉；只有確定沒發生時才重新批准。',

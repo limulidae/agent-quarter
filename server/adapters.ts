@@ -12,6 +12,24 @@ export interface RunResult {
   error: string | null;
 }
 
+/** Plain name for a CLI command, for error messages non-technical users read. */
+export function friendlyCliName(command: string): string {
+  const base =
+    command
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/\.(cmd|bat|exe)$/i, '') ?? command;
+  const names: Record<string, string> = {
+    claude: 'Claude Code',
+    'cursor-agent': 'Cursor',
+    cursor: 'Cursor',
+    agy: 'Antigravity',
+    gemini: 'Gemini CLI',
+    opencode: 'OpenCode',
+  };
+  return names[base] ?? base;
+}
+
 /**
  * Expand a command template. Placeholders: {prompt}, {model}, {cwd}, {employee}.
  * An empty {model} drops its argument and a preceding flag (so `--model {model}`
@@ -114,7 +132,11 @@ export function runCli(
         },
       });
     } catch (err) {
-      finish({ ok: false, output: '', error: `Failed to start ${command}: ${String(err)}` });
+      finish({
+        ok: false,
+        output: '',
+        error: `Couldn't start ${friendlyCliName(command)}: ${String(err)}`,
+      });
       return;
     }
     if (promptViaStdin && child.stdin) {
@@ -127,7 +149,7 @@ export function runCli(
       finish({
         ok: false,
         output: stdout.trim(),
-        error: `${command} timed out after ${timeoutMs}ms; process tree killed`,
+        error: `${friendlyCliName(command)} took too long (over ${Math.max(1, Math.round(timeoutMs / 60_000))} min) and was stopped. Try again, or give this employee a different brain in Organization.`,
       });
     }, timeoutMs);
     child.stdout?.on('data', (d: Buffer) => {
@@ -138,10 +160,14 @@ export function runCli(
     });
     child.on('error', (err) => {
       clearTimeout(timer);
+      const name = friendlyCliName(command);
       finish({
         ok: false,
         output: stdout.trim(),
-        error: `Failed to start ${command} (installed and signed in?): ${err.message}`,
+        error:
+          (err as NodeJS.ErrnoException).code === 'ENOENT'
+            ? `${name} isn't installed on this computer yet, so this task couldn't run. Add it in the AI service tab, give this employee a different brain in Organization, or turn on Demo mode to try things out.`
+            : `Couldn't start ${name}: ${err.message}`,
       });
     });
     child.on('close', (code) => {
@@ -153,7 +179,7 @@ export function runCli(
         finish({
           ok: false,
           output: stdout.trim(),
-          error: `${command} exited with code ${code}: ${stderr.trim().slice(0, 500)}`,
+          error: `${friendlyCliName(command)} stopped with an error (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : ''}`,
         });
       }
     });

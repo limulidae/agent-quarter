@@ -2098,7 +2098,7 @@ function ApprovalsPanel({
             disabled={!task.draft}
             onClick={() => void act(() => postJson(`/api/tasks/${task.id}/approve`, {}))}
           >
-            {t.approveDraft}
+            {task.draftIsMock ? t.approveMockDraft : t.approveDraft}
           </button>
           <button onClick={() => void act(() => postJson(`/api/tasks/${task.id}/reject`, {}))}>
             {t.reject}

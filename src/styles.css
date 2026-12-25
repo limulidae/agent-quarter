@@ -1096,6 +1096,10 @@ textarea {
   padding: 11px 14px;
   font-size: 16px;
 }
+/* Long employee titles ellipsize instead of hard-clipping mid-word. */
+select {
+  text-overflow: ellipsis;
+}
 input:focus,
 select:focus,
 textarea:focus {
@@ -2252,8 +2256,10 @@ button.floor-card {
   header.topbar h1 {
     font-size: 18px;
   }
+  /* Bottom nav already badges pending approvals; the header pill only
+     squeezed the brand name to "Agent Qu…" on phones. */
   .header-side .stat-pill.pending {
-    padding: 4px 9px;
+    display: none;
   }
   .header-side .pill {
     display: none;
