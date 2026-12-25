@@ -6,6 +6,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- **Faster first paint, calmer 3D office.** The 3D office (three.js) now
+  loads as its own chunk behind a same-size loading placeholder, so the
+  initial JavaScript drops from ~942 kB to ~399 kB and non-office tabs
+  never wait on it; the snapshot button stays disabled until the office
+  is ready instead of silently doing nothing. The render loop stops
+  entirely while the canvas is off-screen or the tab is hidden, renders
+  on demand only under `prefers-reduced-motion` (dragging, zooming,
+  resizing and state changes still repaint), caps at 30 fps while
+  nobody is working and the camera is still, and steps the pixel ratio
+  down on GPUs that cannot keep up instead of staying pinned at 2x.
+  Off routines no longer fade the whole card — a dashed top edge and a
+  muted schedule line mark them off while text and buttons stay
+  readable, and **Run now** on an off routine explains it runs once
+  anyway. Service-picker descriptions wrap to two lines instead of
+  ellipsising mid-sentence.
+
 ### Added
 
 - **Live model catalog refresh.** Subscription model lineups change

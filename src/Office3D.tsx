@@ -1684,6 +1684,10 @@ interface SceneRefs {
   /** Cinematic camera goal; animate loop eases orbit toward it. */
   camGoal: { distance: number; polar: number; targetY: number } | null;
   reducedMotion: boolean;
+  /** Wake the render loop (set by the mount effect). Needed because the
+   * loop pauses off-screen / in a hidden tab and renders on demand only
+   * under prefers-reduced-motion. */
+  requestRender: () => void;
 }
 
 function disposeGroup(group: THREE.Object3D) {
@@ -1799,8 +1803,14 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       clouds: [],
       camGoal: null,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
+      requestRender: () => {},
     };
     sceneRef.current = refs;
+
+    // Render-loop wake-up, assigned once the loop exists below. Handlers
+    // defined earlier (resize, drag, wheel) call through this indirection.
+    let wake = () => {};
+    refs.requestRender = () => wake();
 
     const resize = () => {
       const w = mount.clientWidth || 800;
@@ -1809,6 +1819,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       camera.aspect = w / h;
       refs.aspect = camera.aspect;
       camera.updateProjectionMatrix();
+      wake();
     };
     resize();
     placeCamera();
@@ -1838,6 +1849,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       lastX = e.clientX;
       lastY = e.clientY;
       placeCamera();
+      wake();
     };
     const onUp = (e: PointerEvent) => {
       dragging = false;
@@ -1864,17 +1876,49 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       refs.camGoal = null;
       orbit.distance = Math.min(42, Math.max(8, orbit.distance + e.deltaY * 0.028));
       placeCamera();
+      wake();
     };
     el.addEventListener('pointerdown', onDown);
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     el.addEventListener('wheel', onWheel, { passive: false });
 
+    // Render gating: the office used to render at full frame rate forever,
+    // including behind the setup wizard, below the fold, and as a static
+    // scene under prefers-reduced-motion. Now the loop stops entirely
+    // while off-screen or in a hidden tab (woken by the observers below),
+    // renders on demand only under reduced motion, and caps at 30fps
+    // while nobody is working and the camera is still. Dragging, camera
+    // moves, and working/waiting employees get the full rate.
     let raf = 0;
-    const clock = new THREE.Clock();
-    const animate = () => {
+    let scheduled = false;
+    let onScreen = true;
+    let elapsed = 0;
+    let lastRenderTs = 0;
+    let frameMsEma = 0;
+    let framesSinceQualityCheck = 0;
+    wake = () => {
+      if (scheduled) return;
+      scheduled = true;
       raf = requestAnimationFrame(animate);
-      const t = refs.reducedMotion ? 0 : clock.getElapsedTime();
+    };
+    const animate = (ts: number) => {
+      scheduled = false;
+      if (document.hidden || !onScreen) return; // observers wake us back up
+      if (!refs.reducedMotion) {
+        const busy =
+          dragging ||
+          refs.camGoal !== null ||
+          refs.people.some((p) => p.userData.status === 'working' || p.userData.status === 'waiting');
+        if (!busy && ts - lastRenderTs < 1000 / 30 - 2) {
+          wake();
+          return;
+        }
+        elapsed += lastRenderTs ? Math.min(0.1, (ts - lastRenderTs) / 1000) : 0;
+        wake(); // continuous while visible
+      }
+      lastRenderTs = ts;
+      const t = refs.reducedMotion ? 0 : elapsed;
       if (refs.camGoal) {
         const goal = refs.camGoal;
         const k = refs.reducedMotion ? 1 : 0.045;
@@ -2012,9 +2056,37 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         cloud.position.x =
           (cloud.userData.baseX as number) + Math.sin(t * 0.05 + (cloud.userData.phase as number)) * 1.6;
       }
+      const renderStart = performance.now();
       renderer.render(scene, camera);
+      // Adaptive quality: a weak GPU (or software GL) should not be pinned
+      // at 2x pixel ratio forever. If frames stay slow, step the ratio
+      // down; never step back up within a session (avoids oscillation).
+      frameMsEma =
+        frameMsEma === 0
+          ? performance.now() - renderStart
+          : frameMsEma * 0.92 + (performance.now() - renderStart) * 0.08;
+      if (++framesSinceQualityCheck >= 90) {
+        framesSinceQualityCheck = 0;
+        const ratio = renderer.getPixelRatio();
+        if (frameMsEma > 26 && ratio > 1) {
+          renderer.setPixelRatio(Math.max(1, ratio - 0.5));
+          resize();
+        }
+      }
     };
-    animate();
+    const intersection = new IntersectionObserver(
+      (entries) => {
+        onScreen = entries.some((entry) => entry.isIntersecting);
+        if (onScreen) wake();
+      },
+      { threshold: 0.01 },
+    );
+    intersection.observe(mount);
+    const onVisibility = () => {
+      if (!document.hidden) wake();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    wake();
 
     // One-click share snapshot: render one fresh frame, download PNG.
     const onSnapshot = () => {
@@ -2035,6 +2107,8 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       window.removeEventListener('aq-snapshot', onSnapshot);
       cancelAnimationFrame(raf);
       observer.disconnect();
+      intersection.disconnect();
+      document.removeEventListener('visibilitychange', onVisibility);
       el.removeEventListener('pointerdown', onDown);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
@@ -2652,6 +2726,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     refs.walkers = walkers;
     refs.people = people;
     refs.clouds = clouds;
+    refs.requestRender();
   }, [state, floor, selectedId]);
 
   return (
