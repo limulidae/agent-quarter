@@ -13,7 +13,8 @@ import {
   SETUP_API_KEY_ENV,
   SETUP_MODEL_ID,
 } from './config.js';
-import { Store } from './store.js';
+import { pruneBackups, Store } from './store.js';
+import { killAllCliChildren } from './adapters.js';
 import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import {
   cancelTask,
@@ -176,12 +177,31 @@ app.addHook('onRequest', async (req, reply) => {
     await reply.code(403).send({ error: verdict.reason });
     return;
   }
-  if (!api) return;
-  // Optional local token; the server only ever binds 127.0.0.1. The query
-  // form is accepted only for the WebSocket upgrade (browsers cannot set
-  // headers there); every other route needs the Authorization header so
-  // the token stays out of URLs, history, and logs.
+  // Access token (always set unless AQ_NO_TOKEN=1): without it, any
+  // local process — including a prompt-injected agent employee running
+  // curl — could approve its own outward draft. The start scripts open
+  // the browser with ?token= once; that visit sets an HttpOnly
+  // SameSite=Strict session cookie so plain bookmarks keep working,
+  // while non-browser callers still need the token itself. The query
+  // form is otherwise accepted only for the WebSocket upgrade
+  // (browsers cannot set headers there); API routes take the
+  // Authorization header or the cookie, keeping tokens out of URLs.
   if (!config.token) return;
+  const tokenMatches = (presented: string): boolean => {
+    const expected = Buffer.from(config.token);
+    const given = Buffer.from(presented);
+    return given.length === expected.length && timingSafeEqual(given, expected);
+  };
+  if (!api) {
+    const queryToken = (req.query as Record<string, string> | undefined)?.token;
+    if (queryToken && tokenMatches(queryToken)) {
+      reply.header(
+        'set-cookie',
+        `aq_session=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
+      );
+    }
+    return;
+  }
   // Health is token-exempt (Host/Origin guard above still applies): the
   // start scripts poll it before opening the browser and cannot know the
   // token, and it reveals nothing but the app name.
@@ -189,10 +209,17 @@ app.addHook('onRequest', async (req, reply) => {
   const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
   const isWs = decodedPathname(req.url) === '/api/ws';
-  const presented = header.startsWith('Bearer ') ? header.slice(7) : isWs ? (query ?? '') : '';
-  const expected = Buffer.from(config.token);
-  const given = Buffer.from(presented);
-  if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+  const cookie = /(?:^|;\s*)aq_session=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
+  let cookieToken: string;
+  try {
+    cookieToken = cookie ? decodeURIComponent(cookie) : '';
+  } catch {
+    cookieToken = '';
+  }
+  const presented = header.startsWith('Bearer ')
+    ? header.slice(7)
+    : cookieToken || (isWs ? (query ?? '') : '');
+  if (!tokenMatches(presented)) {
     await reply.code(401).send({ error: 'unauthorized' });
   }
 });
@@ -352,8 +379,38 @@ app.delete('/api/setup/key', async (req, reply) => {
 // state (active work + newest history slice + honest totals).
 // The client applies it without resetting camera/form drafts and only
 // falls back to slow polling while the socket is disconnected.
-await app.register(fastifyWebsocket);
-const sockets = new Set<{ send: (data: string) => void; readyState: number }>();
+// The client never sends socket messages, so cap the payload far below
+// the ws default (100 MiB) and bound connection count, heartbeat, and
+// slow-consumer queues: a stuck or hostile local client must not grow
+// server memory without limit.
+await app.register(fastifyWebsocket, { options: { maxPayload: 16 * 1024 } });
+interface LiveSocket {
+  send: (data: string) => void;
+  readyState: number;
+  bufferedAmount: number;
+  ping: () => void;
+  terminate: () => void;
+  close: (code?: number) => void;
+  on: (event: string, listener: () => void) => void;
+}
+const sockets = new Set<LiveSocket>();
+const socketAlive = new WeakMap<LiveSocket, boolean>();
+const heartbeat = setInterval(() => {
+  for (const socket of sockets) {
+    if (socketAlive.get(socket) === false) {
+      socket.terminate();
+      sockets.delete(socket);
+      continue;
+    }
+    socketAlive.set(socket, false);
+    try {
+      socket.ping();
+    } catch {
+      sockets.delete(socket);
+    }
+  }
+}, 30_000);
+heartbeat.unref?.();
 let broadcastTimer: ReturnType<typeof setTimeout> | null = null;
 store.onSave = () => {
   if (broadcastTimer) return;
@@ -361,12 +418,18 @@ store.onSave = () => {
     broadcastTimer = null;
     const payload = JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) });
     for (const socket of sockets) {
-      if (socket.readyState === 1) {
-        try {
-          socket.send(payload);
-        } catch {
-          /* client gone */
-        }
+      if (socket.readyState !== 1) continue;
+      // A client that stopped reading must not accumulate an unbounded
+      // send queue; it reconnects and resyncs from the first frame.
+      if (socket.bufferedAmount > 4 * 1024 * 1024) {
+        socket.terminate();
+        sockets.delete(socket);
+        continue;
+      }
+      try {
+        socket.send(payload);
+      } catch {
+        /* client gone */
       }
     }
   }, 30);
@@ -462,6 +525,16 @@ app.post('/api/tasks', async (req, reply) => {
     confidential?: boolean;
     modelOverrideId?: string | null;
   };
+  // Bound active work: every mutation rewrites and rebroadcasts state,
+  // so an unbounded queue (buggy client, injected agent) is an O(n^2)
+  // disk/network amplifier. 500 active tasks is far beyond a person.
+  const activeCount = store.state.tasks.filter((task) => isActiveTask(task)).length;
+  if (activeCount >= 500) {
+    return reply.code(429).send({
+      error:
+        'Too many tasks are already waiting or running (500). Let some finish, or cancel queued ones, then try again.',
+    });
+  }
   try {
     const task = createTask(store, config, {
       title: body.title,
@@ -1059,11 +1132,19 @@ app.post('/api/config/import', async (req, reply) => {
   if (store.state.employees.length > 0) {
     try {
       const backupDir = join(config.dataDir, 'backups');
-      mkdirSync(backupDir, { recursive: true });
+      mkdirSync(backupDir, { recursive: true, mode: 0o700 });
       backupFile = `org-before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-      writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2));
-    } catch {
-      backupFile = null;
+      writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2), {
+        mode: 0o600,
+      });
+      pruneBackups(backupDir);
+    } catch (err) {
+      // The backup is the only way back from picking the wrong file;
+      // if it cannot be written, do not replace the company and do
+      // not pretend the safety net exists.
+      return reply.code(500).send({
+        error: `Restore not applied: the safety backup of your current company could not be saved (${err instanceof Error ? err.message : 'write failed'}). Free some disk space or fix the data folder, then try again.`,
+      });
     }
   }
   const previousConfigDefault = config.defaultBrainModelId;
@@ -1357,6 +1438,9 @@ const distDir = join(root, 'dist');
 if (existsSync(distDir)) {
   await app.register(fastifyStatic, {
     root: distDir,
+    // Never serve dotfiles from dist/ (a stray .env or symlink target
+    // must not become a download).
+    dotfiles: 'deny',
     // Vite asset filenames carry a content hash, so they can be
     // cached forever; index.html (sendFile below) must not be.
     setHeaders: (res, path) => {
@@ -1375,4 +1459,23 @@ if (existsSync(distDir)) {
 
 startScheduler(store, config);
 await app.listen({ host: '127.0.0.1', port: config.port });
-console.log(`Agent Quarter running at http://127.0.0.1:${config.port}`);
+console.log(
+  config.token
+    ? `Agent Quarter running at http://127.0.0.1:${config.port}/?token=${encodeURIComponent(config.token)}`
+    : `Agent Quarter running at http://127.0.0.1:${config.port} (AQ_NO_TOKEN=1: local API is unauthenticated)`,
+);
+
+// Graceful shutdown: stop agent CLIs first so no execute-phase child
+// outlives the server and acts after the boss thinks everything
+// stopped, then close HTTP/WS. A second signal forces exit.
+let shuttingDown = false;
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    if (shuttingDown) process.exit(1);
+    shuttingDown = true;
+    const stopped = killAllCliChildren();
+    if (stopped > 0) console.log(`Stopping ${stopped} running agent task(s)...`);
+    setTimeout(() => process.exit(0), 5000).unref();
+    void app.close().finally(() => process.exit(0));
+  });
+}

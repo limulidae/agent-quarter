@@ -73,7 +73,11 @@ echo.
 rem Open the browser once the server answers (background PowerShell helper).
 rem AQ_NO_OPEN=1 (used by CI) skips the browser and the failure pause.
 if "%AQ_NO_OPEN%"=="1" goto :serve
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; $open='%OPEN_URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; Start-Process $open; break } catch { Start-Sleep -Milliseconds 500 } }"
+rem No AQ_TOKEN configured: the server generated one into
+rem data\.session-token so local processes (including agent employees)
+rem cannot call the API and approve their own work. The helper reads it
+rem after health passes and carries it into the browser once.
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; $open='%OPEN_URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; if($open -notmatch 'token='){ try { $t=(Get-Content 'data\.session-token' -Raw).Trim(); if($t){ $open=$u+'/?token='+[uri]::EscapeDataString($t) } } catch {} }; Start-Process $open; break } catch { Start-Sleep -Milliseconds 500 } }"
 :serve
 node dist-server\server\index.js
 if errorlevel 1 goto :server_failed

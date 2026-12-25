@@ -206,7 +206,7 @@ export default function App() {
     } catch (err) {
       // #64: a 401 with no state means AQ_TOKEN is set and this page
       // arrived without it — show the token gate, not a dead skeleton.
-      if (String(err).includes('401')) setNeedsToken(true);
+      if ((err as { status?: number })?.status === 401 || String(err).includes('401')) setNeedsToken(true);
       setError(`${t.connectError}：${String(err)}`);
     }
   }, [t]);

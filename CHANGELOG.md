@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- **The approval gate now holds against local programs, not just web
+  pages.** The API always requires an access token: set `AQ_TOKEN`, or
+  one is generated into `data/.session-token` and the start files sign
+  the browser in (session cookie afterwards). Before, a prompt-injected
+  agent employee could curl the API and approve its own outward draft.
+  `AQ_NO_TOKEN=1` (shell only) opts out for trusted scripts. CLI
+  children no longer inherit ambient secret env vars, Claude drafts
+  cannot read credential files into draft text, data files are
+  owner-only (0600/0700), and Ctrl+C stops running agent CLIs instead
+  of orphaning them.
+
 ### Added
 
 - **Missed routine firings are reported, not silently dropped.** When

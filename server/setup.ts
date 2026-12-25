@@ -20,7 +20,7 @@ import { hasExistingData } from './seed.js';
 import { modelNameError, moveEmployeeToBrain } from './routing.js';
 import { apiKeyError } from './validate.js';
 import { readCappedJson } from './readBody.js';
-import type { Store } from './store.js';
+import { pruneBackups, type Store } from './store.js';
 import { resolveDraftPlan } from './adapters.js';
 import type { AdapterKind } from '../shared/types.js';
 
@@ -1000,9 +1000,12 @@ export function applyTemplate(
   let backupFile: string | null = null;
   if (store.state.employees.length > 0) {
     const backupDir = join(config.dataDir, 'backups');
-    mkdirSync(backupDir, { recursive: true });
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     backupFile = `org-before-template-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-    writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2));
+    writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2), {
+      mode: 0o600,
+    });
+    pruneBackups(backupDir);
   }
   store.state.departments = org.departments;
   store.state.employees = org.employees;

@@ -1,5 +1,8 @@
 import {
   appendFileSync,
+  chmodSync,
+  readdirSync,
+  unlinkSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -45,16 +48,61 @@ export class Store {
   previousLastSeenAt: string | null = null;
 
   constructor(dataDir: string) {
-    mkdirSync(dataDir, { recursive: true });
+    // State, archive, and backups hold confidential prompts, drafts,
+    // and results: owner-only directory and files (0600/0700), same
+    // standard as config.local.json. Modes are best-effort on Windows.
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    try {
+      chmodSync(dataDir, 0o700);
+    } catch {
+      /* existing dir owned oddly; file modes below still apply */
+    }
     this.file = join(dataDir, 'state.json');
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
-    if (existsSync(this.file)) {
-      this.state = JSON.parse(readFileSync(this.file, 'utf8')) as OfficeState;
+    const loaded = existsSync(this.file) ? this.loadStateFile() : null;
+    if (loaded) {
+      this.state = loaded;
       this.previousLastSeenAt = this.state.meta?.lastSeenAt ?? null;
       if (normalizeLoadedState(this.state)) this.save();
     } else {
       this.state = seedState(process.env.AQ_LOCALE === 'zh-TW' ? 'zh-TW' : 'en');
       this.save();
+    }
+  }
+
+  /**
+   * Parse state.json, or quarantine it and return null. A truncated or
+   * hand-mangled file used to crash startup with a stack trace the
+   * start script misreported as a port clash. The broken file is kept
+   * beside the original for rescue; the office reseeds visibly instead
+   * of refusing to open.
+   */
+  private loadStateFile(): OfficeState | null {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
+      const state = parsed as OfficeState;
+      const arrays = ['departments', 'employees', 'models', 'tasks', 'routines', 'approvals', 'audit'];
+      if (
+        !state ||
+        typeof state !== 'object' ||
+        arrays.some((key) => !Array.isArray((state as unknown as Record<string, unknown>)[key]))
+      ) {
+        throw new Error('saved company data has an unexpected shape');
+      }
+      state.meta = state.meta && typeof state.meta === 'object' ? state.meta : {};
+      return state;
+    } catch (err) {
+      const quarantine = `${this.file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      try {
+        renameSync(this.file, quarantine);
+      } catch {
+        /* warning below still names the file */
+      }
+      console.error(
+        `Agent Quarter could not read its saved company data (${err instanceof Error ? err.message : String(err)}). ` +
+          `The broken file was kept as ${quarantine} and a fresh company was created; restore a company backup to get the old one back.`,
+      );
+      return null;
     }
   }
 
@@ -75,7 +123,7 @@ export class Store {
       // Compact JSON: this file is rewritten on every mutation, and
       // pretty-printing only made each synchronous write bigger.
       const { saveError: _dropped, ...meta } = this.state.meta;
-      writeFileSync(tmp, JSON.stringify({ ...this.state, meta }));
+      writeFileSync(tmp, JSON.stringify({ ...this.state, meta }), { mode: 0o600 });
       renameSync(tmp, this.file);
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err);
@@ -138,7 +186,7 @@ export class Store {
         }),
       )
       .join('\n');
-    appendFileSync(this.archiveFile, `${lines}\n`);
+    appendFileSync(this.archiveFile, `${lines}\n`, { mode: 0o600 });
     this.archiveCache = null;
     this.state.tasks = this.state.tasks.filter((task) => !excessIds.has(task.id));
     this.state.approvals = this.state.approvals.filter((a) => !excessIds.has(a.taskId));
@@ -360,4 +408,27 @@ export function normalizeLoadedState(state: OfficeState): boolean {
     changed = true;
   }
   return changed;
+}
+
+/**
+ * Keep the newest `keep` org backups in data/backups, delete older
+ * ones. Every import/template writes one; without a bound the folder
+ * grows forever. Only our own org-before-*.json names are touched.
+ */
+export function pruneBackups(backupDir: string, keep = 20): void {
+  try {
+    const files = readdirSync(backupDir)
+      .filter((name) => /^org-before-.*\.json$/.test(name))
+      .sort()
+      .reverse();
+    for (const name of files.slice(keep)) {
+      try {
+        unlinkSync(join(backupDir, name));
+      } catch {
+        /* a locked file stays; next backup retries the prune */
+      }
+    }
+  } catch {
+    /* no backup dir yet */
+  }
 }

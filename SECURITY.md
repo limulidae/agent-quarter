@@ -44,10 +44,15 @@ computer:
 
 - The server binds to `127.0.0.1` only. **Do not expose the port to your
   LAN or the public internet** (no port forwarding, no reverse proxy, no
-  tunnel) — there is no login system, so anyone who can reach the port can
-  read your company state and approve outward actions. The optional
-  `AQ_TOKEN` and the Host/Origin guard are defense in depth for a local
-  app, not a substitute for keeping it off the network.
+  tunnel) — there is no multi-user login system, so anyone who can reach
+  the port and obtain the access token can read your company state and
+  approve outward actions. The access token (your `AQ_TOKEN`, or one
+  generated into `data/.session-token`) and the Host/Origin guard are
+  defense in depth for a local app, not a substitute for keeping it off
+  the network. The token's main job is local: a prompt-injected agent
+  employee must not be able to curl the API and approve its own outward
+  draft. An agent running as your OS user can still read the token
+  file, so treat this as a speed bump, not a sandbox.
 - Your API key is stored only in `config.local.json` on your computer
   (gitignored, never uploaded) and is sent only to the AI provider you
   chose. Never commit that file, and never paste your key into an issue,

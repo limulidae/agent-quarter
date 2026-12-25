@@ -85,6 +85,14 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 
+# No AQ_TOKEN configured: the server generated one into
+# data/.session-token so local processes (including agent employees)
+# cannot call the API and approve their own work. Carry it into the
+# browser once; the page trades it for a session cookie.
+if [ "${READY}" = "1" ] && [ -z "${TOKENQ:-}" ] && [ -f data/.session-token ]; then
+  SESSION_TOKEN="$(tr -d '\r\n' < data/.session-token)"
+  if [ -n "${SESSION_TOKEN}" ]; then OPEN_URL="${URL}/?token=${SESSION_TOKEN}"; fi
+fi
 if [ "${READY}" = "1" ] && [ -n "${AQ_NO_OPEN:-}" ]; then
   echo "Agent Quarter is ready at ${URL} (AQ_NO_OPEN set: not opening a browser)."
 elif [ "${READY}" = "1" ]; then

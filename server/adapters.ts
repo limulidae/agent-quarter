@@ -86,22 +86,51 @@ export function killProcessTree(child: ChildProcess): void {
   }, 3000).unref();
 }
 
+const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
+const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/;
+
 /**
  * Environment for agent CLI children. Inherits the user's environment (the
- * CLIs need HOME/PATH and may use their own sign-in), but Agent Quarter's
- * own variables never pass through: AQ_TOKEN would let a prompt-injected
- * agent call the local API and approve its own outward task, and
- * AQ_CONFIG_PATH/AQ_DATA_DIR point straight at the saved keys.
+ * CLIs need HOME/PATH and may use their own sign-in), but never:
+ * - Agent Quarter's own variables: AQ_TOKEN would let a prompt-injected
+ *   agent call the local API and approve its own outward task, and
+ *   AQ_CONFIG_PATH/AQ_DATA_DIR point straight at the saved keys.
+ * - Secret-looking variables from the ambient environment (every
+ *   provider key .env loaded, unrelated tokens): a prompt-injected
+ *   employee running `env` must not harvest keys its brain never needed.
+ *   A CLI that truly needs a key env var gets it explicitly through
+ *   `adapters.<kind>.env` in config.local.json (templateEnv below),
+ *   which is the user naming that one key for that one CLI.
+ * - Code-loader variables (NODE_OPTIONS, LD_*, DYLD_*).
  */
 export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (!key.startsWith('AQ_')) env[key] = value;
+    if (key.startsWith('AQ_') || SECRET_ENV_NAME.test(key) || LOADER_ENV_NAME.test(key)) continue;
+    env[key] = value;
   }
   for (const [key, value] of Object.entries(templateEnv ?? {})) {
-    if (!key.startsWith('AQ_')) env[key] = value;
+    if (!key.startsWith('AQ_') && !LOADER_ENV_NAME.test(key)) env[key] = value;
   }
   return { ...env, CI: 'true', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
+}
+
+/** Every CLI child currently running, so shutdown can stop them all. */
+const liveChildren = new Set<ChildProcess>();
+
+/**
+ * Stop every running agent CLI (whole process trees). Without this,
+ * Ctrl+C orphaned detached children: an execute-phase CLI kept sending
+ * mail/merging after the server exited, and a restart marked the task
+ * needs_verification while the orphan was still acting.
+ */
+export function killAllCliChildren(): number {
+  let killed = 0;
+  for (const child of liveChildren) {
+    killProcessTree(child);
+    killed += 1;
+  }
+  return killed;
 }
 
 /** Cap accumulated CLI output so a runaway agent cannot OOM the server. */
@@ -161,6 +190,9 @@ export function runCli(
       });
       return;
     }
+    liveChildren.add(child);
+    child.on('close', () => liveChildren.delete(child));
+    child.on('error', () => liveChildren.delete(child));
     if (promptViaStdin && child.stdin) {
       child.stdin.on('error', () => undefined);
       child.stdin.end(vars.prompt);
@@ -434,6 +466,16 @@ function claudeDraftArgs(readOnlyTools: string[]): string[] {
     'NotebookEdit',
     'WebFetch',
     'WebSearch',
+    // Read is allowlisted for repo context, but a prompt-injected draft
+    // must not pull secrets into the draft text the boss then approves:
+    // deny the credential files by name wherever they sit. (Claude Code
+    // permission-rule path syntax; deny rules win over the allowlist.)
+    'Read(**/.env)',
+    'Read(**/config.local.json)',
+    'Read(**/.session-token)',
+    'Read(~/.ssh/**)',
+    'Read(~/.aws/**)',
+    'Read(~/.gnupg/**)',
     '--strict-mcp-config',
     // Empty value is deliberate: load no settings sources at all, so user /
     // project / local allow rules, hooks, and plugins cannot widen the

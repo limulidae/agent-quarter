@@ -1,4 +1,13 @@
-import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
@@ -156,7 +165,20 @@ export function loadDotEnv(envPath: string, env: NodeJS.ProcessEnv = process.env
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
     if (!match) continue;
     const [, key, rawValue] = match;
-    if (key === 'AQ_CONFIG_PATH' || key === 'AQ_DATA_DIR') continue;
+    // Path-steering, dev-mode, token-disabling, and code-loading
+    // variables are shell-only: a copied .env must not redirect data,
+    // open the dev origin, turn the access token off, or inject code
+    // into the server or its CLI children.
+    if (
+      key === 'AQ_CONFIG_PATH' ||
+      key === 'AQ_DATA_DIR' ||
+      key === 'AQ_DEV' ||
+      key === 'AQ_NO_TOKEN' ||
+      key === 'NODE_OPTIONS' ||
+      key.startsWith('LD_') ||
+      key.startsWith('DYLD_')
+    )
+      continue;
     if (env[key] !== undefined && env[key] !== '') continue;
     let value = rawValue.trim();
     const quoted =
@@ -194,6 +216,48 @@ export function resolvePort(envPort: string | undefined, localPort: unknown): nu
   return 4600;
 }
 
+/**
+ * Access token for the local API. The approval gate is only real if
+ * something other than the boss's browser cannot call the API: with no
+ * token, any local process — including a prompt-injected agent employee
+ * running curl — could read pending drafts and approve its own outward
+ * task. So a token always exists unless the user explicitly opts out:
+ * AQ_TOKEN from the shell/.env wins; otherwise a random token is
+ * generated once and kept in data/.session-token (0600) so the start
+ * scripts can open the browser signed in and bookmarks keep working via
+ * the session cookie. AQ_NO_TOKEN=1 (shell only, never .env) disables
+ * it for trusted local scripts, accepting the self-approval risk.
+ * Honest limit: an agent running as the same OS user can read the
+ * token file — this is defense in depth, not a sandbox.
+ */
+export function resolveToken(dataDir: string, env: NodeJS.ProcessEnv = process.env): string {
+  if (env.AQ_TOKEN) return env.AQ_TOKEN;
+  if (env.AQ_NO_TOKEN === '1') return '';
+  const tokenFile = join(dataDir, '.session-token');
+  try {
+    const existing = readFileSync(tokenFile, 'utf8').trim();
+    if (/^[A-Za-z0-9_-]{16,}$/.test(existing)) {
+      try {
+        chmodSync(tokenFile, 0o600);
+      } catch {
+        /* Windows / odd filesystems: mode is best-effort */
+      }
+      return existing;
+    }
+  } catch {
+    /* first run: generate below */
+  }
+  const token = randomBytes(24).toString('base64url');
+  try {
+    mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+    writeFileSync(tokenFile, `${token}\n`, { mode: 0o600 });
+  } catch {
+    /* unwritable data dir: token still guards this run; the console
+       URL carries it so the user can still open the office */
+  }
+  return token;
+}
+
 export function loadConfig(): AppConfig {
   loadDotEnv(join(root, '.env'));
   const localPath = process.env.AQ_CONFIG_PATH
@@ -201,7 +265,28 @@ export function loadConfig(): AppConfig {
     : join(root, 'config.local.json');
   let local: Record<string, unknown> = {};
   if (existsSync(localPath)) {
-    local = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(localPath, 'utf8'));
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('config is not a JSON object');
+      }
+      local = parsed as Record<string, unknown>;
+    } catch (err) {
+      // A hand-edit typo must not brick startup (the start script would
+      // blame the port). Keep the broken file beside the original —
+      // it may hold API keys worth rescuing — and start from defaults.
+      const quarantine = `${localPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+      try {
+        renameSync(localPath, quarantine);
+      } catch {
+        /* keep going; the warning below still names the file */
+      }
+      console.error(
+        `Agent Quarter could not read ${localPath} (${err instanceof Error ? err.message : String(err)}). ` +
+          `The broken file was kept as ${quarantine}; starting with default settings, so connected AI services may need reconnecting.`,
+      );
+      local = {};
+    }
   }
   const dataDir = resolve(process.env.AQ_DATA_DIR ?? join(root, 'data'));
   const workspaces = Array.isArray(local.workspaces)
@@ -290,7 +375,7 @@ export function loadConfig(): AppConfig {
         ? local.defaultBrainModelId
         : undefined,
     port: resolvePort(process.env.PORT, local.port),
-    token: process.env.AQ_TOKEN ?? '',
+    token: resolveToken(dataDir),
     dataDir,
     workspaces,
     adapters,
@@ -302,7 +387,9 @@ export function loadConfig(): AppConfig {
       : undefined,
     allowedHosts: stringList(local.allowedHosts),
     allowedOrigins: stringList(local.allowedOrigins),
-    devMode: process.env.AQ_DEV === '1' || process.env.NODE_ENV === 'development',
+    // Shell-explicit only: NODE_ENV=development in a copied environment
+    // must not silently open the Vite dev origin to every local app.
+    devMode: process.env.AQ_DEV === '1',
     configPath: localPath,
     setup,
     demoMode: local.demoMode === true,

@@ -67,7 +67,14 @@ async function requestJson<T>(path: string, init: RequestInit, label: string): P
   } catch {
     data = null;
   }
-  if (!res.ok) throw new Error(data?.error ?? `${label} ${res.status}`);
+  if (!res.ok) {
+    // Keep the status machine-readable: the token gate keys off 401,
+    // and the server's plain "unauthorized" body alone hid it, leaving
+    // signed-out visitors on a "cannot reach server" skeleton.
+    const err = new Error(data?.error ?? `${label} ${res.status}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
+  }
   if (data === null) throw new Error(`${label}: empty or unreadable answer (${res.status})`);
   return data;
 }
