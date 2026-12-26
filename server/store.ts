@@ -447,6 +447,16 @@ export function normalizeLoadedState(state: OfficeState): boolean {
   }
   for (const employee of state.employees) {
     forceBool(employee as unknown as Record<string, unknown>, 'isLead');
+    // Standing instructions (added after some state files were written):
+    // absent is fine; a non-text or over-long hand edit is repaired here
+    // so dispatch/export never meet a shape they did not promise.
+    if (employee.instructions !== undefined && typeof employee.instructions !== 'string') {
+      employee.instructions = undefined;
+      changed = true;
+    } else if (typeof employee.instructions === 'string' && employee.instructions.length > 4000) {
+      employee.instructions = employee.instructions.slice(0, 4000);
+      changed = true;
+    }
   }
   for (const model of state.models) {
     forceBool(model as unknown as Record<string, unknown>, 'internal');

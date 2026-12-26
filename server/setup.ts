@@ -1091,6 +1091,7 @@ export function buildConfigExport(state: OfficeState) {
       isLead: e.isLead === true,
       defaultModelId: e.defaultModelId,
       ...(e.modelName ? { modelName: e.modelName } : {}),
+      ...(e.instructions ? { instructions: e.instructions } : {}),
       allowedModelIds: [...(e.allowedModelIds ?? [])],
       fallbackModelIds: [...(e.fallbackModelIds ?? [])],
       color: e.color,

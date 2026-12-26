@@ -4782,3 +4782,59 @@ button.crumb-current:disabled {
   flex: none;
   margin-left: auto;
 }
+
+/* ---- Round 22: architect phone clipping + panel translucency ---- */
+/* Suggestion chips were a nowrap horizontal scroller on phones, so the
+   row read as cut off at the panel edge; the fixed-height card could
+   also push the input row (and its note) past the bottom. Wrap the
+   chips, let chip text wrap, and let the card itself scroll so the
+   bottom is always reachable instead of clipped. */
+@media (max-width: 760px) {
+  .arch-card {
+    overflow-y: auto;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+  }
+  .arch-messages {
+    min-height: 120px;
+  }
+  .arch-chips {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
+  .arch-chips .chip {
+    flex: 0 1 auto;
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+  .arch-input-row {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+/* Drawers/modals sat on the 0.72-alpha glass, so page text ghosted
+   through the theme studio and wizard and competed with panel text.
+   Panels that float over content get a near-opaque surface (both
+   themes) and a darker backdrop; in-flow cards keep the glass. */
+:root {
+  --glass-strong: rgba(255, 255, 255, 0.97);
+}
+html[data-theme='dark'] {
+  --glass-strong: rgba(24, 34, 22, 0.97);
+}
+.drawer,
+.theme-studio,
+.wiz-card,
+.arch-card,
+.svc-picker,
+.palette-card {
+  background: var(--glass-strong);
+}
+.drawer-overlay,
+.wiz-overlay,
+.arch-overlay,
+.svc-picker-overlay,
+.palette-overlay {
+  background: rgba(20, 32, 18, 0.58);
+}

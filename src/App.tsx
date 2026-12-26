@@ -62,8 +62,12 @@ import { groupBrains, useServices } from './servicesLite';
 // On-demand surfaces ship as lazy chunks: the subscriptions panel,
 // the setup wizard and the theme studio are not first paint.
 const SubscriptionsPanel = lazy(() => import('./Services').then((m) => ({ default: m.SubscriptionsPanel })));
-const SetupWizard = lazy(() => import('./Wizard').then((m) => ({ default: m.SetupWizard })));
-const ThemeStudio = lazy(() => import('./Wizard').then((m) => ({ default: m.ThemeStudio })));
+// Named loader so open buttons can await the chunk and show an
+// immediate "Opening…" state instead of looking like a dead click
+// while the lazy panel loads under the 3D office.
+const loadWizard = () => import('./Wizard');
+const SetupWizard = lazy(() => loadWizard().then((m) => ({ default: m.SetupWizard })));
+const ThemeStudio = lazy(() => loadWizard().then((m) => ({ default: m.ThemeStudio })));
 const ArchitectChat = lazy(() => import('./Architect').then((m) => ({ default: m.ArchitectChat })));
 import { SERVICES, filterCatalog, serviceIdFromSentinel, suggestModelAlternatives } from '../shared/services';
 
@@ -124,6 +128,31 @@ export default function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  // Pending-open flags: set the instant the button is tapped, cleared
+  // by the panel's onMounted — a slow lazy chunk must never read as a
+  // dead click.
+  const [wizardOpening, setWizardOpening] = useState(false);
+  const [themeOpening, setThemeOpening] = useState(false);
+  const openWizard = useCallback(() => {
+    if (wizardOpen || wizardOpening) return;
+    setWizardOpening(true);
+    loadWizard()
+      .then(() => setWizardOpen(true))
+      .catch((err: unknown) => {
+        setWizardOpening(false);
+        setError(String(err instanceof Error ? err.message : err));
+      });
+  }, [wizardOpen, wizardOpening]);
+  const openTheme = useCallback(() => {
+    if (themeOpen || themeOpening) return;
+    setThemeOpening(true);
+    loadWizard()
+      .then(() => setThemeOpen(true))
+      .catch((err: unknown) => {
+        setThemeOpening(false);
+        setError(String(err instanceof Error ? err.message : err));
+      });
+  }, [themeOpen, themeOpening]);
   const [archOpen, setArchOpen] = useState(false);
   // #86: once opened, the architect chat stays mounted (hidden) so a
   // deliberate close never destroys the conversation or a pending plan.
@@ -466,8 +495,13 @@ export default function App() {
                 {t.demoBannerTurnOff}
               </button>
             ) : (
-              <button className="primary small" onClick={() => setWizardOpen(true)}>
-                {t.demoBannerAction}
+              <button
+                className="primary small"
+                disabled={wizardOpening}
+                aria-busy={wizardOpening}
+                onClick={openWizard}
+              >
+                {wizardOpening ? t.openingPanel : t.demoBannerAction}
               </button>
             )}
           </div>
@@ -505,7 +539,11 @@ export default function App() {
               setup={setup}
               hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
               existingInstall={Boolean(setup?.existingInstall)}
-              onClose={() => setWizardOpen(false)}
+              onMounted={() => setWizardOpening(false)}
+              onClose={() => {
+                setWizardOpen(false);
+                setWizardOpening(false);
+              }}
               canSample={state.models.some((m) => m.adapter === 'mock') && state.employees.length > 0}
               onSampleTask={async () => {
                 const mock = state.models.find((m) => m.adapter === 'mock');
@@ -611,8 +649,14 @@ export default function App() {
                 <button type="button" className="primary arch-open" onClick={() => setArchOpen(true)}>
                   <Icon name="sparkles" /> {t.archOpen}
                 </button>
-                <button type="button" className="ghost theme-open" onClick={() => setThemeOpen(true)}>
-                  <Icon name="palette" /> {t.themeStudio}
+                <button
+                  type="button"
+                  className="ghost theme-open"
+                  disabled={themeOpening}
+                  aria-busy={themeOpening}
+                  onClick={openTheme}
+                >
+                  <Icon name="palette" /> {themeOpening ? t.openingPanel : t.themeStudio}
                 </button>
                 <button
                   type="button"
@@ -710,7 +754,11 @@ export default function App() {
             <ThemeStudio
               state={state}
               locale={locale}
-              onClose={() => setThemeOpen(false)}
+              onMounted={() => setThemeOpening(false)}
+              onClose={() => {
+                setThemeOpen(false);
+                setThemeOpening(false);
+              }}
               onError={setError}
               onNotice={setNotice}
             />
@@ -748,7 +796,7 @@ export default function App() {
               }}
               onManual={(target) => {
                 setArchOpen(false);
-                if (target === 'theme') setThemeOpen(true);
+                if (target === 'theme') openTheme();
                 else setTab(target);
               }}
             />
@@ -802,7 +850,8 @@ export default function App() {
             locale={locale}
             setup={setup}
             onChanged={refresh}
-            onOpenWizard={() => setWizardOpen(true)}
+            onOpenWizard={openWizard}
+            wizardOpening={wizardOpening}
             onSetupChanged={refreshSetup}
           />
         )}
@@ -836,7 +885,7 @@ export default function App() {
               setPaletteOpen(false);
             }}
             onTheme={() => {
-              setThemeOpen(true);
+              openTheme();
               setPaletteOpen(false);
             }}
             onSwitchLanguage={() => {
@@ -1211,6 +1260,14 @@ function EmployeeCard({
           {t.fallback}：{employee.fallbackModelIds.map(modelName).join(', ') || t.none}。{t.fullSettings}
         </small>
       </p>
+      {(() => {
+        const warning = state.modelWarnings?.find((w) => w.employeeId === employee.id);
+        return warning ? (
+          <p className="svc-account-warn">
+            {t.svcModelsMissing(warning.employeeName, warning.modelName, warning.suggestions.join(', '))}
+          </p>
+        ) : null;
+      })()}
     </div>
   );
 }
@@ -1353,6 +1410,22 @@ function TaskForm({
           </button>
         </div>
       </details>
+      {(() => {
+        // Round 22: warn before dispatch when the chosen employee's
+        // specific model vanished from the account list. The task is
+        // still sent exactly as chosen (never swapped) — the boss
+        // decides whether to re-pick first. An override to another
+        // brain does not use the specific model, so no warning then.
+        const chosen = state.employees.find((e) => e.id === effectiveEmployeeId);
+        const warning = state.modelWarnings?.find((w) => w.employeeId === effectiveEmployeeId);
+        if (!warning || !chosen) return null;
+        if (effectiveModelOverrideId && effectiveModelOverrideId !== chosen.defaultModelId) return null;
+        return (
+          <p className="hint svc-account-warn" role="alert">
+            {t.svcModelsMissing(warning.employeeName, warning.modelName, warning.suggestions.join(', '))}
+          </p>
+        );
+      })()}
       <button className="primary" disabled={busy} onClick={() => void submit()}>
         {t.dispatch}
       </button>
@@ -1791,7 +1864,25 @@ function OrgChart({
                     <span className="dept-dot" style={{ background: dept?.color ?? '#ccc' }} />
                     {dept?.name ?? '—'} {dept ? `${dept.floor}F` : ''}
                   </small>
-                  <small>{modelName(employee.defaultModelId)}</small>
+                  {(() => {
+                    // Fixed-height card: the warning rides the model
+                    // line itself instead of adding a clipped row.
+                    const warning = state.modelWarnings?.find((w) => w.employeeId === employee.id);
+                    return warning ? (
+                      <small
+                        className="svc-account-warn"
+                        title={t.svcModelsMissing(
+                          warning.employeeName,
+                          warning.modelName,
+                          warning.suggestions.join(', '),
+                        )}
+                      >
+                        {modelName(employee.defaultModelId)} · {t.modelMissingShort(warning.modelName)}
+                      </small>
+                    ) : (
+                      <small>{modelName(employee.defaultModelId)}</small>
+                    );
+                  })()}
                 </div>
                 <button
                   className="seat-btn"
@@ -3780,7 +3871,20 @@ function SettingsPanel({ state, onChanged }: { state: OfficeState; onChanged: ()
                             {dept?.name ?? '—'} <small>{dept ? `${dept.floor}F` : ''}</small>
                           </td>
                           <td className="col-manager">{manager?.name ?? t.boss}</td>
-                          <td className="col-model">{modelName(employee.defaultModelId)}</td>
+                          <td className="col-model">
+                            {modelName(employee.defaultModelId)}
+                            {(() => {
+                              const warning = state.modelWarnings?.find((w) => w.employeeId === employee.id);
+                              return warning ? (
+                                <>
+                                  <br />
+                                  <small className="svc-account-warn">
+                                    {t.modelMissingShort(warning.modelName)}
+                                  </small>
+                                </>
+                              ) : null;
+                            })()}
+                          </td>
                           <td>
                             <span
                               className={`pill ${employee.status === 'waiting' ? 'awaiting_approval' : employee.status}`}
@@ -4144,6 +4248,7 @@ function EmployeeForm({
     </option>
   );
   const [workspace, setWorkspace] = useState(employee?.workspace ?? '');
+  const [instructions, setInstructions] = useState(employee?.instructions ?? '');
   const [allowed, setAllowed] = useState<string[]>(
     employee?.allowedModelIds ?? state.models.map((m) => m.id),
   );
@@ -4175,6 +4280,7 @@ function EmployeeForm({
       defaultModelId,
       modelName: brainInternal ? '' : modelName.trim(),
       workspace,
+      instructions,
       allowedModelIds: allowed,
       fallbackModelIds: fallback,
     };
@@ -4370,6 +4476,17 @@ function EmployeeForm({
             />
           </label>
         </div>
+        <label>
+          {t.empInstructions}
+          <textarea
+            value={instructions}
+            maxLength={4000}
+            rows={4}
+            onChange={(e) => setInstructions(e.target.value)}
+            placeholder={t.empInstructionsPlaceholder}
+          />
+          <span className="hint">{t.empInstructionsHint}</span>
+        </label>
         <fieldset>
           <legend>{t.allowedBrains}</legend>
           {(
@@ -4476,6 +4593,7 @@ function AiServicePanel({
   setup,
   onChanged,
   onOpenWizard,
+  wizardOpening,
   onSetupChanged,
 }: {
   state: OfficeState;
@@ -4483,6 +4601,7 @@ function AiServicePanel({
   setup: SetupStatus | null;
   onChanged: () => Promise<void>;
   onOpenWizard: () => void;
+  wizardOpening: boolean;
   onSetupChanged: () => Promise<void>;
 }) {
   const t = useT();
@@ -4504,7 +4623,9 @@ function AiServicePanel({
         />
       </Suspense>
       <div className="actions ai-wizard-row">
-        <button onClick={onOpenWizard}>{setup?.configured ? t.aiChangeButton : t.aiSetUpButton}</button>
+        <button onClick={onOpenWizard} disabled={wizardOpening} aria-busy={wizardOpening}>
+          {wizardOpening ? t.openingPanel : setup?.configured ? t.aiChangeButton : t.aiSetUpButton}
+        </button>
         <span className="hint">{t.aiServiceHint}</span>
       </div>
       <details className="advanced">

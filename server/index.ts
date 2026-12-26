@@ -72,6 +72,7 @@ import {
   connectService,
   disconnectService,
   isServiceJoined,
+  missingSpecificModels,
   migrateAssumedInternalMarks,
   migrateLegacySetup,
   refreshServiceModels,
@@ -190,6 +191,41 @@ interface LiveSocket {
   on: (event: string, listener: () => void) => void;
 }
 const sockets = new Set<LiveSocket>();
+/**
+ * The state the browser sees: publicState plus round-22 model
+ * warnings (chosen specific models that vanished from the account's
+ * last known list), derived fresh on every push so the org chart,
+ * employee table/card and task form warn without opening AI services.
+ */
+let lastModelWarningSig = '';
+function pushedState(): OfficeState {
+  const warnings = missingSpecificModels(config, store.state);
+  lastModelWarningSig = JSON.stringify(warnings);
+  return {
+    ...publicState(store.state, store.archivedTasks()),
+    ...(warnings.length > 0 ? { modelWarnings: warnings } : {}),
+  };
+}
+/**
+ * A catalog refresh can create/clear warnings without any state
+ * mutation, so no save/broadcast would otherwise carry them to the
+ * other surfaces. Push only when the warning set actually changed.
+ */
+function broadcastIfModelWarningsChanged(): void {
+  const warnings = missingSpecificModels(config, store.state);
+  const sig = JSON.stringify(warnings);
+  if (sig === lastModelWarningSig) return;
+  lastModelWarningSig = sig;
+  const payload = JSON.stringify({ type: 'state', state: pushedState() });
+  for (const socket of sockets) {
+    if (socket.readyState !== 1) continue;
+    try {
+      socket.send(payload);
+    } catch {
+      /* client gone */
+    }
+  }
+}
 const socketCredential = new WeakMap<LiveSocket, AqCredential>();
 function terminateDeviceSockets(deviceId: string): void {
   for (const socket of sockets) {
@@ -440,7 +476,7 @@ app.delete('/api/pairing/devices/:id', async (req, reply) => {
 // The browser gets active work plus the newest slice of history and
 // honest totals (publicState); the full history stays in the saved
 // file and is reachable through GET /api/tasks search/paging.
-app.get('/api/state', async () => publicState(store.state, store.archivedTasks()));
+app.get('/api/state', async () => pushedState());
 
 // Next runs are computed on the server, in the scheduler's own time zone
 // (#36): the browser may be elsewhere, and its clock must not move a
@@ -514,7 +550,11 @@ app.post('/api/setup/apply-template', async (req, reply) => {
 
 // AI services: connect as many subscriptions/keys as you have. Keys live
 // only in config.local.json; responses mask them to the last 4 characters.
-app.get('/api/services', async () => serviceStatuses(config, store.state));
+app.get('/api/services', async () => {
+  const report = await serviceStatuses(config, store.state);
+  broadcastIfModelWarningsChanged();
+  return report;
+});
 
 app.post('/api/services/connect', async (req, reply) => {
   const parsed = parseBody(req.body ?? {}, CONNECT_SPEC, { what: 'connecting a service' });
@@ -542,7 +582,9 @@ app.post('/api/services/refresh-models', async (req, reply) => {
       fetchFn: fetch,
     });
   }
-  return serviceStatuses(config, store.state);
+  const report = await serviceStatuses(config, store.state);
+  broadcastIfModelWarningsChanged();
+  return report;
 });
 
 app.post('/api/services/disconnect', async (req, reply) => {
@@ -618,7 +660,7 @@ store.onSave = () => {
   if (broadcastTimer) return;
   broadcastTimer = setTimeout(() => {
     broadcastTimer = null;
-    const payload = JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) });
+    const payload = JSON.stringify({ type: 'state', state: pushedState() });
     for (const socket of sockets) {
       if (socket.readyState !== 1) continue;
       // A client that stopped reading must not accumulate an unbounded
@@ -660,7 +702,7 @@ app.get('/api/ws', { websocket: true }, (socket, req) => {
   // handler every healthy connection was terminated ~60s after connect
   // and the client silently reconnected/resynced forever.
   socket.on('pong', () => socketAlive.set(socket, true));
-  socket.send(JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) }));
+  socket.send(JSON.stringify({ type: 'state', state: pushedState() }));
   socket.on('close', () => sockets.delete(socket));
   socket.on('error', () => sockets.delete(socket));
 });
@@ -1198,7 +1240,13 @@ function approvalAction(approve: boolean) {
       code: (n: number) => { send: (b: unknown) => unknown };
     },
   ) => {
-    const parsed = parseBody(req.body ?? {}, APPROVAL_ACTION_SPEC, { what: 'an approval decision' });
+    // approvalId is required, not optional: a caller that does not name
+    // the draft it read (stale tab, script, paired device) must not be
+    // able to approve whatever draft happens to be pending now.
+    const parsed = parseBody(req.body ?? {}, APPROVAL_ACTION_SPEC, {
+      required: ['approvalId'],
+      what: 'an approval decision',
+    });
     if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
     try {
       return decideApproval(
@@ -1206,7 +1254,7 @@ function approvalAction(approve: boolean) {
         config,
         (req.params as { id: string }).id,
         approve,
-        parsed.value.approvalId as string | undefined,
+        parsed.value.approvalId as string,
       );
     } catch (err) {
       const message = String(err instanceof Error ? err.message : err);
@@ -1309,13 +1357,21 @@ app.patch('/api/employees/:id', async (req, reply) => {
     'defaultModelId',
     'modelName',
     'workspace',
+    'instructions',
     'isLead',
     'color',
   ] as const) {
     if (body[key] !== undefined) {
       // A null modelName clears the specific model; store undefined,
-      // not a null the Employee type never promised.
-      Object.assign(employee, { [key]: key === 'modelName' && body[key] === null ? undefined : body[key] });
+      // not a null the Employee type never promised. Blank standing
+      // instructions likewise clear to undefined.
+      const value =
+        key === 'modelName' && body[key] === null
+          ? undefined
+          : key === 'instructions' && !(body[key] as string).trim()
+            ? undefined
+            : body[key];
+      Object.assign(employee, { [key]: value });
     }
   }
   const modelIds = new Set(store.state.models.map((m) => m.id));
@@ -1402,6 +1458,7 @@ app.post('/api/employees', async (req, reply) => {
     // No implicit mock fallback: a failed real run must fail visibly.
     fallbackModelIds,
     workspace: body.workspace ?? '',
+    instructions: body.instructions?.trim() ? body.instructions : undefined,
     status: 'idle',
     currentTaskId: null,
     color: body.color ?? '#577590',
@@ -2186,12 +2243,25 @@ const distDir = join(root, 'dist');
 if (existsSync(distDir)) {
   await app.register(fastifyStatic, {
     root: distDir,
+    // Build-time .br/.gz siblings (scripts/precompress.mjs): first
+    // paint was ~486 KB raw vs ~147 KB gzipped. Falls back to the
+    // plain file when no sibling matches Accept-Encoding, so a dist
+    // built without the precompress step still serves fine.
+    preCompressed: true,
+    // send's own cache-control (public, max-age=0) is applied after
+    // setHeaders and silently overrode the immutable header below;
+    // turning it off lets setHeaders be the one source of truth.
+    cacheControl: false,
     // Never serve dotfiles from dist/ (a stray .env or symlink target
     // must not become a download).
     dotfiles: 'deny',
     // Vite asset filenames carry a content hash, so they can be
     // cached forever; index.html (sendFile below) must not be.
     setHeaders: (res, path) => {
+      // The same URL answers raw, gzip, or brotli depending on the
+      // request; caches must key on that (path here is the sibling
+      // actually served, e.g. index-abc.js.gz — still under /assets/).
+      res.setHeader('vary', 'Accept-Encoding');
       if (path.includes('/assets/')) {
         res.setHeader('cache-control', 'public, max-age=31536000, immutable');
       } else {

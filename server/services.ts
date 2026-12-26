@@ -459,18 +459,41 @@ interface ModelCacheEntry {
 }
 
 const modelCache = new Map<ServiceId, ModelCacheEntry>();
-const modelRefreshInFlight = new Map<ServiceId, Promise<ModelListResult>>();
+/**
+ * In-flight refreshes keyed by service AND account owner: a key or
+ * endpoint change (or a disconnect) mid-refresh must not join the old
+ * account's probe and hand its model list to the new account.
+ */
+const modelRefreshInFlight = new Map<string, { generation: number; promise: Promise<ModelListResult> }>();
+/**
+ * Bumped whenever a service's cache is cleared (disconnect): a refresh
+ * that started before the clear may not write its result back after it.
+ */
+const modelCacheGeneration = new Map<ServiceId, number>();
 
 /** Test/ops hook: forget cached model lists (one service, or all). */
 export function clearModelCache(id?: ServiceId): void {
-  if (id) modelCache.delete(id);
-  else modelCache.clear();
+  if (id) {
+    modelCache.delete(id);
+    modelCacheGeneration.set(id, (modelCacheGeneration.get(id) ?? 0) + 1);
+  } else {
+    const known = new Set<ServiceId>([
+      ...modelCache.keys(),
+      ...modelCacheGeneration.keys(),
+      ...[...modelRefreshInFlight.keys()].map((key) => key.split('\n')[0] as ServiceId),
+    ]);
+    modelCache.clear();
+    for (const key of known) {
+      modelCacheGeneration.set(key, (modelCacheGeneration.get(key) ?? 0) + 1);
+    }
+  }
 }
 
 /** Wait for a background refresh (connect triggers one) to settle. */
 export async function awaitModelRefresh(id: ServiceId): Promise<ModelListResult | undefined> {
-  const inFlight = modelRefreshInFlight.get(id);
-  if (inFlight) return inFlight;
+  for (const [key, inFlight] of modelRefreshInFlight) {
+    if (key.startsWith(`${id}\n`)) return inFlight.promise;
+  }
   const def = serviceDef(id);
   const entry = modelCache.get(id);
   return def && entry ? cachedResult(def, entry, Date.now()) : undefined;
@@ -485,6 +508,45 @@ function modelOwnerKey(config: AppConfig, def: ServiceDef): string {
     connection?.baseUrl ?? legacy?.baseUrl ?? def.baseUrl ?? '',
     '',
   )}`;
+}
+
+export interface MissingSpecificModel {
+  employeeId: string;
+  employeeName: string;
+  modelName: string;
+  suggestions: string[];
+}
+
+/**
+ * Round 22: every employee whose chosen specific model has vanished
+ * from their account's last known model list. Computed from the
+ * catalog cache (only lists belonging to the currently connected
+ * account count — a previous account's list proves nothing), so the
+ * state push, the task form, the org chart and dispatch can all warn
+ * plainly. The setting is never changed here: warn, suggest, and let
+ * the boss pick — silently swapping models is the bug this prevents.
+ * No known list (never refreshed, refresh failed empty) = no warning:
+ * absence of evidence is not evidence the model is gone.
+ */
+export function missingSpecificModels(config: AppConfig, state: OfficeState): MissingSpecificModel[] {
+  const warnings: MissingSpecificModel[] = [];
+  for (const def of SERVICES) {
+    const entry = modelCache.get(def.id);
+    if (!entry || entry.models.length === 0) continue;
+    if (entry.ownerKey !== modelOwnerKey(config, def)) continue;
+    for (const employee of state.employees) {
+      const chosen = employee.modelName?.trim();
+      if (!chosen || employee.defaultModelId !== def.modelId) continue;
+      if (entry.models.some((m) => m.id === chosen)) continue;
+      warnings.push({
+        employeeId: employee.id,
+        employeeName: employee.name,
+        modelName: chosen,
+        suggestions: suggestModelAlternatives(entry.models, chosen),
+      });
+    }
+  }
+  return warnings;
 }
 
 function cachedResult(def: ServiceDef, entry: ModelCacheEntry | undefined, now: number): ModelListResult {
@@ -598,14 +660,29 @@ export async function refreshServiceModels(
     attempts.push(now);
     forceRefreshAttempts.set(def.id, attempts);
   }
-  const inFlight = modelRefreshInFlight.get(def.id);
-  if (inFlight) return inFlight;
+  const inFlightKey = `${def.id}\n${ownerKey}`;
+  const generation = modelCacheGeneration.get(def.id) ?? 0;
+  const inFlight = modelRefreshInFlight.get(inFlightKey);
+  // Join only a probe from the current generation: after a disconnect
+  // (generation bump) the same account reconnecting must re-probe, not
+  // inherit the superseded probe's empty result.
+  if (inFlight && inFlight.generation === generation) return inFlight.promise;
+  // The account this probe belongs to may be gone by the time it
+  // answers (key/endpoint changed, service disconnected): then its
+  // list is another account's and must neither be cached nor returned
+  // as if it were current. An empty stale result makes the caller
+  // re-ask under the new account instead.
+  const stillCurrent = () =>
+    (modelCacheGeneration.get(def.id) ?? 0) === generation && modelOwnerKey(config, def) === ownerKey;
+  const superseded = (): ModelListResult => ({ ok: false, supported: true, models: [], stale: true });
+  const holder: { generation: number; promise?: Promise<ModelListResult> } = { generation };
   const run = (async (): Promise<ModelListResult> => {
     try {
       const models =
         def.kind === 'cli'
           ? await fetchCliModels(def, config)
           : await fetchApiModels(def, config, opts.fetchFn ?? fetch);
+      if (!stillCurrent()) return superseded();
       const fresh: ModelCacheEntry = {
         ownerKey,
         models,
@@ -615,6 +692,7 @@ export async function refreshServiceModels(
       modelCache.set(def.id, fresh);
       return cachedResult(def, fresh, Date.now());
     } catch (err) {
+      if (!stillCurrent()) return superseded();
       const message = err instanceof Error ? err.message : 'The model list could not be refreshed.';
       const kept: ModelCacheEntry = entry
         ? { ...entry, lastAttemptAt: Date.now(), error: message }
@@ -622,10 +700,13 @@ export async function refreshServiceModels(
       modelCache.set(def.id, kept);
       return { ...cachedResult(def, kept, Date.now()), ok: false, stale: true, error: message };
     } finally {
-      modelRefreshInFlight.delete(def.id);
+      if (modelRefreshInFlight.get(inFlightKey)?.promise === holder.promise) {
+        modelRefreshInFlight.delete(inFlightKey);
+      }
     }
   })();
-  modelRefreshInFlight.set(def.id, run);
+  holder.promise = run;
+  modelRefreshInFlight.set(inFlightKey, { generation, promise: run });
   return run;
 }
 

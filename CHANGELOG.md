@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Standing instructions per employee**: tell each employee how to
+  always work ("check email, GitHub issues and the bug system;
+  summarize before acting") once, in the employee form or through the
+  AI architect. The instructions are sent to that employee's brain
+  before every task (draft and execute alike; they never override an
+  approved draft), travel in config export/import, and a confidential
+  department's instructions stay internal — the architect's planning
+  summary redacts them like confidential routine prompts.
+- **Precompressed frontend**: the build now emits gzip + brotli
+  siblings for JS/CSS/HTML and the server serves them by
+  Accept-Encoding (first paint ~488 KB raw -> ~148 KB gzip / ~134 KB
+  brotli; the 3D chunk 568 KB -> 150 KB / 136 KB). The immutable
+  cache header on hashed assets also actually applies now — it was
+  being overridden by the static sender's own max-age=0.
+
 - **Walk inside the office**: first-person mode on the Office tab
   (WASD/arrows + drag to look, touch joystick on phones, Esc to
   leave, floor switcher while inside). Desk monitors are live:
@@ -23,6 +38,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Vanished specific models warn everywhere**: when an employee's
+  chosen model disappears from the account's refreshed list, the org
+  chart, employee table, employee card and the task form now warn
+  plainly (with the closest current alternatives) instead of only
+  the AI-service card and employee drawer. Dispatch still sends the
+  model exactly as chosen — never a silent swap — and the task says
+  so up front. Warnings are derived from the last known catalog of
+  the currently connected account only; no known list, no warning.
+- **Approval decisions must name the draft**: approve/reject without
+  an `approvalId` is refused (400) instead of deciding whatever draft
+  is pending; a stale tab or script can no longer approve unseen.
+- **Model refresh account race**: changing a key/endpoint or
+  disconnecting mid-refresh no longer returns or caches the previous
+  account's model list; in-flight probes are keyed by account and
+  superseded results are dropped.
+- **Lazy panels show they are opening**: "Design my office" (and the
+  setup wizard buttons) disable with an "Opening…" label until the
+  panel mounts, instead of looking like a dead click. Phone architect
+  suggestion chips wrap instead of clipping at the panel edge, example
+  prompts no longer name a seed employee who may not exist, and
+  drawers/modals use a near-opaque surface so page text no longer
+  ghosts through (both themes).
 - **Confidential marks survive every relax path**: deleting an
   employee through the AI architect, or restoring a backup where a
   confidential department comes back open, now pins the internal-only

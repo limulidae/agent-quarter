@@ -543,6 +543,12 @@ export function ArchitectChat({
                                   {op.params.oldPrompt}
                                 </span>
                               )}
+                              {op.params.instructions && (
+                                <span className="arch-prompt">
+                                  <span className="arch-prompt-label">{t.archInstructionsLabel}</span>
+                                  {op.params.instructions}
+                                </span>
+                              )}
                               {op.params.prompt && (
                                 <span className="arch-prompt">
                                   <span className="arch-prompt-label">{t.archPromptLabel}</span>

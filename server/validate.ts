@@ -131,6 +131,7 @@ export const EMPLOYEE_SPEC: BodySpec = {
   defaultModelId: { kind: 'string', max: 100, nonEmpty: true },
   modelName: { kind: 'nullableString', max: 200 },
   workspace: { kind: 'string', max: 1000 },
+  instructions: { kind: 'string', max: 4000 },
   isLead: { kind: 'boolean' },
   color: { kind: 'string', max: 32 },
   allowedModelIds: { kind: 'stringList' },
@@ -226,7 +227,7 @@ export const REFRESH_MODELS_SPEC: BodySpec = {
  * instead of flipping twice. Empty-spec actions refuse unknown fields.
  */
 export const APPROVAL_ACTION_SPEC: BodySpec = {
-  approvalId: { kind: 'string', max: 100 },
+  approvalId: { kind: 'string', max: 100, nonEmpty: true },
 };
 
 export const TOGGLE_SPEC: BodySpec = {

@@ -132,6 +132,7 @@ export function SetupWizard({
   hasCompany: hasCompanyProp,
   existingInstall: existingInstallProp,
   onClose,
+  onMounted,
   onDone,
   canSample,
   onSampleTask,
@@ -140,6 +141,8 @@ export function SetupWizard({
   hasCompany: boolean;
   existingInstall: boolean;
   onClose: () => void;
+  /** Fired once mounted so the opener can clear its Opening… state. */
+  onMounted?: () => void;
   onDone: () => Promise<void>;
   canSample?: boolean;
   onSampleTask?: () => Promise<void>;
@@ -157,6 +160,11 @@ export function SetupWizard({
   const hasCompany = frozen.hasCompany;
   const existingInstall = frozen.existingInstall;
   const t = useT();
+  useEffect(() => {
+    onMounted?.();
+    // Mount signal only; a new callback identity must not re-fire it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const locale: Locale = t === MESSAGES['zh-TW'] ? 'zh-TW' : 'en';
   const { report } = useServices();
   const saved = (() => {
@@ -836,16 +844,24 @@ export function ThemeStudio({
   state,
   locale,
   onClose,
+  onMounted,
   onError,
   onNotice,
 }: {
   state: OfficeState;
   locale: Locale;
   onClose: () => void;
+  /** Fired once mounted so the opener can clear its Opening… state. */
+  onMounted?: () => void;
   onError: (message: string) => void;
   onNotice: (message: string) => void;
 }) {
   const t = useT();
+  useEffect(() => {
+    onMounted?.();
+    // Mount signal only; a new callback identity must not re-fire it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Esc closes like every other drawer/picker (round 14 screenshot
   // pass: it stayed open over the page, including on phones).
   useEffect(() => {

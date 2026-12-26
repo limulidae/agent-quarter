@@ -228,6 +228,12 @@ const en = {
   managerLine: 'Manager (reporting line)',
   workspace: 'Workspace (blank = default)',
   workspacePlaceholder: 'Must be inside config.local.json workspaces allowlist',
+  empInstructions: 'Standing instructions (optional)',
+  empInstructionsPlaceholder:
+    'e.g. Check email, GitHub issues and the bug system first; summarize before acting. Always reply in Traditional Chinese.',
+  empInstructionsHint:
+    'Sent to this employee’s AI brain before every task, so they work the way you want without repeating yourself. For a confidential department, routing keeps tasks (and these instructions) on internal models only.',
+  openingPanel: 'Opening…',
   allowedModels: 'Allowed models',
   fallbackModels: 'Fallback models (tried in order; mock only if you add it explicitly)',
   deleteEmployee: 'Delete employee',
@@ -614,6 +620,7 @@ const en = {
   empModelMissing: (model: string) =>
     `“${model}” is no longer in this account's model list. It stays as set until you pick another.`,
   empModelTryInstead: 'Try instead:',
+  modelMissingShort: (model: string) => `⚠ “${model}” no longer offered`,
   svcJoinedCli: '● Added — sign-in not verified yet',
   svcJoinedApi: '● Added — key not tested yet',
   svcTestFailed: '● Test failed',
@@ -712,8 +719,8 @@ const en = {
   archBrain: 'Planning brain',
   archEx1: 'Build a news department: a lead on Claude, two reporters on Cursor, weekday 9am news patrol',
   archEx2: 'Make the office night-neon and put my name on the roof sign',
-  archEx3: 'Move Kevin to Engineering and switch his brain to Cursor',
-  archEx4: 'Who is in Engineering right now?',
+  archEx3: 'Move one of my people to another department and switch their brain',
+  archEx4: 'Who is in each department right now?',
   archDemo:
     'Demo mode is on, so I cannot make a real plan — demo answers are pretend. Connect a real AI service (or turn demo off), then tell me what to change.',
   archNoBrain:
@@ -770,6 +777,7 @@ const en = {
   archOpCancelTask: (p: Record<string, string>) => `Cancel ${p.employee}’s task “${p.name}”`,
   archPalette: 'Ask AI to redesign the company',
   archPromptLabel: 'Full instruction the employee will receive:',
+  archInstructionsLabel: 'Standing instructions (sent before every task):',
   archFlagOutward: 'outward (draft approval first)',
   archFlagConfidential: 'confidential (internal only)',
   archConsKeptConfidential: (names: string) => `Kept confidential (internal models only): ${names}`,
@@ -970,6 +978,12 @@ const zh: Messages = {
   managerLine: '主管（匯報線）',
   workspace: '工作目錄（留空用預設）',
   workspacePlaceholder: '需在 config.local.json workspaces 允許清單內',
+  empInstructions: '常駐指令（可選）',
+  empInstructionsPlaceholder:
+    '例如：先看 email、GitHub issues 和 bug 系統，整理好再動手；一律用繁體中文回覆。',
+  empInstructionsHint:
+    '每次派工作前都會先送給這位員工的 AI 大腦，不用每次重講。機密部門的任務（和這段指令）會由路由只送內部模型，不外流。',
+  openingPanel: '開啟中…',
   allowedModels: '允許使用的 model',
   fallbackModels: '備援 model（主力失敗時依序切換；Mock 需你明確加入）',
   deleteEmployee: '刪除員工',
@@ -1341,6 +1355,7 @@ const zh: Messages = {
   empModelInternalHint: '這是內部服務：一律使用它自己設定的 model，這裡不能另外指定。',
   empModelMissing: (model) => `「${model}」已不在這個帳號的 model 清單裡。設定保持原樣，等你自己換。`,
   empModelTryInstead: '可以改選：',
+  modelMissingShort: (model) => `⚠「${model}」已下架`,
   svcJoinedCli: '● 已加入，登入未驗證',
   svcJoinedApi: '● 已加入，金鑰未測試',
   svcTestFailed: '● 測試失敗',
@@ -1437,8 +1452,8 @@ const zh: Messages = {
   archBrain: '規劃用的大腦',
   archEx1: '建一個新聞部：主管用 Claude、兩個記者用 Cursor，平日早上 9 點巡邏新聞',
   archEx2: '辦公室改成霓虹夜城，屋頂招牌換我的名字',
-  archEx3: '把 Kevin 移到工程部，大腦換成 Cursor',
-  archEx4: '現在工程部有誰？',
+  archEx3: '把我的一位員工移到另一個部門，順便換大腦',
+  archEx4: '現在每個部門有誰？',
   archDemo:
     '示範模式開著，我沒辦法做真的計畫——示範回答是假裝的。先接上真的 AI 服務（或關掉示範模式），再告訴我想改什麼。',
   archNoBrain: '還沒有可用的 AI 大腦。先接上 Claude Code、Cursor 或 API 服務，然後用講的告訴我想改什麼。',
@@ -1493,6 +1508,7 @@ const zh: Messages = {
   archOpCancelTask: (p: Record<string, string>) => `取消 ${p.employee} 的任務「${p.name}」`,
   archPalette: '用 AI 改公司',
   archPromptLabel: '員工會收到的完整指令：',
+  archInstructionsLabel: '常駐指令（每次任務前都會送出）：',
   archFlagOutward: '對外（先核准草稿）',
   archFlagConfidential: '機密（只用內部）',
   archConsKeptConfidential: (names: string) => `維持機密（只用內部模型）：${names}`,

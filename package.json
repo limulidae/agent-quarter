@@ -34,7 +34,7 @@
   "name": "agent-quarter",
   "private": true,
   "scripts": {
-    "build": "tsc -p tsconfig.server.json && vite build",
+    "build": "tsc -p tsconfig.server.json && vite build && node scripts/precompress.mjs",
     "dev": "cross-env AQ_DEV=1 tsx watch server/index.ts",
     "dev:web": "vite",
     "start": "node dist-server/server/index.js",

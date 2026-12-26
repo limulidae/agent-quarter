@@ -30,6 +30,12 @@ export interface Employee {
   fallbackModelIds: string[];
   /** Working directory for CLI adapters; must be inside the workspace allowlist. */
   workspace: string;
+  /**
+   * Standing instructions from the boss (role, habits, what to check
+   * first), sent to this employee's brain before every task. Optional:
+   * state files written before this field existed simply have none.
+   */
+  instructions?: string;
   status: EmployeeStatus;
   currentTaskId: string | null;
   color: string;
@@ -210,4 +216,18 @@ export interface OfficeState {
     approvalsTotal: number;
     auditTotal: number;
   };
+  /**
+   * Present only in the state pushed to the browser: employees whose
+   * chosen specific model is no longer in their account's last known
+   * model list (round 22). Derived server-side from the model catalog
+   * cache on every push, never saved — the employee's setting itself
+   * is kept exactly as chosen, and every surface (org chart, employee
+   * table/card, task form) warns instead of silently swapping.
+   */
+  modelWarnings?: {
+    employeeId: string;
+    employeeName: string;
+    modelName: string;
+    suggestions: string[];
+  }[];
 }

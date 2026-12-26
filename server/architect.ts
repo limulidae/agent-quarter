@@ -129,6 +129,7 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
       managerId: nstr(100),
       brainId: str(100, true),
       modelName: nstr(200),
+      instructions: str(4000),
       isLead: bool,
       color: str(32),
     },
@@ -144,6 +145,7 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
       managerId: nstr(100),
       brainId: str(100, true),
       modelName: nstr(200),
+      instructions: str(4000),
       isLead: bool,
       color: str(32),
     },
@@ -237,17 +239,33 @@ export function companySummary(state: OfficeState): string {
       description: d.confidentialOnlyInternal ? '[redacted: confidential]' : d.description,
       confidentialOnlyInternal: d.confidentialOnlyInternal,
     })),
-    employees: state.employees.map((e) => ({
-      id: e.id,
-      name: e.name,
-      title: e.title,
-      departmentId: e.departmentId,
-      managerId: e.managerId,
-      isLead: e.isLead,
-      brainId: e.defaultModelId,
-      brainName: brainName(e.defaultModelId),
-      modelName: e.modelName ?? null,
-    })),
+    employees: state.employees.map((e) => {
+      // Standing instructions are sent to the employee's own brain on
+      // every task; a confidential department's instructions stay
+      // internal the same way its routine prompts do — the planning
+      // brain only learns that they exist.
+      const confidential = state.departments.find((d) => d.id === e.departmentId)?.confidentialOnlyInternal;
+      const instructions = typeof e.instructions === 'string' ? e.instructions : '';
+      const truncated = !confidential && instructions.length > 500;
+      return {
+        id: e.id,
+        name: e.name,
+        title: e.title,
+        departmentId: e.departmentId,
+        managerId: e.managerId,
+        isLead: e.isLead,
+        brainId: e.defaultModelId,
+        brainName: brainName(e.defaultModelId),
+        modelName: e.modelName ?? null,
+        instructions: confidential
+          ? instructions
+            ? '[redacted: confidential]'
+            : null
+          : truncated
+            ? `${instructions.slice(0, 500)}\n[truncated: showing the first 500 of ${instructions.length} characters — the rest is not shown and must not be rewritten]`
+            : instructions || null,
+      };
+    }),
     routines: state.routines.map((r) => {
       // Confidential work must not ride along to the planning brain:
       // a confidential routine (or one in a confidential department)
@@ -314,7 +332,7 @@ export function architectSystemPrompt(state: OfficeState): string {
     '- {"op":"create_department","ref":"dept-x","name":"...","floor":2,"color":"#rrggbb","description":"..."}',
     '- {"op":"update_department","id":"<existing id>","name":"...","floor":2,"color":"#rrggbb","description":"..."}',
     '- {"op":"delete_department","id":"<existing id>"}  (deletes its employees too)',
-    '- {"op":"create_employee","ref":"emp-x","name":"...","title":"...","departmentId":"<id or ref>","managerId":"<id or ref or null>","brainId":"<brain id>","modelName":"<specific model or null>","isLead":true}',
+    '- {"op":"create_employee","ref":"emp-x","name":"...","title":"...","departmentId":"<id or ref>","managerId":"<id or ref or null>","brainId":"<brain id>","modelName":"<specific model or null>","instructions":"<standing instructions sent before every task, or omit>","isLead":true}',
     '- {"op":"update_employee","id":"<existing id>", ...same optional fields as create_employee except ref...}',
     '- {"op":"delete_employee","id":"<existing id>"}',
     '- {"op":"create_routine","ref":"routine-x","name":"...","cron":"0 9 * * 1-5","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false,"enabled":true}',
@@ -334,6 +352,9 @@ export function architectSystemPrompt(state: OfficeState): string {
     '  approve outward drafts, or change permissions. If asked, say so plainly in "reply" and propose what you can.',
     '- Cron is 5 fields: minute hour day-of-month month day-of-week. "Every weekday 9am" = "0 9 * * 1-5".',
     '- Keep the plan minimal: only what the boss asked for. At most 40 ops.',
+    '- Employee "instructions" are standing instructions sent to that employee\'s brain before every task.',
+    '  Set them when the boss describes how someone should always work; "" clears them. Instructions marked',
+    '  [truncated: ...] or [redacted: confidential] are NOT fully visible: never rewrite or clear those.',
     '- A routine prompt marked [truncated: ...] or [redacted: confidential] is NOT fully visible:',
     '  never send a replacement prompt (or the placeholder text) for it; say it needs a manual edit.',
     '- set_theme presetId may be a built-in preset id OR a saved design id/name from savedDesigns.',
@@ -646,6 +667,8 @@ export function simulatePlan(
           allowedModelIds: [brainId],
           fallbackModelIds: [],
           workspace: '',
+          instructions:
+            typeof op.instructions === 'string' && op.instructions.trim() ? op.instructions : undefined,
           status: 'idle',
           currentTaskId: null,
           color: (op.color as string | undefined) ?? '#577590',
@@ -661,6 +684,7 @@ export function simulatePlan(
           department: deptName(departmentId),
           manager: op.managerId ? empName(resolve(op.managerId)) : 'the boss',
           brain: brainName(brainId) + (employee.modelName ? ` · ${employee.modelName}` : ''),
+          ...(employee.instructions ? { instructions: employee.instructions } : {}),
         });
         break;
       }
@@ -743,6 +767,11 @@ export function simulatePlan(
         if (op.isLead !== undefined) {
           track('lead', yesNo(employee.isLead), yesNo(op.isLead as boolean));
           employee.isLead = op.isLead as boolean;
+        }
+        if (op.instructions !== undefined) {
+          const next = (op.instructions as string).trim() ? (op.instructions as string) : undefined;
+          track('instructions', employee.instructions || '(none)', next || '(none)');
+          employee.instructions = next;
         }
         if (op.color !== undefined) {
           const bad = colorError(op.color);

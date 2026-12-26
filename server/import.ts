@@ -309,6 +309,14 @@ export function sanitizeImport(
     if ('error' in fallback) return fallback;
     const workspace = clampStr(raw.workspace, `employee "${name.value}" workspace`, 1000, adjustments, '');
     if ('error' in workspace) return workspace;
+    const instructions = clampStr(
+      raw.instructions,
+      `employee "${name.value}" instructions`,
+      4000,
+      adjustments,
+      '',
+    );
+    if ('error' in instructions) return instructions;
     const color = clampStr(raw.color, `employee "${name.value}" color`, 32, adjustments, '#577590');
     if ('error' in color) return color;
     outEmployees.push({
@@ -323,6 +331,7 @@ export function sanitizeImport(
       allowedModelIds: allowed.value,
       fallbackModelIds: fallback.value,
       workspace: workspace.value,
+      instructions: instructions.value.trim() ? instructions.value : undefined,
       status: 'idle',
       currentTaskId: null,
       color: color.value,

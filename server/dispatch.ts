@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { isActiveTask, type ModelConfig, type Task, type TaskPhase } from '../shared/types.js';
 import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
-import { markServiceVerified } from './services.js';
+import { markServiceVerified, missingSpecificModels } from './services.js';
 import { isDemoMode, isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
 import type { Store } from './store.js';
@@ -330,12 +330,27 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   // silently running a different model than the one picked. Kept in
   // task.error through completion (done/draft paths below preserve a
   // routing warning instead of clearing it).
-  if (routingWarning && !demoMode && !error) {
-    if (task.error !== routingWarning) {
-      task.error = routingWarning;
-      store.audit('task.model_name_ignored', `"${task.title}": ${routingWarning}`);
+  // Round 22: a chosen specific model that vanished from the
+  // account's last known list is still sent exactly as chosen (never
+  // silently swapped) — but the task says so up front, with the
+  // closest current alternatives, instead of failing mysteriously.
+  // Only when the default brain will actually run: an override to a
+  // different brain does not use the specific model at all.
+  const missingWarning =
+    !demoMode && !error && candidates.some((m) => m.id === employee.defaultModelId)
+      ? missingSpecificModels(config, store.state).find((w) => w.employeeId === employee.id)
+      : undefined;
+  const missingText = missingWarning
+    ? `Note: ${employee.name}'s chosen model "${missingWarning.modelName}" is no longer in this account's model list. It was sent exactly as chosen — nothing was swapped — so this task may fail until you pick another model in Organization.${missingWarning.suggestions.length > 0 ? ` Closest now: ${missingWarning.suggestions.join(', ')}.` : ''}`
+    : null;
+  const combinedWarning = [routingWarning, missingText].filter(Boolean).join(' ') || null;
+  if (combinedWarning && !demoMode && !error) {
+    if (task.error !== combinedWarning) {
+      task.error = combinedWarning;
+      store.audit('task.model_name_ignored', `"${task.title}": ${combinedWarning}`);
       store.save();
     }
+    routingWarning = combinedWarning;
   } else {
     routingWarning = null;
   }
