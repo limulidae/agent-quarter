@@ -83,6 +83,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Faster first load, honest labels**: the Traditional Chinese
+  messages now ship as their own chunk (loaded only when zh-TW is
+  chosen, preloaded before first paint when it is the saved
+  language — no English flash), and React ships as a stable vendor
+  chunk that stays cached across updates; the app chunk dropped from
+  444 kB to 178 kB. Finished chain tasks no longer re-send their
+  whole conversation in every live update (newest messages only;
+  full thread still in task detail). The org-chart button that said
+  "Fit" is now "Frame team" (a wide team still pans at readable
+  size, by design), the office employee search placeholder fits its
+  box, and service-picker descriptions and routine prompts wrap to
+  three lines instead of cutting off mid-sentence.
+
 - **Large task history no longer slows the office down**: the
   archive is summarized through a small sidecar index instead of
   being re-read on every update, finished-task retention is

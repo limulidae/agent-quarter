@@ -7,7 +7,10 @@ import type { OfficeState, Task } from '../shared/types.js';
 import { publicState, queryTasks, HISTORY_TASKS_KEPT } from '../server/publicState.js';
 import { Store, RETAIN_TERMINAL_TASKS } from '../server/store.js';
 import { officeWorldSignature } from '../shared/officeSignature.js';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const office = readFileSync(new URL('../src/Office3D.tsx', import.meta.url), 'utf8');

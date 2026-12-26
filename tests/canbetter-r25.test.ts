@@ -130,7 +130,7 @@ test('r25: FAB clearance, approvals centering, org pan cue, picker fade, gate sk
 });
 
 test('r25: new strings exist in EN and zh-TW', () => {
-  const i18n = read('src/i18n.ts');
+  const i18n = read('src/i18n.ts') + read('src/i18n-zh.ts');
   for (const key of ['orgPanHint', 'downloadHistoryEmpty']) {
     const occurrences = i18n.split(`${key}:`).length - 1;
     assert.equal(occurrences, 2, `${key} must appear in both locales`);

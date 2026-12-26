@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 
 /**
  * Round 18 cluster A (frontend App): #66 long task text refused as an

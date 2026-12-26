@@ -301,7 +301,7 @@ test('#57 wizard sign text sits on the sign pill and truncates long names', () =
   assert.ok(!app.includes('y="164"'), 'company name no longer rendered on the pale ground');
   assert.match(app, /dominantBaseline="central"/);
   assert.match(app, /signNameRaw\.length > 14/);
-  const i18n = readFileSync('src/i18n.ts', 'utf8');
+  const i18n = readFileSync('src/i18n.ts', 'utf8') + readFileSync('src/i18n-zh.ts', 'utf8');
   assert.equal(i18n.match(/demoBannerReal:/g)?.length, 2, 'EN+zh banner parity');
   assert.equal(i18n.match(/demoBannerTurnOff:/g)?.length, 2, 'EN+zh banner action parity');
 });

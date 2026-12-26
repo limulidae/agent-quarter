@@ -173,7 +173,7 @@ test('architect panel shows a loading state and is idle-prefetched', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
   assert.match(app, /archLoading/);
   assert.match(app, /import\('\.\/Architect'\)/);
-  const i18n = readFileSync('src/i18n.ts', 'utf8');
+  const i18n = readFileSync('src/i18n.ts', 'utf8') + readFileSync('src/i18n-zh.ts', 'utf8');
   assert.match(i18n, /Opening the AI architect/);
   assert.match(i18n, /正在開啟 AI 建築師/);
 });

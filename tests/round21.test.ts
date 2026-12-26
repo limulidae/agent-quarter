@@ -382,7 +382,7 @@ test('round21: welcome reports signedIn so the gate needs no authed calls', asyn
 });
 
 test('round21: GUI copy and reachability fixes are wired', () => {
-  const i18n = read('src/i18n.ts');
+  const i18n = read('src/i18n.ts') + read('src/i18n-zh.ts');
   for (const key of [
     'gateCodeMismatch',
     'gateCodeExpired',

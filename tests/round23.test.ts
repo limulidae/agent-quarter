@@ -277,7 +277,7 @@ test('#107 sign-in page shows wrong-key message and both key locations', () => {
   const gate = read('src/Gate.tsx');
   assert.ok(gate.includes('verifyMasterKey'), 'key is tried before reload');
   assert.ok(gate.includes('t.gateWrongKey'), 'wrong-key message is shown');
-  const i18n = read('src/i18n.ts');
+  const i18n = read('src/i18n.ts') + read('src/i18n-zh.ts');
   assert.ok(i18n.includes('%APPDATA%'), 'names the download-package data folder');
   assert.ok(i18n.includes('data/.session-token'), 'names the start-file location too');
   assert.ok(i18n.includes('Application Support/AgentQuarter'));

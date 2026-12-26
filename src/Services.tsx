@@ -474,7 +474,9 @@ function PickerRow({
             {locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}
             {def.popularRank <= 3 && <span className="svc-popular">{t.svcPopular}</span>}
           </strong>
-          <span className="svc-row-desc">{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
+          <span className="svc-row-desc" title={locale === 'zh-TW' ? def.descZh : def.descEn}>
+            {locale === 'zh-TW' ? def.descZh : def.descEn}
+          </span>
           <span className="svc-row-how">{locale === 'zh-TW' ? def.howZh : def.howEn}</span>
           {def.kind === 'cli' && info?.account?.signedIn && (
             <span className="svc-row-how svc-account">

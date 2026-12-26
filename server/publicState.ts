@@ -29,6 +29,8 @@ export const HISTORY_AUDIT_KEPT = 60;
  * approval must show the exact full draft.
  */
 export const HISTORY_TEXT_PREVIEW = 1500;
+/** Newest chain-thread messages kept per finished task in the push. */
+export const HISTORY_THREAD_KEPT = 6;
 
 function previewTask(task: Task): Task {
   const cap = (value: string | null): string | null =>
@@ -38,11 +40,17 @@ function previewTask(task: Task): Task {
   const result = cap(task.result);
   const error = cap(task.error);
   // Chain threads ride on every hop; cap each message in the push the
-  // same way (full text via GET /api/tasks/:id).
-  const thread = task.thread?.map((m) =>
+  // same way, and keep only the newest few messages — a long chain
+  // otherwise re-sends its whole conversation in every broadcast
+  // (full thread via GET /api/tasks/:id, which the detail drawer
+  // already fetches whenever historyTruncated is set).
+  const keptThread = task.thread?.slice(-HISTORY_THREAD_KEPT);
+  const thread = keptThread?.map((m) =>
     m.message.length > HISTORY_TEXT_PREVIEW ? { ...m, message: m.message.slice(0, HISTORY_TEXT_PREVIEW) } : m,
   );
-  const threadTrimmed = thread?.some((m, i) => m !== task.thread?.[i]);
+  const threadTrimmed =
+    (task.thread?.length ?? 0) > HISTORY_THREAD_KEPT ||
+    (thread?.some((m, i) => m !== keptThread?.[i]) ?? false);
   if (
     prompt === task.prompt &&
     draft === task.draft &&

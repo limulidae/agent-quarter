@@ -1417,7 +1417,7 @@ button.danger-solid:hover:not(:disabled) {
   font-size: 13.5px;
   line-height: 1.5;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
@@ -4001,12 +4001,12 @@ html[data-theme='dark'] nav {
 .tile-off .schedule-line {
   color: var(--muted);
 }
-/* Service picker descriptions wrap to two lines instead of ellipsising
-   mid-sentence when the status pill squeezes the text column. */
+/* Service picker descriptions wrap to three lines instead of
+   ellipsising mid-sentence when the status pill squeezes the column. */
 .svc-row-desc {
   white-space: normal;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
   line-height: 1.4;

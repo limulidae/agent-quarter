@@ -2,7 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SERVICES } from '../shared/services.js';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 
 test('service icons are inline SVG names, never emoji/glyphs', () => {
   const iconSource = readFileSync(new URL('../src/Icon.tsx', import.meta.url), 'utf8');

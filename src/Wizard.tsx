@@ -11,9 +11,9 @@ import {
   type OfficeTheme,
 } from '../shared/theme';
 import { deleteJson, patchJson, postJson, type SetupStatus } from './api';
-import { MESSAGES, type Locale } from './i18n';
 import { Icon } from './Icon';
-import { useT } from './locale';
+import type { Locale } from './i18n';
+import { useLocaleName, useT } from './locale';
 import { categoryLabel, statusText, useServices } from './servicesLite';
 
 /**
@@ -165,7 +165,7 @@ export function SetupWizard({
     // Mount signal only; a new callback identity must not re-fire it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const locale: Locale = t === MESSAGES['zh-TW'] ? 'zh-TW' : 'en';
+  const locale = useLocaleName();
   const { report } = useServices();
   const saved = (() => {
     try {

@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const office = readFileSync(new URL('../src/Office3D.tsx', import.meta.url), 'utf8');
@@ -47,6 +50,9 @@ test('off routines stay readable and Run now explains itself', () => {
 
 test('service picker descriptions wrap instead of ellipsising mid-sentence', () => {
   const desc = css.slice(css.lastIndexOf('.svc-row-desc {'));
-  assert.ok(desc.includes('-webkit-line-clamp: 2'), 'description clamps at two lines');
+  assert.ok(
+    desc.includes('-webkit-line-clamp: 3'),
+    'description clamps at three lines (r26: two ellipsised Claude Code)',
+  );
   assert.ok(!desc.slice(0, 300).includes('text-overflow: ellipsis'), 'no single-line ellipsis');
 });

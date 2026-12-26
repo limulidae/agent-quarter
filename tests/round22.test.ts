@@ -338,7 +338,7 @@ test('round22: GUI wiring — opening state, generic examples, opaque panels, wr
   assert.match(app, /onMounted=\{\(\) => setThemeOpening\(false\)\}/);
   assert.match(app, /empInstructions/);
 
-  const i18n = read('src/i18n.ts');
+  const i18n = read('src/i18n.ts') + read('src/i18n-zh.ts');
   assert.ok(!i18n.includes('Kevin'), 'no example names a seed employee who may not exist');
   assert.match(i18n, /empInstructions: 'Standing instructions \(optional\)'/);
   assert.match(i18n, /empInstructions: '常駐指令（可選）'/);
@@ -410,7 +410,7 @@ test('round22: vanished specific model warns on every surface, never swaps', asy
   const dispatch = read('server/dispatch.ts');
   assert.match(dispatch, /missingSpecificModels\(config, store\.state\)/);
   assert.match(dispatch, /sent exactly as chosen/);
-  const i18n = read('src/i18n.ts');
+  const i18n = read('src/i18n.ts') + read('src/i18n-zh.ts');
   assert.match(i18n, /modelMissingShort: \(model: string\)/);
   assert.match(i18n, /modelMissingShort: \(model\) => `⚠/);
 });

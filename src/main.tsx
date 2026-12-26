@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App';
+import { initialLocale, loadZhMessages } from './i18n';
 import './styles.css';
 
 // After an update, an already-open tab still references the previous
@@ -41,8 +42,23 @@ window.addEventListener('vite:preloadError', (event) => {
   document.body.appendChild(banner);
 });
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// zh-TW is a separate chunk; when it is the saved language, load it
+// before first render so the office never flashes English first. If
+// the chunk fails (half-written update), render anyway — App falls
+// back to English and the preload-error banner above explains.
+async function start() {
+  if (initialLocale() === 'zh-TW') {
+    try {
+      await loadZhMessages();
+    } catch {
+      /* English fallback; see banner handler */
+    }
+  }
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+void start();

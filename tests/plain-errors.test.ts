@@ -37,7 +37,9 @@ test('pretend-draft approval button does not promise execution', () => {
   assert.match(app, /mockFix \? \(/);
   assert.match(app, /t\.approveMockBlocked/);
   assert.match(app, /t\.approveMockAddService/);
-  const i18n = readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8');
+  const i18n =
+    readFileSync(new URL('../src/i18n.ts', import.meta.url), 'utf8') +
+    readFileSync(new URL('../src/i18n-zh.ts', import.meta.url), 'utf8');
   assert.match(i18n, /approveMockDraft: 'Approve — write a real draft first'/);
   assert.match(i18n, /approveMockDraft: '批准——先寫一份真的草稿'/);
   assert.match(i18n, /approveMockAddService: 'Add an AI service first'/);

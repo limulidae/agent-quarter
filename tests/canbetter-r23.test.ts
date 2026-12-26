@@ -8,7 +8,10 @@ import { deleteDepartmentCascade } from '../server/org.js';
 import { routineTick } from '../server/scheduler.js';
 import { companyFingerprint, simulatePlan } from '../server/architect.js';
 import { normalizeLoadedState, Store } from '../server/store.js';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 
 /**
  * Round 23 (can-it-be-better): department deletion erased the

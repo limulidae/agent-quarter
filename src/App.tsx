@@ -50,14 +50,21 @@ import {
   subscribeState,
   type SetupStatus,
 } from './api';
-import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
+import {
+  cachedZhMessages,
+  enMessages,
+  initialLocale,
+  loadZhMessages,
+  type Locale,
+  type Messages,
+} from './i18n';
 // three.js is most of the bundle; load the 3D office as its own chunk so
 // first paint (and every non-office tab) does not wait on it.
 const loadOffice3D = () => import('./Office3D');
 const Office3D = lazy(loadOffice3D);
 import { Icon } from './Icon';
 import { DevicesDrawer, SignInGate } from './Gate';
-import { LocaleContext, useT } from './locale';
+import { LocaleContext, LocaleNameContext, useT } from './locale';
 import { groupBrains, useServices } from './servicesLite';
 // On-demand surfaces ship as lazy chunks: the subscriptions panel,
 // the setup wizard and the theme studio are not first paint.
@@ -98,7 +105,12 @@ function taskLabel(t: Messages, status: Task['status']): string {
 
 export default function App() {
   const [locale, setLocale] = useState<Locale>(initialLocale);
-  const t = MESSAGES[locale];
+  // zh-TW ships as its own chunk (see i18n.ts). main.tsx preloads it
+  // before first render when it was the saved language, so this is
+  // normally ready; English is the honest fallback until it lands.
+  const [t, setT] = useState<Messages>(() =>
+    initialLocale() === 'zh-TW' ? (cachedZhMessages() ?? enMessages) : enMessages,
+  );
   const [state, setState] = useState<OfficeState | null>(null);
   const [error, setError] = useState('');
   // 'checking' until /api/welcome answers: an unauthenticated visitor
@@ -361,8 +373,22 @@ export default function App() {
   const selected = state?.employees.find((e) => e.id === selectedId) ?? null;
 
   const switchLocale = (next: Locale) => {
-    setLocale(next);
-    localStorage.setItem('aq-locale', next);
+    if (next === 'en') {
+      setT(enMessages);
+      setLocale('en');
+      localStorage.setItem('aq-locale', 'en');
+      return;
+    }
+    // Only switch (and only save the choice) once the zh chunk really
+    // loaded; otherwise the saved language and the screen would
+    // disagree on the next visit.
+    void loadZhMessages()
+      .then((messages) => {
+        setT(messages);
+        setLocale('zh-TW');
+        localStorage.setItem('aq-locale', 'zh-TW');
+      })
+      .catch(() => setError(t.connectError));
   };
 
   if (!state && auth === 'gate') {
@@ -416,540 +442,555 @@ export default function App() {
 
   return (
     <LocaleContext.Provider value={t}>
-      <div className="app">
-        <header className="topbar">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              <Icon name="building" size={22} />
-            </span>
-            <div className="brand-text">
-              <h1>Agent Quarter</h1>
-              <p>
-                {t.subtitle(state.departments.length, floors.length, state.employees.length)} ·{' '}
-                {t.statWorking(state.employees.filter((e) => e.status === 'working').length)}
-              </p>
+      <LocaleNameContext.Provider value={locale}>
+        <div className="app">
+          <header className="topbar">
+            <div className="brand">
+              <span className="brand-mark" aria-hidden="true">
+                <Icon name="building" size={22} />
+              </span>
+              <div className="brand-text">
+                <h1>Agent Quarter</h1>
+                <p>
+                  {t.subtitle(state.departments.length, floors.length, state.employees.length)} ·{' '}
+                  {t.statWorking(state.employees.filter((e) => e.status === 'working').length)}
+                </p>
+              </div>
             </div>
-          </div>
-          <nav ref={navRef}>
+            <nav ref={navRef}>
+              {(
+                [
+                  ['office', t.tabOffice],
+                  ['org', t.tabOrg],
+                  ['tasks', t.tabTasks],
+                  ['routines', t.tabRoutines],
+                  ['approvals', `${t.tabApprovals}${pendingApprovals ? ` (${pendingApprovals})` : ''}`],
+                  ['models', t.tabModels],
+                  ['settings', t.tabSettings],
+                ] as [Tab, string][]
+              ).map(([key, label]) => (
+                <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
+                  {label}
+                </button>
+              ))}
+            </nav>
+            <div className="header-side">
+              {/* Only when something actually waits: a bare "0" pill explains
+                nothing, and the Approvals tab is right there. */}
+              {pendingApprovals > 0 && (
+                <button
+                  className="stat-pill pending alert"
+                  aria-label={t.statPending(pendingApprovals)}
+                  title={t.statPending(pendingApprovals)}
+                  onClick={() => setTab('approvals')}
+                >
+                  <span className="pending-full">
+                    <Icon name="clock" /> {t.statPending(pendingApprovals)}
+                  </span>
+                  <span className="pending-short">
+                    <Icon name="clock" /> {pendingApprovals}
+                  </span>
+                </button>
+              )}
+              <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
+                {live ? t.liveConnected : t.liveDisconnected}
+              </span>
+              <button
+                type="button"
+                className="ghost devices-btn"
+                aria-label={t.devicesButton}
+                title={t.devicesButton}
+                onClick={() => setDevicesOpen(true)}
+              >
+                <Icon name="phone" /> <span className="theme-label">{t.devicesButton}</span>
+              </button>
+              <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>
+                {t.paletteOpen}
+              </button>
+              <button
+                type="button"
+                className="ghost"
+                aria-pressed={dark}
+                aria-label={dark ? t.themeToggleLight : t.themeToggleDark}
+                onClick={() => setDark(!dark)}
+              >
+                <Icon name={dark ? 'sun' : 'moon'} />{' '}
+                <span className="theme-label">{dark ? t.themeToggleLight : t.themeToggleDark}</span>
+              </button>
+              <select
+                className="locale-select"
+                aria-label="Language"
+                value={locale}
+                onChange={(e) => switchLocale(e.target.value as Locale)}
+              >
+                <option value="en">English</option>
+                <option value="zh-TW">繁體中文</option>
+              </select>
+            </div>
+          </header>
+          {error && (
+            <p className="error banner" role="alert">
+              {error}{' '}
+              <button type="button" className="ghost small" onClick={() => setError('')}>
+                ✕
+              </button>
+            </p>
+          )}
+          {notice && (
+            <div className="toast" role="status">
+              <Icon name="check" size={18} />
+              <span>{notice}</span>
+              <button
+                type="button"
+                className="ghost small"
+                onClick={() => setNotice('')}
+                aria-label={t.close}
+              >
+                ✕
+              </button>
+            </div>
+          )}
+          {state.meta?.saveError && (
+            <p className="error banner" role="alert">
+              {t.saveErrorBanner}
+            </p>
+          )}
+          {state.meta?.upgradeNotice && (
+            <p className="banner" role="status">
+              {t.upgradeNoticeBanner}{' '}
+              <button
+                type="button"
+                className="ghost small"
+                aria-label={t.close}
+                onClick={() =>
+                  void postJson('/api/upgrade-notice/dismiss', {}).catch((err) =>
+                    setError(String(err instanceof Error ? err.message : err)),
+                  )
+                }
+              >
+                ✕
+              </button>
+            </p>
+          )}
+          {setup?.demo && (
+            <div className="demo-banner">
+              <span>
+                <Icon name="mask" /> {setup.hasRealService ? t.demoBannerReal : t.demoBanner}
+              </span>
+              {setup.hasRealService ? (
+                <button className="primary small" onClick={() => void turnOffDemo()}>
+                  {t.demoBannerTurnOff}
+                </button>
+              ) : (
+                <button
+                  className="primary small"
+                  disabled={wizardOpening}
+                  aria-busy={wizardOpening}
+                  onClick={openWizard}
+                >
+                  {wizardOpening ? t.openingPanel : t.demoBannerAction}
+                </button>
+              )}
+            </div>
+          )}
+          <nav className="bottom-nav" aria-label="Primary">
             {(
               [
-                ['office', t.tabOffice],
-                ['org', t.tabOrg],
-                ['tasks', t.tabTasks],
-                ['routines', t.tabRoutines],
-                ['approvals', `${t.tabApprovals}${pendingApprovals ? ` (${pendingApprovals})` : ''}`],
-                ['models', t.tabModels],
-                ['settings', t.tabSettings],
-              ] as [Tab, string][]
-            ).map(([key, label]) => (
-              <button key={key} className={tab === key ? 'active' : ''} onClick={() => setTab(key)}>
-                {label}
+                ['office', 'building', t.tabOffice, t.tabOfficeShort],
+                ['org', 'seat', t.tabOrg, t.tabOrgShort],
+                ['tasks', 'clipboard', t.tabTasks, t.tabTasksShort],
+                ['approvals', 'hand', t.tabApprovals, t.tabApprovalsShort],
+                ['models', 'brain', t.tabModels, t.tabModelsShort],
+                ['routines', 'telescope', t.tabRoutines, t.tabRoutinesShort],
+                ['settings', 'gear', t.tabSettings, t.tabSettingsShort],
+              ] as [Tab, string, string, string][]
+            ).map(([key, icon, label, shortLabel]) => (
+              <button
+                key={key}
+                className={tab === key ? 'active' : ''}
+                onClick={() => setTab(key)}
+                aria-label={label}
+                aria-current={tab === key ? 'page' : undefined}
+              >
+                <Icon name={icon} size={21} />
+                <span>{shortLabel}</span>
+                {key === 'approvals' && pendingApprovals > 0 && (
+                  <span className="bottom-badge">{pendingApprovals}</span>
+                )}
               </button>
             ))}
           </nav>
-          <div className="header-side">
-            {/* Only when something actually waits: a bare "0" pill explains
-                nothing, and the Approvals tab is right there. */}
-            {pendingApprovals > 0 && (
-              <button
-                className="stat-pill pending alert"
-                aria-label={t.statPending(pendingApprovals)}
-                title={t.statPending(pendingApprovals)}
-                onClick={() => setTab('approvals')}
-              >
-                <span className="pending-full">
-                  <Icon name="clock" /> {t.statPending(pendingApprovals)}
-                </span>
-                <span className="pending-short">
-                  <Icon name="clock" /> {pendingApprovals}
-                </span>
-              </button>
-            )}
-            <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
-              {live ? t.liveConnected : t.liveDisconnected}
-            </span>
-            <button
-              type="button"
-              className="ghost devices-btn"
-              aria-label={t.devicesButton}
-              title={t.devicesButton}
-              onClick={() => setDevicesOpen(true)}
-            >
-              <Icon name="phone" /> <span className="theme-label">{t.devicesButton}</span>
-            </button>
-            <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>
-              {t.paletteOpen}
-            </button>
-            <button
-              type="button"
-              className="ghost"
-              aria-pressed={dark}
-              aria-label={dark ? t.themeToggleLight : t.themeToggleDark}
-              onClick={() => setDark(!dark)}
-            >
-              <Icon name={dark ? 'sun' : 'moon'} />{' '}
-              <span className="theme-label">{dark ? t.themeToggleLight : t.themeToggleDark}</span>
-            </button>
-            <select
-              className="locale-select"
-              aria-label="Language"
-              value={locale}
-              onChange={(e) => switchLocale(e.target.value as Locale)}
-            >
-              <option value="en">English</option>
-              <option value="zh-TW">繁體中文</option>
-            </select>
-          </div>
-        </header>
-        {error && (
-          <p className="error banner" role="alert">
-            {error}{' '}
-            <button type="button" className="ghost small" onClick={() => setError('')}>
-              ✕
-            </button>
-          </p>
-        )}
-        {notice && (
-          <div className="toast" role="status">
-            <Icon name="check" size={18} />
-            <span>{notice}</span>
-            <button type="button" className="ghost small" onClick={() => setNotice('')} aria-label={t.close}>
-              ✕
-            </button>
-          </div>
-        )}
-        {state.meta?.saveError && (
-          <p className="error banner" role="alert">
-            {t.saveErrorBanner}
-          </p>
-        )}
-        {state.meta?.upgradeNotice && (
-          <p className="banner" role="status">
-            {t.upgradeNoticeBanner}{' '}
-            <button
-              type="button"
-              className="ghost small"
-              aria-label={t.close}
-              onClick={() =>
-                void postJson('/api/upgrade-notice/dismiss', {}).catch((err) =>
-                  setError(String(err instanceof Error ? err.message : err)),
-                )
-              }
-            >
-              ✕
-            </button>
-          </p>
-        )}
-        {setup?.demo && (
-          <div className="demo-banner">
-            <span>
-              <Icon name="mask" /> {setup.hasRealService ? t.demoBannerReal : t.demoBanner}
-            </span>
-            {setup.hasRealService ? (
-              <button className="primary small" onClick={() => void turnOffDemo()}>
-                {t.demoBannerTurnOff}
-              </button>
-            ) : (
-              <button
-                className="primary small"
-                disabled={wizardOpening}
-                aria-busy={wizardOpening}
-                onClick={openWizard}
-              >
-                {wizardOpening ? t.openingPanel : t.demoBannerAction}
-              </button>
-            )}
-          </div>
-        )}
-        <nav className="bottom-nav" aria-label="Primary">
-          {(
-            [
-              ['office', 'building', t.tabOffice, t.tabOfficeShort],
-              ['org', 'seat', t.tabOrg, t.tabOrgShort],
-              ['tasks', 'clipboard', t.tabTasks, t.tabTasksShort],
-              ['approvals', 'hand', t.tabApprovals, t.tabApprovalsShort],
-              ['models', 'brain', t.tabModels, t.tabModelsShort],
-              ['routines', 'telescope', t.tabRoutines, t.tabRoutinesShort],
-              ['settings', 'gear', t.tabSettings, t.tabSettingsShort],
-            ] as [Tab, string, string, string][]
-          ).map(([key, icon, label, shortLabel]) => (
-            <button
-              key={key}
-              className={tab === key ? 'active' : ''}
-              onClick={() => setTab(key)}
-              aria-label={label}
-              aria-current={tab === key ? 'page' : undefined}
-            >
-              <Icon name={icon} size={21} />
-              <span>{shortLabel}</span>
-              {key === 'approvals' && pendingApprovals > 0 && (
-                <span className="bottom-badge">{pendingApprovals}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        {wizardOpen && setup && (
-          <Suspense fallback={<div className="loading" role="status" aria-label={t.loading} />}>
-            <SetupWizard
-              setup={setup}
-              hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
-              existingInstall={Boolean(setup?.existingInstall)}
-              onMounted={() => setWizardOpening(false)}
-              onClose={() => {
-                setWizardOpen(false);
-                setWizardOpening(false);
-              }}
-              canSample={state.models.some((m) => m.adapter === 'mock') && state.employees.length > 0}
-              onSampleTask={async () => {
-                const mock = state.models.find((m) => m.adapter === 'mock');
-                const employee = state.employees[0];
-                setWizardOpen(false);
-                setTab('office');
-                setFloor('all');
-                if (mock && employee) {
-                  setSelectedId(employee.id);
-                  try {
-                    await postJson('/api/tasks', {
-                      title: t.wizSampleTitle,
-                      prompt: t.wizSampleTitle,
-                      employeeId: employee.id,
-                      outward: false,
-                      confidential: false,
-                      modelOverrideId: mock.id,
-                    });
-                    setNotice(t.dispatched);
-                  } catch (err) {
-                    setError(String(err instanceof Error ? err.message : err));
+          {wizardOpen && setup && (
+            <Suspense fallback={<div className="loading" role="status" aria-label={t.loading} />}>
+              <SetupWizard
+                setup={setup}
+                hasCompany={Boolean(setup?.companyCreated && state.employees.length > 0)}
+                existingInstall={Boolean(setup?.existingInstall)}
+                onMounted={() => setWizardOpening(false)}
+                onClose={() => {
+                  setWizardOpen(false);
+                  setWizardOpening(false);
+                }}
+                canSample={state.models.some((m) => m.adapter === 'mock') && state.employees.length > 0}
+                onSampleTask={async () => {
+                  const mock = state.models.find((m) => m.adapter === 'mock');
+                  const employee = state.employees[0];
+                  setWizardOpen(false);
+                  setTab('office');
+                  setFloor('all');
+                  if (mock && employee) {
+                    setSelectedId(employee.id);
+                    try {
+                      await postJson('/api/tasks', {
+                        title: t.wizSampleTitle,
+                        prompt: t.wizSampleTitle,
+                        employeeId: employee.id,
+                        outward: false,
+                        confidential: false,
+                        modelOverrideId: mock.id,
+                      });
+                      setNotice(t.dispatched);
+                    } catch (err) {
+                      setError(String(err instanceof Error ? err.message : err));
+                    }
+                    await refresh();
                   }
+                }}
+                onDone={async () => {
+                  localStorage.removeItem('aq-setup-skipped');
+                  await refreshSetup();
                   await refresh();
-                }
-              }}
-              onDone={async () => {
-                localStorage.removeItem('aq-setup-skipped');
-                await refreshSetup();
-                await refresh();
-              }}
-            />
-          </Suspense>
-        )}
+                }}
+              />
+            </Suspense>
+          )}
 
-        {tab === 'office' && (
-          <main className="office-layout">
-            <section className="office-main">
-              <div className="floor-cards">
-                <button
-                  className={`floor-card whole${floor === 'all' ? ' active' : ''}`}
-                  onClick={() => setFloor('all')}
-                >
-                  <span className="floor-card-title">
-                    <Icon name="building" /> {t.allFloors}
-                  </span>
-                  <span className="floor-card-meta">
-                    {t.statFloors(floors.length)} · {t.statDepartments(state.departments.length)} ·{' '}
-                    {t.floorWorking(state.employees.filter((e) => e.status === 'working').length)}
-                  </span>
-                  <span className="floor-card-dots">
-                    {state.departments.map((d) => (
-                      <span key={d.id} className="dept-dot" style={{ background: d.color }} title={d.name} />
-                    ))}
-                  </span>
-                </button>
-                {floors.map((f) => {
-                  const floorDepts = state.departments.filter((d) => d.floor === f);
-                  const floorEmployees = state.employees.filter((e) => deptOf(e)?.floor === f);
-                  const working = floorEmployees.filter((e) => e.status === 'working').length;
-                  const waiting = floorEmployees.filter((e) => e.status === 'waiting').length;
-                  return (
-                    <button
-                      key={f}
-                      className={`floor-card${floor === f ? ' active' : ''}`}
-                      onClick={() => setFloor(f)}
-                    >
-                      <span className="floor-card-title">
-                        {f}F{waiting > 0 && <span className="badge">{waiting}</span>}
-                      </span>
-                      <span className="floor-card-meta" title={floorDepts.map((d) => d.name).join(' · ')}>
-                        {floorDepts.map((d) => d.name).join(' · ')}
-                      </span>
-                      <span className="floor-card-meta">
-                        {t.floorWorking(working)}
-                        {waiting > 0 ? ` · ${t.floorWaiting(waiting)}` : ''}
-                      </span>
-                      <span className="floor-card-dots">
-                        {floorDepts.map((d) => (
-                          <span
-                            key={d.id}
-                            className="dept-dot"
-                            style={{ background: d.color }}
-                            title={d.name}
-                          />
-                        ))}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="office-tools">
-                <EmployeeSearch state={state} onPick={jumpToEmployee} />
-                <button
-                  type="button"
-                  className="primary walk-open"
-                  disabled={!officeReady}
-                  title={officeReady ? undefined : t.loadingOffice}
-                  onClick={() => {
-                    if (floor === 'all') setFloor(floors[0] ?? 1);
-                    setWalk(true);
-                  }}
-                >
-                  <Icon name="walk" /> {t.walkInside}
-                </button>
-                <button type="button" className="primary arch-open" onClick={() => setArchOpen(true)}>
-                  <Icon name="sparkles" /> {t.archOpen}
-                </button>
-                <button
-                  type="button"
-                  className="ghost theme-open"
-                  disabled={themeOpening}
-                  aria-busy={themeOpening}
-                  onClick={openTheme}
-                >
-                  <Icon name="palette" /> {themeOpening ? t.openingPanel : t.themeStudio}
-                </button>
-                <button
-                  type="button"
-                  className="ghost"
-                  disabled={!officeReady}
-                  title={officeReady ? undefined : t.loadingOffice}
-                  onClick={() => window.dispatchEvent(new CustomEvent('aq-snapshot'))}
-                >
-                  <Icon name="camera" /> {t.shareSnapshot}
-                </button>
-                <span className="hint office-hint-desktop">{t.officeHint}</span>
-                <span className="hint office-hint-touch">{t.officeGestureHint}</span>
-              </div>
-              <Suspense
-                fallback={
-                  <div className="office3d office-loading" role="status" aria-label={t.loadingOffice}>
-                    <span className="office-loading-mark" aria-hidden="true" />
-                    <span>{t.loadingOffice}</span>
-                  </div>
-                }
-              >
-                <Office3D
-                  state={state}
-                  floor={floor}
-                  selectedId={selectedId}
-                  onSelect={setSelectedId}
-                  walk={walk}
-                  dark={dark}
-                  locale={locale}
-                  floors={floors}
-                  onWalkFloor={setFloor}
-                  onExitWalk={() => setWalk(false)}
-                  walkLabels={{
-                    exit: t.walkExit,
-                    hint: t.walkHint,
-                    hintTouch: t.walkHintTouch,
-                    near: t.walkNear,
-                    nearTouch: t.walkNearTouch,
-                  }}
-                />
-              </Suspense>
-              <div className="dept-strip" aria-label={t.departments(state.departments.length, floors.length)}>
-                {state.departments
-                  .filter((d) => floor === 'all' || d.floor === floor)
-                  .map((d) => {
-                    const members = state.employees.filter((e) => e.departmentId === d.id);
-                    const working = members.filter((e) => e.status === 'working').length;
+          {tab === 'office' && (
+            <main className="office-layout">
+              <section className="office-main">
+                <div className="floor-cards">
+                  <button
+                    className={`floor-card whole${floor === 'all' ? ' active' : ''}`}
+                    onClick={() => setFloor('all')}
+                  >
+                    <span className="floor-card-title">
+                      <Icon name="building" /> {t.allFloors}
+                    </span>
+                    <span className="floor-card-meta">
+                      {t.statFloors(floors.length)} · {t.statDepartments(state.departments.length)} ·{' '}
+                      {t.floorWorking(state.employees.filter((e) => e.status === 'working').length)}
+                    </span>
+                    <span className="floor-card-dots">
+                      {state.departments.map((d) => (
+                        <span
+                          key={d.id}
+                          className="dept-dot"
+                          style={{ background: d.color }}
+                          title={d.name}
+                        />
+                      ))}
+                    </span>
+                  </button>
+                  {floors.map((f) => {
+                    const floorDepts = state.departments.filter((d) => d.floor === f);
+                    const floorEmployees = state.employees.filter((e) => deptOf(e)?.floor === f);
+                    const working = floorEmployees.filter((e) => e.status === 'working').length;
+                    const waiting = floorEmployees.filter((e) => e.status === 'waiting').length;
                     return (
                       <button
-                        key={d.id}
-                        className="dept-chip"
-                        style={{ borderTopColor: d.color }}
-                        title={d.description}
-                        onClick={() => setFloor(d.floor)}
+                        key={f}
+                        className={`floor-card${floor === f ? ' active' : ''}`}
+                        onClick={() => setFloor(f)}
                       >
-                        <span className="dept-chip-name">
-                          <span className="dept-dot" style={{ background: d.color }} /> {d.name}
-                          <span className="floor-badge">{d.floor}F</span>
+                        <span className="floor-card-title">
+                          {f}F{waiting > 0 && <span className="badge">{waiting}</span>}
                         </span>
-                        <span className="dept-chip-meta">
-                          {members.map((m) => m.name).join(' · ') || t.none}
-                          {working > 0 ? ` · ${t.floorWorking(working)}` : ''}
+                        <span className="floor-card-meta" title={floorDepts.map((d) => d.name).join(' · ')}>
+                          {floorDepts.map((d) => d.name).join(' · ')}
+                        </span>
+                        <span className="floor-card-meta">
+                          {t.floorWorking(working)}
+                          {waiting > 0 ? ` · ${t.floorWaiting(waiting)}` : ''}
+                        </span>
+                        <span className="floor-card-dots">
+                          {floorDepts.map((d) => (
+                            <span
+                              key={d.id}
+                              className="dept-dot"
+                              style={{ background: d.color }}
+                              title={d.name}
+                            />
+                          ))}
                         </span>
                       </button>
                     );
                   })}
-              </div>
-            </section>
-            <aside className="side">
-              {selected ? (
-                <EmployeeCard
-                  state={state}
-                  employee={selected}
-                  deptOf={deptOf}
-                  modelName={modelName}
-                  onChanged={refresh}
-                  onClose={() => setSelectedId(null)}
-                />
-              ) : (
-                <div className="card">
-                  <h3>{t.boss}</h3>
-                  <p>{t.bossHint}</p>
-                  <p>
-                    {t.pendingCount(pendingApprovals)} ·{' '}
-                    {t.runningCount(state.tasks.filter((x) => x.status === 'running').length)}
-                  </p>
                 </div>
-              )}
-              <TaskForm state={state} onChanged={refresh} selectedEmployeeId={selectedId} />
-            </aside>
-          </main>
-        )}
+                <div className="office-tools">
+                  <EmployeeSearch state={state} onPick={jumpToEmployee} />
+                  <button
+                    type="button"
+                    className="primary walk-open"
+                    disabled={!officeReady}
+                    title={officeReady ? undefined : t.loadingOffice}
+                    onClick={() => {
+                      if (floor === 'all') setFloor(floors[0] ?? 1);
+                      setWalk(true);
+                    }}
+                  >
+                    <Icon name="walk" /> {t.walkInside}
+                  </button>
+                  <button type="button" className="primary arch-open" onClick={() => setArchOpen(true)}>
+                    <Icon name="sparkles" /> {t.archOpen}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost theme-open"
+                    disabled={themeOpening}
+                    aria-busy={themeOpening}
+                    onClick={openTheme}
+                  >
+                    <Icon name="palette" /> {themeOpening ? t.openingPanel : t.themeStudio}
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost"
+                    disabled={!officeReady}
+                    title={officeReady ? undefined : t.loadingOffice}
+                    onClick={() => window.dispatchEvent(new CustomEvent('aq-snapshot'))}
+                  >
+                    <Icon name="camera" /> {t.shareSnapshot}
+                  </button>
+                  <span className="hint office-hint-desktop">{t.officeHint}</span>
+                  <span className="hint office-hint-touch">{t.officeGestureHint}</span>
+                </div>
+                <Suspense
+                  fallback={
+                    <div className="office3d office-loading" role="status" aria-label={t.loadingOffice}>
+                      <span className="office-loading-mark" aria-hidden="true" />
+                      <span>{t.loadingOffice}</span>
+                    </div>
+                  }
+                >
+                  <Office3D
+                    state={state}
+                    floor={floor}
+                    selectedId={selectedId}
+                    onSelect={setSelectedId}
+                    walk={walk}
+                    dark={dark}
+                    locale={locale}
+                    floors={floors}
+                    onWalkFloor={setFloor}
+                    onExitWalk={() => setWalk(false)}
+                    walkLabels={{
+                      exit: t.walkExit,
+                      hint: t.walkHint,
+                      hintTouch: t.walkHintTouch,
+                      near: t.walkNear,
+                      nearTouch: t.walkNearTouch,
+                    }}
+                  />
+                </Suspense>
+                <div
+                  className="dept-strip"
+                  aria-label={t.departments(state.departments.length, floors.length)}
+                >
+                  {state.departments
+                    .filter((d) => floor === 'all' || d.floor === floor)
+                    .map((d) => {
+                      const members = state.employees.filter((e) => e.departmentId === d.id);
+                      const working = members.filter((e) => e.status === 'working').length;
+                      return (
+                        <button
+                          key={d.id}
+                          className="dept-chip"
+                          style={{ borderTopColor: d.color }}
+                          title={d.description}
+                          onClick={() => setFloor(d.floor)}
+                        >
+                          <span className="dept-chip-name">
+                            <span className="dept-dot" style={{ background: d.color }} /> {d.name}
+                            <span className="floor-badge">{d.floor}F</span>
+                          </span>
+                          <span className="dept-chip-meta">
+                            {members.map((m) => m.name).join(' · ') || t.none}
+                            {working > 0 ? ` · ${t.floorWorking(working)}` : ''}
+                          </span>
+                        </button>
+                      );
+                    })}
+                </div>
+              </section>
+              <aside className="side">
+                {selected ? (
+                  <EmployeeCard
+                    state={state}
+                    employee={selected}
+                    deptOf={deptOf}
+                    modelName={modelName}
+                    onChanged={refresh}
+                    onClose={() => setSelectedId(null)}
+                  />
+                ) : (
+                  <div className="card">
+                    <h3>{t.boss}</h3>
+                    <p>{t.bossHint}</p>
+                    <p>
+                      {t.pendingCount(pendingApprovals)} ·{' '}
+                      {t.runningCount(state.tasks.filter((x) => x.status === 'running').length)}
+                    </p>
+                  </div>
+                )}
+                <TaskForm state={state} onChanged={refresh} selectedEmployeeId={selectedId} />
+              </aside>
+            </main>
+          )}
 
-        {themeOpen && (
-          <Suspense fallback={null}>
-            <ThemeStudio
+          {themeOpen && (
+            <Suspense fallback={null}>
+              <ThemeStudio
+                state={state}
+                locale={locale}
+                onMounted={() => setThemeOpening(false)}
+                onClose={closeTheme}
+                onError={setError}
+                onNotice={setNotice}
+              />
+            </Suspense>
+          )}
+          {!archOpen && tab !== 'office' && (
+            <button
+              type="button"
+              className="arch-fab"
+              onClick={() => setArchOpen(true)}
+              aria-label={t.archOpen}
+            >
+              <Icon name="sparkles" /> <span>{t.archOpen}</span>
+            </button>
+          )}
+          {archMounted && (
+            <Suspense
+              fallback={
+                archOpen ? (
+                  <div className="arch-overlay" role="status" aria-label={t.archLoading}>
+                    <section className="arch-card arch-loading-card">
+                      <p>{t.archLoading}</p>
+                    </section>
+                  </div>
+                ) : null
+              }
+            >
+              <ArchitectChat
+                open={archOpen}
+                onClose={() => setArchOpen(false)}
+                onChanged={refresh}
+                onOpenServices={() => {
+                  setArchOpen(false);
+                  setTab('models');
+                }}
+                onManual={(target) => {
+                  setArchOpen(false);
+                  if (target === 'theme') openTheme();
+                  else setTab(target);
+                }}
+              />
+            </Suspense>
+          )}
+          {devicesOpen && <DevicesDrawer t={t} onClose={() => setDevicesOpen(false)} />}
+          {tab === 'org' && (
+            <main className="panel wide-panel">
+              <h2>{t.orgChart}</h2>
+              <OrgChart state={state} onPick={jumpToEmployee} modelName={modelName} />
+            </main>
+          )}
+
+          {tab === 'tasks' && (
+            <TasksPanel
+              state={state}
+              modelName={modelName}
+              onChanged={refresh}
+              panelAction={panelAction}
+              onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
+            />
+          )}
+
+          {tab === 'routines' && (
+            <RoutinesPanel
+              state={state}
+              onChanged={refresh}
+              panelAction={panelAction}
+              onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
+            />
+          )}
+
+          {tab === 'approvals' && (
+            <ApprovalsPanel
+              state={state}
+              modelName={modelName}
+              onChanged={refresh}
+              demoMode={Boolean(setup?.demo)}
+              hasRealService={Boolean(setup?.hasRealService)}
+              draftCapableAdapters={
+                setup?.draftCapableAdapters ?? ['claude-code', 'cursor', 'openai-compatible']
+              }
+              onTurnOffDemo={() => void turnOffDemo()}
+              onOpenServices={() => setTab('models')}
+            />
+          )}
+
+          {tab === 'models' && (
+            <AiServicePanel
               state={state}
               locale={locale}
-              onMounted={() => setThemeOpening(false)}
-              onClose={closeTheme}
-              onError={setError}
-              onNotice={setNotice}
-            />
-          </Suspense>
-        )}
-        {!archOpen && tab !== 'office' && (
-          <button
-            type="button"
-            className="arch-fab"
-            onClick={() => setArchOpen(true)}
-            aria-label={t.archOpen}
-          >
-            <Icon name="sparkles" /> <span>{t.archOpen}</span>
-          </button>
-        )}
-        {archMounted && (
-          <Suspense
-            fallback={
-              archOpen ? (
-                <div className="arch-overlay" role="status" aria-label={t.archLoading}>
-                  <section className="arch-card arch-loading-card">
-                    <p>{t.archLoading}</p>
-                  </section>
-                </div>
-              ) : null
-            }
-          >
-            <ArchitectChat
-              open={archOpen}
-              onClose={() => setArchOpen(false)}
+              setup={setup}
               onChanged={refresh}
-              onOpenServices={() => {
-                setArchOpen(false);
-                setTab('models');
+              onOpenWizard={openWizard}
+              wizardOpening={wizardOpening}
+              onSetupChanged={refreshSetup}
+            />
+          )}
+          {tab === 'settings' && <SettingsPanel state={state} onChanged={refresh} />}
+          {paletteOpen && (
+            <CommandPalette
+              state={state}
+              locale={locale}
+              onClose={() => setPaletteOpen(false)}
+              onTab={(next) => {
+                setTab(next);
+                setPaletteOpen(false);
               }}
-              onManual={(target) => {
-                setArchOpen(false);
-                if (target === 'theme') openTheme();
-                else setTab(target);
+              onEmployee={(employee) => {
+                jumpToEmployee(employee);
+                setPaletteOpen(false);
+              }}
+              onDepartment={(dept) => {
+                setFloor(dept.floor);
+                setTab('office');
+                setPaletteOpen(false);
+              }}
+              onAction={firePanelAction}
+              dark={dark}
+              onToggleDark={() => {
+                setDark(!dark);
+                setPaletteOpen(false);
+              }}
+              onArchitect={() => {
+                setArchOpen(true);
+                setPaletteOpen(false);
+              }}
+              onTheme={() => {
+                openTheme();
+                setPaletteOpen(false);
+              }}
+              onSwitchLanguage={() => {
+                switchLocale(locale === 'zh-TW' ? 'en' : 'zh-TW');
+                setPaletteOpen(false);
               }}
             />
-          </Suspense>
-        )}
-        {devicesOpen && <DevicesDrawer t={t} onClose={() => setDevicesOpen(false)} />}
-        {tab === 'org' && (
-          <main className="panel wide-panel">
-            <h2>{t.orgChart}</h2>
-            <OrgChart state={state} onPick={jumpToEmployee} modelName={modelName} />
-          </main>
-        )}
-
-        {tab === 'tasks' && (
-          <TasksPanel
-            state={state}
-            modelName={modelName}
-            onChanged={refresh}
-            panelAction={panelAction}
-            onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
-          />
-        )}
-
-        {tab === 'routines' && (
-          <RoutinesPanel
-            state={state}
-            onChanged={refresh}
-            panelAction={panelAction}
-            onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
-          />
-        )}
-
-        {tab === 'approvals' && (
-          <ApprovalsPanel
-            state={state}
-            modelName={modelName}
-            onChanged={refresh}
-            demoMode={Boolean(setup?.demo)}
-            hasRealService={Boolean(setup?.hasRealService)}
-            draftCapableAdapters={
-              setup?.draftCapableAdapters ?? ['claude-code', 'cursor', 'openai-compatible']
-            }
-            onTurnOffDemo={() => void turnOffDemo()}
-            onOpenServices={() => setTab('models')}
-          />
-        )}
-
-        {tab === 'models' && (
-          <AiServicePanel
-            state={state}
-            locale={locale}
-            setup={setup}
-            onChanged={refresh}
-            onOpenWizard={openWizard}
-            wizardOpening={wizardOpening}
-            onSetupChanged={refreshSetup}
-          />
-        )}
-        {tab === 'settings' && <SettingsPanel state={state} onChanged={refresh} />}
-        {paletteOpen && (
-          <CommandPalette
-            state={state}
-            locale={locale}
-            onClose={() => setPaletteOpen(false)}
-            onTab={(next) => {
-              setTab(next);
-              setPaletteOpen(false);
-            }}
-            onEmployee={(employee) => {
-              jumpToEmployee(employee);
-              setPaletteOpen(false);
-            }}
-            onDepartment={(dept) => {
-              setFloor(dept.floor);
-              setTab('office');
-              setPaletteOpen(false);
-            }}
-            onAction={firePanelAction}
-            dark={dark}
-            onToggleDark={() => {
-              setDark(!dark);
-              setPaletteOpen(false);
-            }}
-            onArchitect={() => {
-              setArchOpen(true);
-              setPaletteOpen(false);
-            }}
-            onTheme={() => {
-              openTheme();
-              setPaletteOpen(false);
-            }}
-            onSwitchLanguage={() => {
-              switchLocale(locale === 'zh-TW' ? 'en' : 'zh-TW');
-              setPaletteOpen(false);
-            }}
-          />
-        )}
-      </div>
+          )}
+        </div>
+      </LocaleNameContext.Provider>
     </LocaleContext.Provider>
   );
 }
@@ -2965,7 +3006,9 @@ function RoutinesPanel({
                   {dept ? ` · ${dept.name}` : ''}
                   {routine.outward ? ` · ${t.outwardApproval}` : ''}
                 </p>
-                <p className="tile-desc">{routine.prompt}</p>
+                <p className="tile-desc" title={routine.prompt}>
+                  {routine.prompt}
+                </p>
                 <p className="tile-meta">
                   {routine.enabled && next
                     ? `${t.nextRun}: ${next.toLocaleString(undefined, scheduleInfo?.timeZone ? { timeZone: scheduleInfo.timeZone } : undefined)}`

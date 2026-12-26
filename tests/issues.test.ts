@@ -754,7 +754,9 @@ test('#29 wizard/cards note outward tasks need extra settings for blocked CLIs',
   const services = readFileSync(join(process.cwd(), 'src/Services.tsx'), 'utf8');
   assert.ok(app.includes('{t.svcOutwardNote}'), 'wizard shows the outward note');
   assert.ok(services.includes('{t.svcOutwardNote}'), 'subscription cards show the outward note');
-  const i18n = readFileSync(join(process.cwd(), 'src/i18n.ts'), 'utf8');
+  const i18n =
+    readFileSync(join(process.cwd(), 'src/i18n.ts'), 'utf8') +
+    readFileSync(join(process.cwd(), 'src/i18n-zh.ts'), 'utf8');
   assert.ok(i18n.includes('outward tasks (send/comment) need extra settings'));
   assert.ok(i18n.includes('對外任務（寄信／留言）需額外設定'));
 });

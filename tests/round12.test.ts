@@ -7,7 +7,10 @@ import { createTask, maxConcurrentRuns } from '../server/dispatch.js';
 import { Store } from '../server/store.js';
 import type { AppConfig } from '../server/config.js';
 import type { OfficeState, Task } from '../shared/types.js';
-import { MESSAGES } from '../src/i18n.js';
+import { enMessages } from '../src/i18n.js';
+import { zh } from '../src/i18n-zh.js';
+
+const MESSAGES = { en: enMessages, 'zh-TW': zh };
 import { startTestServer } from './server-harness.js';
 
 /**
