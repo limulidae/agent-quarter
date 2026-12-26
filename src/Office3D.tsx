@@ -2551,8 +2551,8 @@ export default function Office3D({
           const next = resolveSeatCollision(
             stepped,
             refs.people.map((person) => ({
-              x: person.group.position.x,
-              z: person.group.position.z,
+              x: person.position.x,
+              z: person.position.z,
             })),
           );
           refs.walk.x = next.x;
