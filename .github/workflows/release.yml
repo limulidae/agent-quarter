@@ -74,10 +74,12 @@ jobs:
           $env:AQ_SMOKE = '1'
           $env:PORT = '4699'
           $env:APPDATA = Join-Path $work 'appdata'
-          # Empty PATH: no system Node may be involved.
+          # Empty PATH: no system Node may be involved. Keep the
+          # absolute cmd.exe path first, or cmd itself won't resolve.
+          $cmdExe = $env:ComSpec
           $env:PATH = ''
           Push-Location (Join-Path $work 'Agent Quarter')
-          cmd /c "Agent Quarter.bat"
+          & $cmdExe /c "Agent Quarter.bat"
           if ($LASTEXITCODE -ne 0) { throw "packaged launcher smoke failed ($LASTEXITCODE)" }
           Pop-Location
       - uses: actions/upload-artifact@v4
