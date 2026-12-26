@@ -3,7 +3,28 @@ name: CI
 on:
   push:
     branches: [main]
+    # Docs/homepage-only pushes don't need a full CI run (and its
+    # notification mail). Any code, workflow, or package change
+    # still runs everything.
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
   pull_request:
+    paths-ignore:
+      - 'site/**'
+      - 'docs/**'
+      - '**/*.md'
+      - 'LICENSE'
+      - '.gitignore'
+
+# Rapid successive pushes (hourly improvement rounds) cancel the
+# superseded run instead of queueing a pile of builds and mails.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:

@@ -17,6 +17,11 @@ on:
 permissions:
   contents: write
 
+# Never cancel a release publish mid-flight; queue instead.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   package:
     name: Package (${{ matrix.target }})
