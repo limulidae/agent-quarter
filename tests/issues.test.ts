@@ -750,7 +750,7 @@ test('#29 wizard/cards note outward tasks need extra settings for blocked CLIs',
     const block = catalog.slice(catalog.indexOf(`id: '${id}'`), catalog.indexOf(`id: '${id}'`) + 900);
     assert.ok(block.includes('outwardNeedsSetup: true'), `${id} is flagged outwardNeedsSetup`);
   }
-  const app = readFileSync(join(process.cwd(), 'src/App.tsx'), 'utf8');
+  const app = readFileSync(join(process.cwd(), 'src/Wizard.tsx'), 'utf8'); // round 14: wizard is a lazy chunk
   const services = readFileSync(join(process.cwd(), 'src/Services.tsx'), 'utf8');
   assert.ok(app.includes('{t.svcOutwardNote}'), 'wizard shows the outward note');
   assert.ok(services.includes('{t.svcOutwardNote}'), 'subscription cards show the outward note');

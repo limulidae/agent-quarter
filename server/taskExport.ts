@@ -1,0 +1,146 @@
+import type { OfficeState, Task } from '../shared/types.js';
+
+/**
+ * Task-history export (round 14): the whole history — live tasks plus
+ * the on-disk archive — as one downloadable file, so the record of
+ * what the office did is not trapped in data/. Fields are whitelisted
+ * one by one: a future Task field (or a smuggled one in a hand-edited
+ * state file) must never ride along into a file the user may share.
+ * No API keys or endpoints live on tasks, and none are added here.
+ */
+
+export interface ExportedTask {
+  id: string;
+  title: string;
+  prompt: string;
+  employeeId: string;
+  employeeName: string | null;
+  departmentId: string;
+  departmentName: string | null;
+  status: Task['status'];
+  outward: boolean;
+  confidential: boolean;
+  modelUsedId: string | null;
+  draft: string | null;
+  draftIsMock: boolean;
+  result: string | null;
+  resultIsMock: boolean;
+  error: string | null;
+  source: Task['source'];
+  routineId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  archived: boolean;
+}
+
+export interface TaskHistoryExport {
+  kind: 'agent-quarter-task-history';
+  version: 1;
+  exportedAt: string;
+  companyName: string;
+  counts: { total: number; live: number; archived: number; byStatus: Record<string, number> };
+  tasks: ExportedTask[];
+}
+
+function exportTask(
+  task: Task,
+  archived: boolean,
+  employeeNames: Map<string, string>,
+  departmentNames: Map<string, string>,
+): ExportedTask {
+  return {
+    id: task.id,
+    title: task.title,
+    prompt: task.prompt,
+    employeeId: task.employeeId,
+    employeeName: employeeNames.get(task.employeeId) ?? null,
+    departmentId: task.departmentId,
+    departmentName: departmentNames.get(task.departmentId) ?? null,
+    status: task.status,
+    outward: task.outward,
+    confidential: task.confidential,
+    modelUsedId: task.modelUsedId,
+    draft: task.draft,
+    draftIsMock: task.draftIsMock,
+    result: task.result,
+    resultIsMock: task.resultIsMock,
+    error: task.error,
+    source: task.source,
+    routineId: task.routineId,
+    createdAt: task.createdAt,
+    updatedAt: task.updatedAt,
+    archived,
+  };
+}
+
+export function buildTaskHistoryExport(
+  state: OfficeState,
+  archived: Task[],
+  now: Date = new Date(),
+): TaskHistoryExport {
+  const employeeNames = new Map(state.employees.map((e) => [e.id, e.name]));
+  const departmentNames = new Map(state.departments.map((d) => [d.id, d.name]));
+  // A task can briefly exist in both places (archive append lands
+  // before the state write); the live copy wins, like queryTasks.
+  const liveIds = new Set(state.tasks.map((t) => t.id));
+  const archivedOnly = archived.filter((t) => !liveIds.has(t.id));
+  const tasks = [
+    ...state.tasks.map((t) => exportTask(t, false, employeeNames, departmentNames)),
+    ...archivedOnly.map((t) => exportTask(t, true, employeeNames, departmentNames)),
+  ].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const byStatus: Record<string, number> = {};
+  for (const task of tasks) byStatus[task.status] = (byStatus[task.status] ?? 0) + 1;
+  return {
+    kind: 'agent-quarter-task-history',
+    version: 1,
+    exportedAt: now.toISOString(),
+    companyName: state.companyName ?? '',
+    counts: {
+      total: tasks.length,
+      live: state.tasks.length,
+      archived: archivedOnly.length,
+      byStatus,
+    },
+    tasks,
+  };
+}
+
+const CSV_COLUMNS: (keyof ExportedTask)[] = [
+  'id',
+  'title',
+  'status',
+  'employeeName',
+  'departmentName',
+  'outward',
+  'confidential',
+  'modelUsedId',
+  'source',
+  'createdAt',
+  'updatedAt',
+  'archived',
+  'prompt',
+  'draft',
+  'result',
+  'error',
+];
+
+/**
+ * One CSV cell. Quotes per RFC 4180, and a leading apostrophe when the
+ * text starts with a character a spreadsheet would run as a formula
+ * (=, +, -, @, tab, CR) — task text is AI-written and must stay text
+ * when the file is opened in Excel/Sheets.
+ */
+function csvCell(value: string | boolean | null | undefined): string {
+  let text = value === null || value === undefined ? '' : String(value);
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+}
+
+export function taskHistoryToCsv(history: TaskHistoryExport): string {
+  const lines = [CSV_COLUMNS.join(',')];
+  for (const task of history.tasks) {
+    lines.push(CSV_COLUMNS.map((col) => csvCell(task[col] as string | boolean | null)).join(','));
+  }
+  // CRLF + BOM: Excel on Windows reads UTF-8 (zh-TW titles) correctly.
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}

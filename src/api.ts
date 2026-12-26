@@ -135,6 +135,38 @@ export async function fetchExport(): Promise<unknown> {
   return requestJson<unknown>('/api/config/export', { headers: headers() }, 'export');
 }
 
+/**
+ * Download the full task history (live + archived) as one file. The
+ * token rides in the Authorization header like every other call —
+ * never in the URL — so this fetches a blob instead of linking.
+ */
+export async function downloadTaskHistory(format: 'json' | 'csv'): Promise<void> {
+  const res = await fetch(`/api/tasks/export?format=${format}`, {
+    headers: headers(),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    let message = `history ${res.status}`;
+    try {
+      message = (JSON.parse(text) as { error?: string }).error ?? message;
+    } catch {
+      /* keep the status message */
+    }
+    throw new Error(message);
+  }
+  const blob = await res.blob();
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? `agent-quarter-task-history.${format}`;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 export type { Task };
 
 /**

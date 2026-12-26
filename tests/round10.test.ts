@@ -5,6 +5,7 @@ import { countOccurrencesBetween, cronMatches } from '../shared/schedule.js';
 import { reportMissedRoutines } from '../server/scheduler.js';
 
 const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+const wizard = readFileSync(new URL('../src/Wizard.tsx', import.meta.url), 'utf8'); // round 14 lazy chunk
 const css = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
 /**
@@ -98,7 +99,7 @@ test('command palette does actions and searches the full task history', () => {
 });
 
 test('wizard roof clears heads and phone stage clears the bottom nav', () => {
-  assert.ok(app.includes('M48 26 L160 4 L272 26'), 'roof raised above top-floor heads');
+  assert.ok(wizard.includes('M48 26 L160 4 L272 26'), 'roof raised above top-floor heads');
   assert.ok(css.includes('height: clamp(320px, calc(100dvh - 520px), 560px)'), 'phone stage fits');
 });
 

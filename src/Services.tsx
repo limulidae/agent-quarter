@@ -11,7 +11,15 @@ import {
   type ServiceId,
 } from '../shared/services';
 import type { ModelConfig, OfficeState } from '../shared/types';
-import { fetchServices, postJson, refreshServiceModels, type ServiceInfo, type ServicesReport } from './api';
+import { postJson, refreshServiceModels, type ServiceInfo, type ServicesReport } from './api';
+import {
+  categoryLabel,
+  groupBrains,
+  isJoinedStatus,
+  serviceNameForModel,
+  statusText,
+  useServices,
+} from './servicesLite';
 import type { Locale, Messages } from './i18n';
 import { Icon } from './Icon';
 
@@ -20,75 +28,6 @@ import { Icon } from './Icon';
  * connect side by side. Status is honest: installed is not signed in, and
  * the Test button says exactly what it did (and did not) prove.
  */
-
-export function useServices(): {
-  report: ServicesReport | null;
-  refresh: () => Promise<void>;
-  setReport: (report: ServicesReport) => void;
-} {
-  const [report, setReport] = useState<ServicesReport | null>(null);
-  const refresh = useCallback(async () => {
-    try {
-      setReport(await fetchServices());
-    } catch {
-      /* older server: cards render from definitions alone */
-    }
-  }, []);
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void refresh();
-  }, [refresh]);
-  return { report, refresh, setReport };
-}
-
-export function statusText(t: Messages, info: ServiceInfo | undefined, def?: ServiceDef): string {
-  switch (info?.status) {
-    case 'verified':
-      return t.svcVerified;
-    case 'joined-unverified':
-      return def?.kind === 'api' ? t.svcJoinedApi : t.svcJoinedCli;
-    case 'test-failed':
-      return t.svcTestFailed;
-    case 'installed':
-      return t.svcInstalled;
-    case 'not-installed':
-      return t.svcNotInstalled;
-    case 'demo':
-      return t.svcDemoOn;
-    default:
-      return t.svcNotJoined;
-  }
-}
-
-export function isJoinedStatus(status: string | undefined): boolean {
-  return status === 'verified' || status === 'joined-unverified' || status === 'test-failed';
-}
-
-export function serviceNameForModel(model: ModelConfig): string | null {
-  const def = SERVICES.find((s) => s.modelId === model.id);
-  return def?.name ?? null;
-}
-
-/** Group brains for pickers: connected services first, then the rest, demo last. */
-export function groupBrains(
-  models: ModelConfig[],
-  report: ServicesReport | null,
-): { joined: ModelConfig[]; other: ModelConfig[]; demo: ModelConfig[] } {
-  const joinedIds = new Set(
-    (report?.services ?? []).filter((s) => isJoinedStatus(s.status)).map((s) => s.modelId),
-  );
-  // Without a report yet, svc-* entries only exist once joined.
-  if (!report) for (const m of models) if (m.id.startsWith('svc-')) joinedIds.add(m.id);
-  const joined: ModelConfig[] = [];
-  const other: ModelConfig[] = [];
-  const demo: ModelConfig[] = [];
-  for (const model of models) {
-    if (model.adapter === 'mock') demo.push(model);
-    else if (joinedIds.has(model.id)) joined.push(model);
-    else other.push(model);
-  }
-  return { joined, other, demo };
-}
 
 /** Account facts the CLI reported about itself — shown, never guessed. */
 export function AccountLines({
@@ -452,21 +391,6 @@ function ServiceCard({ def, info, state, t, locale, onReport, onChanged, hasReal
 
 const CATEGORIES: (ServiceCategory | 'all')[] = ['all', 'subscription', 'api', 'own', 'demo'];
 
-export function categoryLabel(t: Messages, category: ServiceCategory | 'all'): string {
-  switch (category) {
-    case 'subscription':
-      return t.svcCatSubscription;
-    case 'api':
-      return t.svcCatApi;
-    case 'own':
-      return t.svcCatOwn;
-    case 'demo':
-      return t.svcCatDemo;
-    default:
-      return t.svcCatAll;
-  }
-}
-
 function PickerRow({
   def,
   info,
@@ -812,6 +736,22 @@ export function SubscriptionsPanel({
     setPickerInitial(initial ?? null);
     setPickerOpen(true);
   };
+  const suggestions = (
+    <div className="svc-suggestions">
+      {popularSuggestions(SERVICES).map((def) => (
+        <button key={def.id} type="button" className="svc-suggestion" onClick={() => openPicker(def.id)}>
+          <span className="svc-icon" aria-hidden>
+            <Icon name={def.icon} size={20} />
+          </span>
+          <span className="svc-suggestion-text">
+            <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
+            <span>{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
+          </span>
+          <span className="svc-suggestion-add">{t.svcConnect} →</span>
+        </button>
+      ))}
+    </div>
+  );
   const closePicker = useCallback(() => setPickerOpen(false), []);
   return (
     <section className="subs-panel">
@@ -849,25 +789,7 @@ export function SubscriptionsPanel({
             </div>
             <h3>{t.svcEmptyTitle}</h3>
             <p className="hint">{t.svcEmptyBody}</p>
-            <div className="svc-suggestions">
-              {popularSuggestions(SERVICES).map((def) => (
-                <button
-                  key={def.id}
-                  type="button"
-                  className="svc-suggestion"
-                  onClick={() => openPicker(def.id)}
-                >
-                  <span className="svc-icon" aria-hidden>
-                    <Icon name={def.icon} size={20} />
-                  </span>
-                  <span className="svc-suggestion-text">
-                    <strong>{locale === 'zh-TW' && def.nameZh ? def.nameZh : def.name}</strong>
-                    <span>{locale === 'zh-TW' ? def.descZh : def.descEn}</span>
-                  </span>
-                  <span className="svc-suggestion-add">{t.svcConnect} →</span>
-                </button>
-              ))}
-            </div>
+            {suggestions}
           </div>
         </>
       )}
@@ -896,6 +818,13 @@ export function SubscriptionsPanel({
               hasReal={joinedCount > 0}
             />
           ))}
+        </div>
+      )}
+      {anyJoined && joinedCount === 0 && (
+        <div className="svc-empty">
+          <h3>{t.svcEmptyTitle}</h3>
+          <p className="hint">{t.svcEmptyBody}</p>
+          {suggestions}
         </div>
       )}
       {anyJoined && (

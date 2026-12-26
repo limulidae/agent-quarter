@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Download your whole task history.** The Tasks page now offers
+  **Download history (Excel)** and **Download history (JSON)** — every
+  task ever given, including old archived ones, with prompt, draft and
+  result in one file. The download sits behind the same access token
+  as the rest of the app, contains no keys, and CSV cells are made
+  safe to open in a spreadsheet.
 - **Missed routine firings are reported, not silently dropped.** When
   Agent Quarter reopens, each enabled routine counts the firings that
   fell while the app was closed and shows them on its card (and in the

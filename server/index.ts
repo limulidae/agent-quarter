@@ -16,6 +16,7 @@ import {
 import { pruneBackups, Store } from './store.js';
 import { killAllCliChildren } from './adapters.js';
 import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
+import { buildTaskHistoryExport, taskHistoryToCsv } from './taskExport.js';
 import {
   cancelTask,
   createTask,
@@ -503,6 +504,30 @@ app.get('/api/tasks', async (req, reply) => {
     { q, employeeId, statuses: statuses as never, offset, limit },
     store.archivedTasks(),
   );
+});
+
+// Download the whole task history (live + archived) as one file.
+// Behind the same Host/Origin/token guard as every /api route — the
+// export carries full prompts, drafts and results. Registered before
+// /api/tasks/:id so "export" is never read as a task id.
+app.get('/api/tasks/export', async (req, reply) => {
+  const query = (req.query ?? {}) as Record<string, unknown>;
+  for (const key of Object.keys(query)) {
+    if (key !== 'format') return reply.code(400).send({ error: `Unknown query parameter "${key}".` });
+  }
+  const format = query.format ?? 'json';
+  if (format !== 'json' && format !== 'csv') {
+    return reply.code(400).send({ error: 'History can be downloaded as json or csv.' });
+  }
+  const history = buildTaskHistoryExport(store.state, store.archivedTasks());
+  const day = history.exportedAt.slice(0, 10);
+  reply.header('content-disposition', `attachment; filename="agent-quarter-task-history-${day}.${format}"`);
+  if (format === 'csv') {
+    reply.header('content-type', 'text/csv; charset=utf-8');
+    return taskHistoryToCsv(history);
+  }
+  reply.header('content-type', 'application/json; charset=utf-8');
+  return JSON.stringify(history, null, 2);
 });
 
 // One task with its full text (the push trims finished tasks to a

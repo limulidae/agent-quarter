@@ -297,7 +297,7 @@ test('#56 old setup-model exports remap to the connected service brain (or mock)
 });
 
 test('#57 wizard sign text sits on the sign pill and truncates long names', () => {
-  const app = readFileSync('src/App.tsx', 'utf8');
+  const app = readFileSync('src/Wizard.tsx', 'utf8'); // round 14: wizard illustration moved
   assert.ok(!app.includes('y="164"'), 'company name no longer rendered on the pale ground');
   assert.match(app, /dominantBaseline="central"/);
   assert.match(app, /signNameRaw\.length > 14/);

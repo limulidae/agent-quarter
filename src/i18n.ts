@@ -366,6 +366,10 @@ const en = {
     'Showing recent tasks first. Older ones are kept on this computer — search, or use Show more in a column, to reach them.',
   taskSearchNote: (shown: number, total: number) =>
     `Showing the newest ${shown} of ${total} matches — narrow the search to find a specific one.`,
+  downloadHistoryCsv: 'Download history (Excel)',
+  downloadHistoryJson: 'Download history (JSON)',
+  downloadHistoryHint:
+    'Every task ever given — including old archived ones — with its prompt, draft and result, as one file.',
   emptyTasksTitle: 'No tasks yet',
   emptyTasksBody: 'Give your team their first job and watch them work in the office.',
   taskDetail: 'Task detail',
@@ -865,6 +869,9 @@ const zh: Messages = {
   olderTasksNote: '先顯示最近的任務。舊任務都還在這台電腦上——用搜尋，或按欄位裡的「顯示更多」就能找到。',
   taskSearchNote: (shown: number, total: number) =>
     `顯示最新 ${shown} 筆，共 ${total} 筆符合——把搜尋寫得更精確一點比較好找。`,
+  downloadHistoryCsv: '下載歷史（Excel）',
+  downloadHistoryJson: '下載歷史（JSON）',
+  downloadHistoryHint: '所有派過的任務——包含很久以前封存的——連同指令、草稿和結果，下載成一個檔案。',
   emptyTasksTitle: '還沒有任務',
   emptyTasksBody: '派第一件工給團隊，在辦公室看他們工作。',
   taskDetail: '任務詳情',

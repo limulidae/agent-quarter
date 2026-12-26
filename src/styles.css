@@ -3767,3 +3767,75 @@ html[data-theme='dark'] .office-loading {
     min-height: 380px;
   }
 }
+
+/* Round 14 screenshot pass: empty pages (tasks/approvals/routines)
+   ended mid-screen with a large blank band below the glass panel.
+   The panel now fills the window height so the page reads as one
+   surface; content still starts at the top. */
+.panel {
+  min-height: calc(100dvh - 196px);
+  align-content: start;
+}
+@media (max-width: 760px) {
+  .panel {
+    min-height: calc(100dvh - 240px);
+  }
+}
+/* Drilled org chart at the readable 75% floor clips edge cards with
+   no hint that more team sits off-screen. Soft edge fades say
+   "drag — there is more" without shrinking text below readable. */
+.org-viewport::before,
+.org-viewport::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+  z-index: 3;
+  pointer-events: none;
+}
+.org-viewport::before {
+  left: 0;
+  background: linear-gradient(90deg, rgba(251, 250, 246, 0.92), rgba(251, 250, 246, 0));
+}
+.org-viewport::after {
+  right: 0;
+  background: linear-gradient(270deg, rgba(251, 250, 246, 0.92), rgba(251, 250, 246, 0));
+}
+html[data-theme='dark'] .org-viewport::before {
+  background: linear-gradient(90deg, rgba(20, 28, 19, 0.92), rgba(20, 28, 19, 0));
+}
+html[data-theme='dark'] .org-viewport::after {
+  background: linear-gradient(270deg, rgba(20, 28, 19, 0.92), rgba(20, 28, 19, 0));
+}
+
+/* Round 14: popular-service suggestions were a narrow centered
+   column under a lone Demo card, leaving most of the AI-service
+   page empty. Two columns on desktop fill the surface. */
+.svc-suggestions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  max-width: 980px;
+}
+@media (max-width: 760px) {
+  .svc-suggestions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Theme studio on phones: 3 preset cards with 22px swatches are
+     wider than the drawer, clipping the third card; swatch rows
+     overflowed the right edge too. */
+  .preset-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .preset-swatches i {
+    width: 18px;
+    height: 18px;
+  }
+  .theme-row > span:first-child {
+    white-space: normal;
+    min-width: 0;
+  }
+  .theme-row .swatches,
+  .theme-row .segmented {
+    max-width: 62%;
+  }
+}
