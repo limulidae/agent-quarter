@@ -1335,6 +1335,7 @@ export function applyPlan(
   selected: number[] | undefined,
   backup: (label: string) => string,
   runTaskOps: (result: SimResult) => string[],
+  knownModels?: (brainId: string) => string[] | null,
 ):
   | { ok: true; applied: number; backupFile: string; taskNotes: string[] }
   | { error: string; stale?: boolean; preview?: PreviewOp[] } {
@@ -1345,7 +1346,10 @@ export function applyPlan(
         'The company changed since this preview was made, so the plan no longer matches. Nothing was applied — ask again and approve the fresh preview.',
     };
   }
-  const simulated = simulatePlan(store.state, plan.ops, selected);
+  // Re-simulate with the same model catalog the preview used
+  // (round 24): without it, a refreshed preview returned from here
+  // silently dropped the model-missing warning the boss first saw.
+  const simulated = simulatePlan(store.state, plan.ops, selected, knownModels);
   if ('error' in simulated) return { error: simulated.error };
   const { result } = simulated;
   // #100: tasks are excluded from the fingerprint (#87), so work that

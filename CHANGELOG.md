@@ -83,6 +83,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Large task history no longer slows the office down**: the
+  archive is summarized through a small sidecar index instead of
+  being re-read on every update, finished-task retention is
+  byte-aware (older finished tasks move to the archive sooner,
+  still searchable and exportable — nothing is deleted), and
+  history search returns previews instead of full texts. Restoring
+  a company backup while work is in progress is now refused with a
+  plain explanation instead of washing running employees back to
+  idle or swapping the brain under an approved draft. The AI
+  architect's refreshed preview keeps its missing-model warning.
+  Demo-only AI services page, service picker scroll hint, and org
+  chart height polished.
+
 - **Issues #98–#108**: start files quote the token path so a folder
   name with a space no longer opens the page signed out (#98);
   "Show more" stays while loaded older tasks are still hidden

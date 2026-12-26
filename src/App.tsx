@@ -1820,6 +1820,10 @@ function OrgChart({
       <div
         ref={viewportRef}
         className="org-viewport"
+        // Hug the framed tree (round 24): a fixed 72dvh canvas left a
+        // large empty band above a three-level chart. Zoom/pan still
+        // work inside; the cap keeps tall trees scrollable by pan.
+        style={{ height: `min(72dvh, ${Math.round(height * 0.9) + 48}px)` }}
         onPointerDown={(e) => {
           dragRef.current = {
             startX: e.clientX,

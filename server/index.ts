@@ -1143,27 +1143,35 @@ app.post('/api/architect/apply', async (req, reply) => {
       error: 'That preview is no longer available (the app may have restarted). Ask again for a fresh plan.',
     });
   }
-  const result = applyPlan(store, config.dataDir, plan, selected, architectBackup, (sim) => {
-    const notes: string[] = [];
-    for (const taskId of sim.cancels) {
-      try {
-        cancelTask(store, taskId);
-        notes.push('cancelled');
-      } catch (err) {
-        notes.push(`cancel failed: ${err instanceof Error ? err.message : String(err)}`);
+  const result = applyPlan(
+    store,
+    config.dataDir,
+    plan,
+    selected,
+    architectBackup,
+    (sim) => {
+      const notes: string[] = [];
+      for (const taskId of sim.cancels) {
+        try {
+          cancelTask(store, taskId);
+          notes.push('cancelled');
+        } catch (err) {
+          notes.push(`cancel failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-    }
-    for (const dispatch of sim.dispatches) {
-      try {
-        createTask(store, config, { ...dispatch, source: 'manual' });
-        notes.push('dispatched');
-      } catch (err) {
-        notes.push(`dispatch failed: ${err instanceof Error ? err.message : String(err)}`);
+      for (const dispatch of sim.dispatches) {
+        try {
+          createTask(store, config, { ...dispatch, source: 'manual' });
+          notes.push('dispatched');
+        } catch (err) {
+          notes.push(`dispatch failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
       }
-    }
-    if (notes.length) store.save();
-    return notes;
-  }, (brainId) => knownModelsForBrain(config, brainId));
+      if (notes.length) store.save();
+      return notes;
+    },
+    (brainId) => knownModelsForBrain(config, brainId),
+  );
   if ('error' in result)
     return reply
       .code(result.stale ? 409 : 400)

@@ -754,7 +754,7 @@ export function SubscriptionsPanel({
   );
   const closePicker = useCallback(() => setPickerOpen(false), []);
   return (
-    <section className="subs-panel">
+    <section className={`subs-panel${anyJoined && joinedCount === 0 ? ' svc-demo-only' : ''}`}>
       <div className="panel-head">
         <div>
           <h2>{anyJoined ? t.svcJoinedTitle : t.subsTitle}</h2>

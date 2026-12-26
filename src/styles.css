@@ -5008,3 +5008,33 @@ html[data-theme='dark'] {
     padding: 5px 6px;
   }
 }
+
+/* Round 24: demo-only AI-service page composition. One narrow Demo
+   card pinned left over a blank middle, with the real-service
+   suggestions far below, read as an unfinished page. Center the
+   card, pull the suggestions up, and lay them two-across on wide
+   screens so the page reads as one composed invitation. */
+.svc-demo-only .svc-grid {
+  max-width: 560px;
+  margin-inline: auto;
+  grid-template-columns: 1fr;
+}
+.svc-demo-only .svc-empty {
+  padding-top: 18px;
+}
+@media (min-width: 900px) {
+  .svc-demo-only .svc-suggestions {
+    max-width: 920px;
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+/* Round 24: the service picker's scroll region ended mid-card with
+   the "Showing N of N" footer flush against the cut, hiding that
+   more services sit below. Fade the last rows as a scroll cue and
+   pad the end so the final card is fully clear when scrolled down. */
+.svc-rows {
+  padding-bottom: 30px;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent);
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent);
+}

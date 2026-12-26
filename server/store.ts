@@ -40,6 +40,47 @@ import { TERMINAL_STATUSES } from './publicState.js';
  */
 export const RETAIN_TERMINAL_TASKS = 500;
 const ARCHIVE_TRIGGER = RETAIN_TERMINAL_TASKS + 100;
+/**
+ * Byte bound beside the count bound (round 24): 500 finished tasks
+ * with long results measured ~20 MB of live state rewritten
+ * synchronously on every mutation (~200 ms per save), because
+ * retention counted tasks, not bytes. Keep roughly this much finished
+ * text live; older finished tasks move to the archive sooner. They
+ * stay searchable/exportable — nothing is deleted. A floor of newest
+ * tasks is always kept so a few huge results cannot empty the board.
+ */
+export const RETAIN_TERMINAL_BYTES = 8 * 1024 * 1024;
+const RETAIN_TERMINAL_MIN = 50;
+
+/** Cheap size estimate for a task: its text plus fixed overhead. */
+function taskTextBytes(task: Task): number {
+  let bytes =
+    512 +
+    task.title.length +
+    task.prompt.length +
+    (task.draft?.length ?? 0) +
+    (task.result?.length ?? 0) +
+    (task.error?.length ?? 0);
+  for (const message of task.thread ?? []) bytes += message.message.length + 128;
+  return bytes;
+}
+
+/**
+ * What every state broadcast needs from the archive: how many
+ * archived tasks exist and their status counts — NOT the tasks
+ * themselves. Parsing the whole archive for that (measured 116 MB /
+ * 20k tasks) made the first broadcast pay a full parse and kept every
+ * archived task resident forever. The summary is cached in memory
+ * and in a small sidecar index next to the archive, validated against
+ * the archive's size+mtime; the full archive is parsed only when
+ * someone actually searches, opens, or exports old work.
+ */
+export interface ArchivedSummary {
+  total: number;
+  counts: Record<string, number>;
+  /** Archived task id -> status, for de-duplicating against live tasks. */
+  entries: Map<string, string>;
+}
 
 /**
  * JSON file store under data/ (gitignored). The interface is deliberately small so it
@@ -48,7 +89,9 @@ const ARCHIVE_TRIGGER = RETAIN_TERMINAL_TASKS + 100;
 export class Store {
   private file: string;
   private archiveFile: string;
+  private archiveIndexFile: string;
   private archiveCache: { key: string; tasks: Task[] } | null = null;
+  private archiveSummaryCache: { key: string; summary: ArchivedSummary } | null = null;
   state: OfficeState;
   /** Called after every persisted mutation; index.ts broadcasts it over WebSocket. */
   onSave: (() => void) | null = null;
@@ -79,6 +122,7 @@ export class Store {
     }
     this.file = join(dataDir, 'state.json');
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
+    this.archiveIndexFile = join(dataDir, 'task-archive-index.json');
     const loaded = this.loadStateFile();
     if (loaded) {
       const themeQuarantined = quarantineCorruptTheme(loaded, dataDir);
@@ -286,8 +330,23 @@ export class Store {
       (task) =>
         terminal.has(task.status) && !pendingTaskIds.has(task.id) && !newestRoutineTaskIds.has(task.id),
     );
-    if (archivable.length <= ARCHIVE_TRIGGER) return;
-    const excess = archivable.slice(RETAIN_TERMINAL_TASKS);
+    const archivableBytes = archivable.reduce((sum, task) => sum + taskTextBytes(task), 0);
+    // Hysteresis on both bounds so archiving is not paid per mutation.
+    if (archivable.length <= ARCHIVE_TRIGGER && archivableBytes <= RETAIN_TERMINAL_BYTES * 1.25) return;
+    // Keep the newest tasks that fit BOTH bounds (tasks are stored
+    // newest first); always keep a floor of the newest so the board
+    // never empties just because results are long.
+    let keep = 0;
+    let keptBytes = 0;
+    for (const task of archivable) {
+      const bytes = taskTextBytes(task);
+      if (keep >= RETAIN_TERMINAL_TASKS) break;
+      if (keep >= RETAIN_TERMINAL_MIN && keptBytes + bytes > RETAIN_TERMINAL_BYTES) break;
+      keep += 1;
+      keptBytes += bytes;
+    }
+    const excess = archivable.slice(keep);
+    if (excess.length === 0) return;
     const excessIds = new Set(excess.map((task) => task.id));
     const lines = excess
       .map((task) =>
@@ -303,10 +362,10 @@ export class Store {
     // this batch's first task on that broken line, where the reader
     // skips it — and the task was already out of the live list.
     // Terminate the torn line first so every new task starts clean.
-    appendFileSync(this.archiveFile, `${archiveNeedsNewline(this.archiveFile) ? '\n' : ''}${lines}\n`, {
-      mode: 0o600,
-    });
+    const payload = `${archiveNeedsNewline(this.archiveFile) ? '\n' : ''}${lines}\n`;
+    appendFileSync(this.archiveFile, payload, { mode: 0o600 });
     this.archiveCache = null;
+    this.noteArchivedInSummary(excess, Buffer.byteLength(payload));
     this.state.tasks = this.state.tasks.filter((task) => !excessIds.has(task.id));
     this.state.approvals = this.state.approvals.filter((a) => !excessIds.has(a.taskId));
     this.audit(
@@ -337,7 +396,152 @@ export class Store {
     }
     const tasks = [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     this.archiveCache = { key, tasks };
+    // The full parse just proved the summary too; cache + index it so
+    // broadcasts never need to parse the archive again.
+    this.rememberSummary(key, new Map(tasks.map((task) => [task.id, task.status])));
     return tasks;
+  }
+
+  /**
+   * Archive totals for state broadcasts, without parsing (or keeping)
+   * the archived tasks. Served from memory, then the sidecar index,
+   * and only rebuilt by scanning the archive when both are stale
+   * (first run with a pre-index archive, or the file changed outside
+   * this process). The scan keeps only id->status, never task text.
+   */
+  archivedSummary(): ArchivedSummary {
+    if (!existsSync(this.archiveFile)) return { total: 0, counts: {}, entries: new Map() };
+    const stat = statSync(this.archiveFile);
+    const key = `${stat.mtimeMs}:${stat.size}`;
+    if (this.archiveSummaryCache?.key === key) return this.archiveSummaryCache.summary;
+    const indexed = this.readArchiveIndex(key);
+    if (indexed) {
+      this.archiveSummaryCache = { key, summary: indexed };
+      return indexed;
+    }
+    const entries = new Map<string, string>();
+    for (const line of readFileSync(this.archiveFile, 'utf8').split('\n')) {
+      if (!line.trim()) continue;
+      try {
+        const parsed = JSON.parse(line) as { task?: Task };
+        if (isFutureArchiveRecord(parsed)) continue;
+        if (parsed.task?.id) entries.set(parsed.task.id, parsed.task.status);
+      } catch {
+        /* a torn last line from a crash is skipped, not fatal */
+      }
+    }
+    return this.rememberSummary(key, entries);
+  }
+
+  private rememberSummary(key: string, entries: Map<string, string>): ArchivedSummary {
+    const counts: Record<string, number> = {};
+    for (const status of entries.values()) counts[status] = (counts[status] ?? 0) + 1;
+    const summary: ArchivedSummary = { total: entries.size, counts, entries };
+    this.archiveSummaryCache = { key, summary };
+    // Best-effort sidecar: a failed index write only costs one
+    // rebuild scan next start; it must never fail a save.
+    try {
+      const [mtimeMs, size] = key.split(':').map(Number);
+      const tmp = `${this.archiveIndexFile}.tmp`;
+      writeFileSync(
+        tmp,
+        JSON.stringify({ version: 1, archiveSize: size, archiveMtimeMs: mtimeMs, entries: [...entries] }),
+        { mode: 0o600 },
+      );
+      renameSync(tmp, this.archiveIndexFile);
+    } catch {
+      /* index is a cache, not the record */
+    }
+    return summary;
+  }
+
+  private readArchiveIndex(key: string): ArchivedSummary | null {
+    try {
+      const parsed = JSON.parse(readFileSync(this.archiveIndexFile, 'utf8')) as {
+        version?: unknown;
+        archiveSize?: unknown;
+        archiveMtimeMs?: unknown;
+        entries?: unknown;
+      };
+      const [mtimeMs, size] = key.split(':').map(Number);
+      if (
+        parsed.version !== 1 ||
+        parsed.archiveSize !== size ||
+        parsed.archiveMtimeMs !== mtimeMs ||
+        !Array.isArray(parsed.entries)
+      ) {
+        return null;
+      }
+      const entries = new Map<string, string>();
+      for (const entry of parsed.entries) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') {
+          return null;
+        }
+        entries.set(entry[0], entry[1]);
+      }
+      const counts: Record<string, number> = {};
+      for (const status of entries.values()) counts[status] = (counts[status] ?? 0) + 1;
+      return { total: entries.size, counts, entries };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Fold a just-appended batch into the summary/index so the next
+   * broadcast stays cheap. If no valid summary is at hand, leave the
+   * stale index in place — its size/mtime no longer match, so the
+   * next archivedSummary() rebuilds it honestly.
+   */
+  private noteArchivedInSummary(excess: Task[], appendedBytes: number): void {
+    try {
+      const stat = statSync(this.archiveFile);
+      const key = `${stat.mtimeMs}:${stat.size}`;
+      const cached = this.archiveSummaryCache;
+      const current =
+        cached && Number(cached.key.split(':')[1]) === stat.size - appendedBytes
+          ? cached.summary
+          : this.readArchiveIndexForAppend(stat.size - appendedBytes);
+      if (!current) {
+        this.archiveSummaryCache = null;
+        return;
+      }
+      const entries = new Map(current.entries);
+      for (const task of excess) entries.set(task.id, task.status);
+      this.rememberSummary(key, entries);
+    } catch {
+      this.archiveSummaryCache = null;
+    }
+  }
+
+  /**
+   * The pre-append index, trusted as a base to extend only when it
+   * describes exactly the archive as it was before this append
+   * (same byte size); anything else rebuilds from a scan instead.
+   */
+  private readArchiveIndexForAppend(preAppendSize: number): ArchivedSummary | null {
+    try {
+      const parsed = JSON.parse(readFileSync(this.archiveIndexFile, 'utf8')) as {
+        version?: unknown;
+        archiveSize?: unknown;
+        entries?: unknown;
+      };
+      if (parsed.version !== 1 || parsed.archiveSize !== preAppendSize || !Array.isArray(parsed.entries)) {
+        return null;
+      }
+      const entries = new Map<string, string>();
+      for (const entry of parsed.entries) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') {
+          return null;
+        }
+        entries.set(entry[0], entry[1]);
+      }
+      const counts: Record<string, number> = {};
+      for (const status of entries.values()) counts[status] = (counts[status] ?? 0) + 1;
+      return { total: entries.size, counts, entries };
+    } catch {
+      return null;
+    }
   }
 
   audit(action: string, detail: string): void {

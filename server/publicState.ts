@@ -72,7 +72,17 @@ export function taskCounts(tasks: Task[]): Record<string, number> {
   return counts;
 }
 
-export function publicState(state: OfficeState, archived: Task[] = []): OfficeState {
+/**
+ * Archive totals without the archived tasks (see Store.archivedSummary):
+ * broadcasts need counts, not a full archive parse on first push.
+ */
+export interface ArchivedTotals {
+  total: number;
+  counts: Record<string, number>;
+  entries: Map<string, string>;
+}
+
+export function publicState(state: OfficeState, archived: Task[] | ArchivedTotals = []): OfficeState {
   const pendingApprovalTaskIds = new Set(
     state.approvals.filter((a) => a.status === 'pending').map((a) => a.taskId),
   );
@@ -106,12 +116,29 @@ export function publicState(state: OfficeState, archived: Task[] = []): OfficeSt
   // Archived tasks that are also still live (crash between archive
   // write and live trim) must count once, not twice.
   const liveIds = new Set(state.tasks.map((t) => t.id));
-  const archivedOnly = archived.some((t) => liveIds.has(t.id))
-    ? archived.filter((t) => !liveIds.has(t.id))
-    : archived;
   const counts = taskCounts(state.tasks);
-  for (const [status, n] of Object.entries(archivedCounts(archivedOnly))) {
-    counts[status] = (counts[status] ?? 0) + n;
+  let archivedOnlyTotal: number;
+  if (Array.isArray(archived)) {
+    const archivedOnly = archived.some((t) => liveIds.has(t.id))
+      ? archived.filter((t) => !liveIds.has(t.id))
+      : archived;
+    archivedOnlyTotal = archivedOnly.length;
+    for (const [status, n] of Object.entries(archivedCounts(archivedOnly))) {
+      counts[status] = (counts[status] ?? 0) + n;
+    }
+  } else {
+    archivedOnlyTotal = archived.total;
+    for (const [status, n] of Object.entries(archived.counts)) {
+      counts[status] = (counts[status] ?? 0) + n;
+    }
+    for (const id of liveIds) {
+      const status = archived.entries.get(id);
+      if (status !== undefined) {
+        archivedOnlyTotal -= 1;
+        counts[status] -= 1;
+        if (counts[status] <= 0) delete counts[status];
+      }
+    }
   }
   return {
     ...state,
@@ -119,7 +146,7 @@ export function publicState(state: OfficeState, archived: Task[] = []): OfficeSt
     approvals,
     audit: state.audit.slice(0, HISTORY_AUDIT_KEPT),
     history: {
-      tasksTotal: state.tasks.length + archivedOnly.length,
+      tasksTotal: state.tasks.length + archivedOnlyTotal,
       taskCounts: counts,
       approvalsTotal: state.approvals.length,
       auditTotal: state.audit.length,
@@ -182,7 +209,13 @@ export function queryTasks(state: OfficeState, query: TaskQuery, archived: Task[
     ? Math.min(100, Math.max(1, Math.floor(query.limit as number)))
     : 30;
   return {
-    tasks: matched.slice(offset, offset + limit),
+    // Preview-truncate finished tasks like the state push (round 24):
+    // a page of 100 long results measured megabytes untruncated, and
+    // the detail drawer already refetches full text by id when it
+    // sees historyTruncated. Active work is never trimmed.
+    tasks: matched
+      .slice(offset, offset + limit)
+      .map((task) => (TERMINAL.has(task.status) ? previewTask(task) : task)),
     total: matched.length,
     counts: taskCounts(matched),
   };
