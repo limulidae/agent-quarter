@@ -336,6 +336,7 @@ npm run build
 - 員工常駐 session 與跨部門交接（任務自動轉派）
 - 預算/額度追蹤、部門政策編輯 UI（runtime 允許清單）
 - 桌面 App 打包（免裝 Node）
+- 雲端辦公室借用本機訂閱：**quarterd** host agent 像 cloudflared 主動往外連（基礎已完成、本機測試通過；雲端尚未上線，見 [docs/cloud-quarterd.md](docs/cloud-quarterd.md)）
 
 ## License
 
