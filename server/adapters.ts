@@ -68,38 +68,73 @@ export function buildCommand(
  * execute-phase CLI that ignored SIGTERM is still acting.
  */
 export function killProcessTree(child: ChildProcess): Promise<void> {
-  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
-  const exited = new Promise<void>((resolvePromise) => {
-    child.once('close', () => resolvePromise());
-    child.once('error', () => resolvePromise());
-  });
+  if (!child.pid) return Promise.resolve();
+  const pid = child.pid;
   if (process.platform === 'win32') {
-    const killer = nodeSpawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    // Windows has no process groups to signal after the fact: once the
+    // main program has ended its tree can no longer be found, so a
+    // helper may still be running there (the timeout message says so).
+    if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    const exited = new Promise<void>((resolvePromise) => {
+      child.once('close', () => resolvePromise());
+      child.once('error', () => resolvePromise());
+    });
+    const killer = nodeSpawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore' });
     killer.on('error', () => undefined);
-  } else {
-    // Child was spawned detached, so it leads its own process group.
+    return Promise.race([exited, new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 4500))]);
+  }
+  // POSIX: the child was spawned detached, so it leads its own process
+  // group. Do NOT early-return when the main program has exited (#88):
+  // a helper it started can still be alive (that is often why 'close'
+  // has not fired and the timeout hit) and must be stopped too, or an
+  // approved outward action can land after "was stopped" was reported.
+  const groupAlive = (): boolean => {
     try {
-      process.kill(-child.pid, 'SIGTERM');
+      process.kill(-pid, 0);
+      return true;
+    } catch (err) {
+      // ESRCH: group gone. EPERM: exists but not ours to signal.
+      return (err as NodeJS.ErrnoException).code === 'EPERM';
+    }
+  };
+  const signalGroup = (signal: NodeJS.Signals): void => {
+    try {
+      process.kill(-pid, signal);
     } catch {
       try {
-        child.kill('SIGTERM');
+        child.kill(signal);
       } catch {
         /* already gone */
       }
     }
-    const pid = child.pid;
-    setTimeout(() => {
-      try {
-        process.kill(-pid, 'SIGKILL');
-      } catch {
-        /* already gone */
+  };
+  signalGroup('SIGTERM');
+  return new Promise<void>((resolvePromise) => {
+    const startedAt = Date.now();
+    let killSent = false;
+    const poll = (): void => {
+      // Done only when the whole group is gone AND the main program
+      // has exited (a non-group-leader child probes as ESRCH while
+      // still alive; its own exit is then the signal).
+      if (!groupAlive() && (child.exitCode !== null || child.signalCode !== null)) {
+        resolvePromise();
+        return;
       }
-    }, 3000).unref();
-  }
-  return Promise.race([
-    exited,
-    new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 4500).unref()),
-  ]);
+      const elapsed = Date.now() - startedAt;
+      if (!killSent && elapsed >= 3000) {
+        killSent = true;
+        signalGroup('SIGKILL');
+      }
+      if (elapsed >= 4500) {
+        // Hard cap (~4.5s as before): SIGKILL was sent; a process in
+        // uninterruptible sleep cannot be waited on forever.
+        resolvePromise();
+        return;
+      }
+      setTimeout(poll, 50);
+    };
+    poll();
+  });
 }
 
 const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|_DSN$|DATABASE_URL|REDIS_URL)/i;
@@ -139,6 +174,56 @@ export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEn
     if (!key.startsWith('AQ_') && !LOADER_ENV_NAME.test(key)) env[key] = value;
   }
   return { ...env, CI: 'true', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
+}
+
+/**
+ * Sign-in variables each known CLI commonly relies on (#80). childEnv
+ * strips them from the ambient environment on purpose, but then a CLI
+ * that worked in the user's terminal fails here with its own "not
+ * signed in" and no hint why. Names only — values are never read into
+ * a message. GH_TOKEN/SSH_AUTH_SOCK ride along for every CLI: agents
+ * shell out to git/gh inside tasks.
+ */
+const KNOWN_SIGNIN_ENV: Record<string, string[]> = {
+  claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
+  'cursor-agent': ['CURSOR_API_KEY'],
+  cursor: ['CURSOR_API_KEY'],
+  gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GOOGLE_APPLICATION_CREDENTIALS'],
+  agy: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  opencode: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL'],
+  codex: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
+};
+const ALWAYS_KNOWN_SIGNIN_ENV = ['GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK'];
+
+/** Known sign-in vars present in this process but stripped for the child. */
+export function strippedSigninEnvVars(command: string, templateEnv?: Record<string, string>): string[] {
+  const base =
+    command
+      .split(/[\\/]/)
+      .pop()
+      ?.replace(/\.(cmd|bat|exe)$/i, '') ?? command;
+  const known = [...(KNOWN_SIGNIN_ENV[base] ?? []), ...ALWAYS_KNOWN_SIGNIN_ENV];
+  return [...new Set(known)].filter(
+    (name) =>
+      process.env[name] !== undefined &&
+      process.env[name] !== '' &&
+      !(name in (templateEnv ?? {})) &&
+      (SECRET_ENV_NAME.test(name) || REDIRECT_ENV_NAME.test(name)),
+  );
+}
+
+/** Honest suffix for a CLI failure when sign-in vars were stripped (#80). */
+export function strippedEnvNote(command: string, templateEnv?: Record<string, string>): string {
+  const stripped = strippedSigninEnvVars(command, templateEnv);
+  if (stripped.length === 0) return '';
+  return (
+    ` Note: ${stripped.join(', ')} ${stripped.length === 1 ? 'is' : 'are'} set on this computer, ` +
+    `but Agent Quarter does not pass secret-looking variables to AI programs, so ` +
+    `${friendlyCliName(command)} did not receive ${stripped.length === 1 ? 'it' : 'them'}. ` +
+    `If it signs in that way, name the variable under adapters.<runtime>.env in ` +
+    `config.local.json (that hands that one variable to that one program), or sign the ` +
+    `program in with its own login.`
+  );
 }
 
 /** Every CLI child currently running, so shutdown can stop them all. */
@@ -231,7 +316,13 @@ export function runCli(
         finish({
           ok: false,
           output: stdout.trim(),
-          error: `${friendlyCliName(command)} took too long (over ${Math.max(1, Math.round(timeoutMs / 60_000))} min) and was stopped. Try again, or give this employee a different brain in Organization.`,
+          error:
+            `${friendlyCliName(command)} took too long (over ${Math.max(1, Math.round(timeoutMs / 60_000))} min) and was stopped` +
+            // #88: on Windows a helper of an already-exited main program
+            // cannot be found and killed; do not claim otherwise.
+            `${process.platform === 'win32' ? ' (on Windows, helper programs it started may still be running)' : ''}. ` +
+            `Try again, or give this employee a different brain in Organization.` +
+            strippedEnvNote(command, template.env),
         });
       });
     }, timeoutMs);
@@ -264,17 +355,57 @@ export function runCli(
         finish({
           ok: false,
           output: '',
-          error: `${friendlyCliName(command)} finished without giving an answer, so this task was not marked done. Try again, or give this employee a different brain.`,
+          error:
+            `${friendlyCliName(command)} finished without giving an answer, so this task was not marked done. Try again, or give this employee a different brain.` +
+            strippedEnvNote(command, template.env),
         });
       } else {
         finish({
           ok: false,
           output: stdout.trim(),
-          error: `${friendlyCliName(command)} stopped with an error (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : ''}`,
+          error:
+            `${friendlyCliName(command)} stopped with an error (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : ''}` +
+            strippedEnvNote(command, template.env),
         });
       }
     });
   });
+}
+
+function normalizeEndpoint(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  try {
+    const url = new URL(trimmed);
+    return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return trimmed.toLowerCase();
+  }
+}
+
+/**
+ * #93: a connected service's saved address wins over the catalog
+ * entry's endpoint (so an edited/imported row cannot redirect the
+ * saved key). But then editing the entry's address is silently
+ * ignored — worst case the entry is pointed at the user's own machine
+ * and ticked internal while work still goes to the outside provider.
+ * When the two addresses differ, refuse with directions instead of
+ * running anywhere. Returns an error message or null.
+ */
+export function serviceEndpointMismatch(config: AppConfig, model: ModelConfig): string | null {
+  const isSetupModel = model.apiKeyEnv === SETUP_API_KEY_ENV;
+  const serviceId = serviceIdFromSentinel(model.apiKeyEnv);
+  if (!isSetupModel && !serviceId) return null;
+  const saved = isSetupModel ? config.setup?.baseUrl : config.services?.[serviceId!]?.baseUrl;
+  const catalog = model.endpoint?.trim();
+  if (!saved?.trim() || !catalog) return null;
+  if (normalizeEndpoint(saved) === normalizeEndpoint(catalog)) return null;
+  return (
+    `Model "${model.name}" was not run: its catalog address (${catalog}) differs from the ` +
+    `address saved for its connected AI service (${saved}), and the saved address is the one ` +
+    `that would actually receive the work${model.internal ? ' — so its internal mark cannot be trusted' : ''}. ` +
+    `Change the address on the AI service page (reconnect the service), or set the catalog ` +
+    `entry's address back to the saved one. Nothing was sent.`
+  );
 }
 
 async function runOpenAiCompatible(
@@ -282,6 +413,8 @@ async function runOpenAiCompatible(
   model: ModelConfig,
   prompt: string,
 ): Promise<RunResult> {
+  const mismatch = serviceEndpointMismatch(config, model);
+  if (mismatch) return { ok: false, output: '', error: mismatch };
   // The setup-wizard model resolves endpoint/model/key from config.local.json
   // (key only ever lives there); catalog values win when present.
   const isSetupModel = model.apiKeyEnv === SETUP_API_KEY_ENV;

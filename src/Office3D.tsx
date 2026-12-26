@@ -19,6 +19,77 @@ const STATUS_COLOR: Record<Employee['status'], string> = {
 };
 
 const FLOOR_HEIGHT = 4.55;
+
+/* ------------------------------------------------------------------ */
+/* Shell geometry that must fit the building (#90), as pure numbers    */
+/* so tests can check every floor count and shell scale.               */
+/* ------------------------------------------------------------------ */
+
+/** Roof height for a building of `floors` floors (ground slab top = 0). */
+export function buildingHeightForFloors(floors: number): number {
+  return (Math.max(1, floors) - 1) * FLOOR_HEIGHT + 3.62;
+}
+
+/**
+ * Planet base: a flattened ellipsoid (radius 11.6·scale, squashed to
+ * 0.36 vertically and 0.72 in depth, centred at z=0.4). Its centre
+ * must drop with scale so the top stays just under the ground slab
+ * (bottom at y=-0.3) for every scale — a fixed centre put the solid
+ * surface 0.63 above the ground floor, 1.25 at scale 1.15, covering
+ * desks, chairs, and people in the middle of the office.
+ */
+export const PLANET_RADIUS = 11.6;
+export const PLANET_SQUASH_Y = 0.36;
+export const PLANET_SQUASH_Z = 0.72;
+export const PLANET_TOP_Y = -0.35;
+export function planetCenterY(scale: number): number {
+  return PLANET_TOP_Y - PLANET_RADIUS * scale * PLANET_SQUASH_Y;
+}
+/** Height of the planet surface above a point, for sitting continents/craters on it. */
+export function planetSurfaceY(scale: number, x: number, z: number): number {
+  const rx = PLANET_RADIUS * scale;
+  const ry = PLANET_RADIUS * scale * PLANET_SQUASH_Y;
+  const rz = PLANET_RADIUS * scale * PLANET_SQUASH_Z;
+  const q = (x / rx) ** 2 + ((z - 0.4) / rz) ** 2;
+  return planetCenterY(scale) + ry * Math.sqrt(Math.max(0, 1 - q));
+}
+
+/**
+ * Glass dome over the whole building. A single ellipsoid cannot do
+ * this: at the old radii the top-floor corners (±8.25, ±5.2) fall
+ * outside the ellipse at small scales, and its height
+ * (0.62·height + 2.6) left every floor above the first sticking out
+ * through the glass. So the dome is a glass wall that rises past
+ * the roof — radii always wide enough to contain the corners, wall
+ * top following the building height — with a domed cap and the
+ * golden ball on top of that.
+ */
+export interface DomeGeometry {
+  radiusX: number;
+  radiusZ: number;
+  baseY: number;
+  wallTopY: number;
+  capHeight: number;
+  topY: number;
+  /** (cornerX/radiusX)² + (cornerZ/radiusZ)²; must stay below 1. */
+  cornerQ: number;
+}
+export function domeGeometry(buildingHeight: number, scale: number): DomeGeometry {
+  const radiusX = Math.max(10.4 * scale, 11.2);
+  const radiusZ = Math.max(7.6 * scale, 8.2);
+  const baseY = -0.3;
+  const wallTopY = buildingHeight + 0.3;
+  const capHeight = 2.4 * scale;
+  return {
+    radiusX,
+    radiusZ,
+    baseY,
+    wallTopY,
+    capHeight,
+    topY: wallTopY + capHeight,
+    cornerQ: (8.25 / radiusX) ** 2 + (5.2 / radiusZ) ** 2,
+  };
+}
 const SKIN_TONES = ['#f2c9a4', '#e8b48c', '#d99e73', '#b97a56', '#8c5a3c', '#f6d7b8'];
 const HAIR_COLORS = [
   '#2e2622',
@@ -2513,9 +2584,13 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     if (SHAPE.base === 'planet') {
       // Flattened planet surface the office sits on, with continent
       // blobs and craters; a small moon hangs off the back corner.
-      const planet = sphere(11.6 * shellScale, SHAPE.baseColor, 0, -3.55, 0.4, {
-        sy: 0.36,
-        sz: 0.72,
+      // The centre follows the scale (#90) so the surface top stays
+      // just under the ground slab instead of cutting through the
+      // ground floor; continents and craters sit on the computed
+      // surface so they neither float nor sink when it moves.
+      const planet = sphere(PLANET_RADIUS * shellScale, SHAPE.baseColor, 0, planetCenterY(shellScale), 0.4, {
+        sy: PLANET_SQUASH_Y,
+        sz: PLANET_SQUASH_Z,
         roughness: 0.95,
       });
       plinth.add(planet);
@@ -2528,7 +2603,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         [2.8, 6.6, 0.95],
       ] as [number, number, number][]) {
         plinth.add(
-          sphere(cr, continent, cx, -0.38 - Math.abs(cx) * 0.045, cz, {
+          sphere(cr, continent, cx, planetSurfaceY(shellScale, cx, cz) - cr * 0.22 * 0.45, cz, {
             sy: 0.22,
             cast: false,
             roughness: 1,
@@ -2541,10 +2616,19 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         [9.4, 2.4, 0.5],
       ] as [number, number, number][]) {
         plinth.add(
-          cylinder(cr, cr * 0.8, 0.1, mixColor(SHAPE.baseColor, '#4a4a55', 0.4), cx, -0.55, cz, {
-            cast: false,
-            roughness: 1,
-          }),
+          cylinder(
+            cr,
+            cr * 0.8,
+            0.1,
+            mixColor(SHAPE.baseColor, '#4a4a55', 0.4),
+            cx,
+            planetSurfaceY(shellScale, cx, cz) + 0.02,
+            cz,
+            {
+              cast: false,
+              roughness: 1,
+            },
+          ),
         );
       }
       const moon = sphere(0.85, '#e8e4d8', -10.6, buildingHeight + 1.9, -7.5, {
@@ -2948,42 +3032,65 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       }
       /* Roof form blocks */
       if (SHAPE.roof === 'dome') {
-        // Glass dome over the whole building; transparent + no depth
-        // write so employees and nameplates stay perfectly readable.
-        const dome = new THREE.Mesh(
-          sharedGeo('glass-dome', () => new THREE.SphereGeometry(1, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2)),
-          new THREE.MeshStandardMaterial({
-            color: SHAPE.roofColor,
-            transparent: true,
-            opacity: 0.22,
-            roughness: 0.08,
-            metalness: 0.1,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          }),
+        // Glass dome over the whole building (#90): a glass wall
+        // rising past the roof plus a domed cap, sized by
+        // domeGeometry so every floor — corners included — stays
+        // inside at any floor count or shell scale. Transparent +
+        // no depth write so employees and nameplates stay readable.
+        const domeGeo = domeGeometry(buildingHeight, shellScale);
+        const glass = new THREE.MeshStandardMaterial({
+          color: SHAPE.roofColor,
+          transparent: true,
+          opacity: 0.22,
+          roughness: 0.08,
+          metalness: 0.1,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+        });
+        const wallHeight = domeGeo.wallTopY - domeGeo.baseY;
+        const wall = new THREE.Mesh(
+          sharedGeo('glass-dome-wall', () => new THREE.CylinderGeometry(1, 1, 1, 36, 1, true)),
+          glass,
         );
-        dome.scale.set(10.4 * shellScale, buildingHeight * 0.62 + 2.6, 7.6 * shellScale);
-        dome.position.set(0, -0.3, 0);
-        dome.renderOrder = 7;
-        world.add(dome);
-        for (let i = 0; i < 6; i++) {
-          const angle = (i / 6) * Math.PI * 2;
-          const rib = box(
-            0.09,
-            buildingHeight * 0.62 + 2.2,
-            0.09,
-            mixColor(SHAPE.roofColor, '#ffffff', 0.35),
-            Math.cos(angle) * 9.6 * shellScale,
-            (buildingHeight * 0.62 + 2.2) / 2 - 0.3,
-            Math.sin(angle) * 7.0 * shellScale,
-            { cast: false, opacity: 0.85 },
+        wall.scale.set(domeGeo.radiusX, wallHeight, domeGeo.radiusZ);
+        wall.position.set(0, domeGeo.baseY + wallHeight / 2, 0);
+        wall.renderOrder = 7;
+        world.add(wall);
+        const cap = new THREE.Mesh(
+          sharedGeo('glass-dome', () => new THREE.SphereGeometry(1, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2)),
+          glass,
+        );
+        cap.scale.set(domeGeo.radiusX, domeGeo.capHeight, domeGeo.radiusZ);
+        cap.position.set(0, domeGeo.wallTopY, 0);
+        cap.renderOrder = 7;
+        world.add(cap);
+        // Rim where wall meets cap, and vertical ribs up the wall.
+        const rim = new THREE.Mesh(
+          sharedGeo('glass-dome-rim', () => new THREE.TorusGeometry(1, 0.012, 8, 48)),
+          mat(mixColor(SHAPE.roofColor, '#ffffff', 0.35), { opacity: 0.85 }),
+        );
+        rim.scale.set(domeGeo.radiusX, domeGeo.radiusZ, 1);
+        rim.rotation.x = Math.PI / 2;
+        rim.position.set(0, domeGeo.wallTopY, 0);
+        rim.castShadow = false;
+        world.add(rim);
+        for (let i = 0; i < 8; i++) {
+          const angle = (i / 8) * Math.PI * 2;
+          world.add(
+            box(
+              0.09,
+              wallHeight,
+              0.09,
+              mixColor(SHAPE.roofColor, '#ffffff', 0.35),
+              Math.cos(angle) * domeGeo.radiusX * 0.995,
+              domeGeo.baseY + wallHeight / 2,
+              Math.sin(angle) * domeGeo.radiusZ * 0.995,
+              { cast: false, opacity: 0.85 },
+            ),
           );
-          rib.rotation.z = Math.cos(angle) * 0.42;
-          rib.rotation.x = -Math.sin(angle) * 0.42;
-          world.add(rib);
         }
         world.add(
-          sphere(0.22, '#e8c26a', 0, buildingHeight * 0.62 + 2.45, 0, {
+          sphere(0.22, '#e8c26a', 0, domeGeo.topY + 0.15, 0, {
             cast: false,
             emissive: '#8a6414',
             emissiveIntensity: 1.1,

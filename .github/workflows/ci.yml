@@ -90,6 +90,41 @@ jobs:
           } finally {
             if (-not $proc.HasExited) { taskkill /PID $proc.Id /T /F | Out-Null }
           }
+      # #67: PORT/AQ_TOKEN that live only in .env must reach both the
+      # server and start.bat's own port/token handling. PORT is blanked
+      # in the step env (empty means "not set") so only .env can supply
+      # it; the token deliberately contains an apostrophe and a bang,
+      # the two characters cmd used to mangle. It is a throwaway CI
+      # value, not a real credential.
+      - name: Run with PORT and AQ_TOKEN only in .env
+        shell: pwsh
+        env:
+          PORT: ''
+        run: |
+          Start-Sleep -Seconds 3
+          Set-Content -Path .env -Value @('PORT=4613', "AQ_TOKEN=ci'token!only")
+          $proc = Start-Process -FilePath cmd.exe -ArgumentList '/c', 'start.bat' -RedirectStandardOutput dotenv.log -RedirectStandardError dotenv.err.log -PassThru -NoNewWindow
+          try {
+            $ok = $false
+            foreach ($i in 1..60) {
+              if ($proc.HasExited) { break }
+              try {
+                $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:4613/api/health
+                if ($r.StatusCode -eq 200) { $ok = $true; break }
+              } catch {}
+              Start-Sleep -Seconds 2
+            }
+            Get-Content dotenv.log -ErrorAction SilentlyContinue
+            Get-Content dotenv.err.log -ErrorAction SilentlyContinue
+            if (-not $ok) { throw 'start.bat did not serve /api/health on the .env port 4613' }
+            $log = Get-Content dotenv.log -Raw
+            if ($log -notmatch '127\.0\.0\.1:4613') { throw 'start.bat did not open the .env port' }
+            $state = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 -Headers @{ Authorization = "Bearer ci'token!only" } http://127.0.0.1:4613/api/state
+            if ($state.StatusCode -ne 200) { throw 'the .env AQ_TOKEN was not accepted by the server' }
+          } finally {
+            if (-not $proc.HasExited) { taskkill /PID $proc.Id /T /F | Out-Null }
+            Remove-Item .env -ErrorAction SilentlyContinue
+          }
 
   start-macos:
     name: Start file (macOS)

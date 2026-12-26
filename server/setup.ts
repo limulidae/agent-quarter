@@ -473,10 +473,28 @@ export async function testSetupConnection(
     // this address+key+model actually works.
     try {
       const body = (await readCappedJson(res, 65536)) as {
-        choices?: { message?: { content?: unknown } }[];
+        choices?: {
+          finish_reason?: unknown;
+          message?: { content?: unknown; reasoning?: unknown; reasoning_content?: unknown };
+        }[];
       } | null;
-      const content = body?.choices?.[0]?.message?.content;
+      const choice = body?.choices?.[0];
+      const message = choice?.message;
+      const content = message?.content;
       if (typeof content === 'string' && content.trim()) return { ok: true };
+      // Thinking models (Gemini 2.5, qwen3, deepseek-r1…) can spend the
+      // whole 16-token probe thinking and return a well-formed choice
+      // with no visible text yet (#74): finish_reason "length", or
+      // reasoning text in `reasoning`/`reasoning_content`. That proves
+      // address+key+model just as well. HTML and JSON without choices
+      // still refuse below.
+      const reasoning = message?.reasoning_content ?? message?.reasoning;
+      if (
+        message &&
+        (choice?.finish_reason === 'length' || (typeof reasoning === 'string' && reasoning.trim()))
+      ) {
+        return { ok: true };
+      }
     } catch {
       /* fall through to the plain failure below */
     }

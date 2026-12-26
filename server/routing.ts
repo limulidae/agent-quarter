@@ -63,6 +63,29 @@ export interface RoutingResult {
   /** Ordered candidates to try: override/default first, then fallbacks. */
   candidates: ModelConfig[];
   error: string | null;
+  /**
+   * Set when a choice the user made is being overridden for safety —
+   * currently a specific modelName on an internal brain, which always
+   * runs its configured model (#91). Callers must surface it (task
+   * error/audit), never drop it: silently running another model than
+   * the one picked is the bug. Not a refusal: existing setups keep
+   * working, they just stop being silent about it.
+   */
+  warning?: string | null;
+}
+
+/** #91: why an employee's specific model will not be used, or null. */
+export function specificModelIgnoredWarning(employee: Employee, models: ModelConfig[]): string | null {
+  const specific = employee.modelName?.trim();
+  if (!specific) return null;
+  const brain = models.find((m) => m.id === employee.defaultModelId);
+  if (!brain?.internal || specific === brain.model.trim()) return null;
+  return (
+    `Note: ${employee.name}'s specific model "${specific}" was not used. ` +
+    `"${brain.name}" is internal and always runs its own configured model ` +
+    `("${brain.model.trim()}"), so confidential work cannot be re-pointed outside. ` +
+    `Clear the specific model in Organization, or move ${employee.name} to a non-internal brain to use "${specific}".`
+  );
 }
 
 /**
@@ -118,7 +141,14 @@ export function resolveCandidates(
         (m) =>
           m.adapter !== 'mock' || override.adapter === 'mock' || employee.fallbackModelIds.includes(m.id),
       );
-    return { candidates: [withSpecificModel(employee, override), ...rest], error: null };
+    const candidates = [withSpecificModel(employee, override), ...rest];
+    return {
+      candidates,
+      error: null,
+      warning: candidates.some((m) => m.id === employee.defaultModelId)
+        ? specificModelIgnoredWarning(employee, models)
+        : null,
+    };
   }
 
   const ordered = [...new Set([employee.defaultModelId, ...employee.fallbackModelIds])]
@@ -138,5 +168,11 @@ export function resolveCandidates(
       error: first ? (violation(first) ?? 'No usable model') : 'Employee has no model configured',
     };
   }
-  return { candidates, error: null };
+  return {
+    candidates,
+    error: null,
+    warning: candidates.some((m) => m.id === employee.defaultModelId)
+      ? specificModelIgnoredWarning(employee, models)
+      : null,
+  };
 }

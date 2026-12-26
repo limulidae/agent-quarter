@@ -1,7 +1,10 @@
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
+  openSync,
   readdirSync,
+  readSync,
   unlinkSync,
   existsSync,
   mkdirSync,
@@ -12,6 +15,7 @@ import {
 } from 'node:fs';
 import { join } from 'node:path';
 import type { OfficeState, Task } from '../shared/types.js';
+import { loadPersistedJson } from './config.js';
 import { hasExistingData, seedState } from './seed.js';
 import { TERMINAL_STATUSES } from './publicState.js';
 
@@ -46,6 +50,13 @@ export class Store {
    * state files written before this existed (nothing to compare).
    */
   previousLastSeenAt: string | null = null;
+  /**
+   * Set by the shutdown handler before anything is stopped (#78),
+   * mirroring config.stopping for code that holds the store. Queued
+   * tasks are parked at the same moment (parkQueuedTasksForShutdown),
+   * so a dispatch pump turn during shutdown finds nothing to start.
+   */
+  stopping = false;
 
   constructor(dataDir: string) {
     // State, archive, and backups hold confidential prompts, drafts,
@@ -59,7 +70,7 @@ export class Store {
     }
     this.file = join(dataDir, 'state.json');
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
-    const loaded = existsSync(this.file) ? this.loadStateFile() : null;
+    const loaded = this.loadStateFile();
     if (loaded) {
       this.state = loaded;
       this.previousLastSeenAt = this.state.meta?.lastSeenAt ?? null;
@@ -71,15 +82,18 @@ export class Store {
   }
 
   /**
-   * Parse state.json, or quarantine it and return null. A truncated or
-   * hand-mangled file used to crash startup with a stack trace the
-   * start script misreported as a port clash. The broken file is kept
-   * beside the original for rescue; the office reseeds visibly instead
-   * of refusing to open.
+   * Parse state.json. Bad content (truncated, hand-mangled, wrong
+   * shape) is quarantined beside the original for rescue and the
+   * office reseeds instead of refusing to open. A read error is NOT
+   * bad content (#77): a momentarily locked file used to be renamed
+   * away and replaced with a fresh sample company — and when the
+   * rename also failed, the sample was saved over the good file.
+   * loadPersistedJson retries reads, then throws with the file
+   * untouched; a failed quarantine rename throws too, so the
+   * constructor's seed-and-save can never overwrite the original.
    */
   private loadStateFile(): OfficeState | null {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(this.file, 'utf8'));
+    const loaded = loadPersistedJson(this.file, 'its saved company data', (parsed) => {
       const state = parsed as OfficeState;
       const arrays = ['departments', 'employees', 'models', 'tasks', 'routines', 'approvals', 'audit'];
       if (
@@ -91,19 +105,16 @@ export class Store {
       }
       state.meta = state.meta && typeof state.meta === 'object' ? state.meta : {};
       return state;
-    } catch (err) {
-      const quarantine = `${this.file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      try {
-        renameSync(this.file, quarantine);
-      } catch {
-        /* warning below still names the file */
-      }
-      console.error(
-        `Agent Quarter could not read its saved company data (${err instanceof Error ? err.message : String(err)}). ` +
-          `The broken file was kept as ${quarantine} and a fresh company was created; restore a company backup to get the old one back.`,
+    });
+    if (!loaded && existsSync(this.file)) {
+      // Quarantine moved the broken file away, so this cannot happen;
+      // guard anyway so a future refactor cannot seed over real data.
+      throw new Error(
+        `Agent Quarter could not load ${this.file} and will not overwrite it. ` +
+          'Move the file aside yourself, then start again.',
       );
-      return null;
     }
+    return loaded;
   }
 
   private saveRetryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -186,7 +197,14 @@ export class Store {
         }),
       )
       .join('\n');
-    appendFileSync(this.archiveFile, `${lines}\n`, { mode: 0o600 });
+    // A previous append torn by a full disk or crash leaves a
+    // half-written last line (#76). Appending straight after it put
+    // this batch's first task on that broken line, where the reader
+    // skips it — and the task was already out of the live list.
+    // Terminate the torn line first so every new task starts clean.
+    appendFileSync(this.archiveFile, `${archiveNeedsNewline(this.archiveFile) ? '\n' : ''}${lines}\n`, {
+      mode: 0o600,
+    });
     this.archiveCache = null;
     this.state.tasks = this.state.tasks.filter((task) => !excessIds.has(task.id));
     this.state.approvals = this.state.approvals.filter((a) => !excessIds.has(a.taskId));
@@ -409,6 +427,81 @@ export function normalizeLoadedState(state: OfficeState): boolean {
     changed = true;
   }
   return changed;
+}
+
+/** True when the archive exists, is non-empty, and does not end in a newline (#76). */
+function archiveNeedsNewline(archiveFile: string): boolean {
+  let fd: number;
+  try {
+    const { size } = statSync(archiveFile);
+    if (size === 0) return false;
+    fd = openSync(archiveFile, 'r');
+    try {
+      const last = Buffer.alloc(1);
+      readSync(fd, last, 0, 1, size - 1);
+      return last[0] !== 0x0a;
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    // Missing archive: the append creates it. Unreadable archive: let
+    // the append itself surface the real error to save()'s retry path.
+    return false;
+  }
+}
+
+/**
+ * Park every queued task before shutdown stops the running ones
+ * (#78). Without this, the moment a stopped task ended, the dispatch
+ * pump started the next waiting task — which then ran on alone after
+ * the app exited, including approved outward work. Parking mirrors
+ * what a restart would do to queued work (normalizeLoadedState), just
+ * earlier: an approved outward draft that never started returns to
+ * awaiting_approval with its approval intact; anything else is
+ * interrupted and can be dispatched again after restart. Running
+ * tasks are untouched here — shutdown kills their programs, and
+ * their own completion path records the outcome. Returns how many
+ * tasks were parked. The caller saves.
+ */
+export function parkQueuedTasksForShutdown(state: OfficeState): number {
+  const now = new Date().toISOString();
+  let parked = 0;
+  for (const task of state.tasks) {
+    if (task.status !== 'queued') continue;
+    parked += 1;
+    if (task.outward && task.phase === 'execute' && task.draft) {
+      task.status = 'awaiting_approval';
+      task.error = task.executeAttempted
+        ? 'Agent Quarter stopped before this approved draft started executing again, but an earlier attempt may already have acted. Check whether it went through before approving again.'
+        : 'Agent Quarter stopped before the approved draft started executing, so nothing was sent yet. Approve again when ready.';
+      if (!state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
+        state.approvals.unshift({
+          id: `approval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          taskId: task.id,
+          status: 'pending',
+          createdAt: now,
+          decidedAt: null,
+        });
+      }
+      const employee = state.employees.find((e) => e.id === task.employeeId);
+      if (employee && employee.currentTaskId === null && employee.status !== 'error') {
+        employee.status = 'waiting';
+      }
+    } else {
+      task.status = 'interrupted';
+      task.error =
+        'Agent Quarter stopped before this task started; marked interrupted. Please dispatch again.';
+    }
+    task.updatedAt = now;
+    state.audit.unshift({
+      id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      at: now,
+      action: 'task.parked_shutdown',
+      detail: `"${task.title}" was waiting when Agent Quarter stopped; it was not started`,
+    });
+  }
+  if (parked > 0) state.audit = state.audit.slice(0, 500);
+  return parked;
 }
 
 /**

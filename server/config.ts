@@ -118,6 +118,14 @@ export interface AppConfig {
   defaultBrainModelId?: string;
   /** Demo switch: pretend answers for everyone; setup/keys/brains untouched. */
   demoMode?: boolean;
+  /**
+   * Set by the shutdown handler in index.ts before anything is stopped
+   * (#78). While true, no new work may start: index.ts refuses mutating
+   * API calls and parks queued tasks so the dispatch pump's next turn
+   * finds nothing queued. Dispatch/adapters should also check this
+   * before starting a run or a fallback retry.
+   */
+  stopping?: boolean;
 }
 
 /**
@@ -258,36 +266,99 @@ export function resolveToken(dataDir: string, env: NodeJS.ProcessEnv = process.e
   return token;
 }
 
+/**
+ * Load a persisted JSON file (state.json, config.local.json) without
+ * ever destroying a good file (#77).
+ *
+ * - Missing file: returns null (first run).
+ * - Read error (locked by a virus scanner/sync program on Windows,
+ *   too many open files, permissions): the content may be perfectly
+ *   good, so retry briefly, then throw a clear error and leave the
+ *   file exactly as it was. Quarantining here renamed a healthy
+ *   company away and reseeded over it.
+ * - Bad content (JSON syntax or the caller's shape check): quarantine
+ *   the file beside the original for rescue and return null so the
+ *   caller starts fresh. If the rename itself fails, throw instead —
+ *   the caller must never save fresh defaults over a file it could
+ *   not move out of the way.
+ */
+export function loadPersistedJson<T>(
+  file: string,
+  label: string,
+  validate: (parsed: unknown) => T,
+): T | null {
+  let text: string | null = null;
+  let lastReadError: unknown = null;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      text = readFileSync(file, 'utf8');
+      lastReadError = null;
+      break;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') return null;
+      lastReadError = err;
+      if (attempt < 4) sleepSync(200);
+    }
+  }
+  if (text === null) {
+    throw new Error(
+      `Agent Quarter could not read ${label} at ${file} ` +
+        `(${lastReadError instanceof Error ? lastReadError.message : String(lastReadError)}). ` +
+        'The file was left untouched. Close anything that may be locking it ' +
+        '(a virus scanner, sync program, or another copy of Agent Quarter), ' +
+        'check the folder permissions, and start again.',
+    );
+  }
+  try {
+    return validate(JSON.parse(text) as unknown);
+  } catch (err) {
+    const quarantine = `${file}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
+    try {
+      renameSync(file, quarantine);
+    } catch (renameErr) {
+      throw new Error(
+        `Agent Quarter found ${label} at ${file} unreadable ` +
+          `(${err instanceof Error ? err.message : String(err)}), and could not move it aside to ` +
+          `${quarantine} (${renameErr instanceof Error ? renameErr.message : String(renameErr)}). ` +
+          'Nothing was overwritten. Move or rename the file yourself, then start again.',
+        { cause: renameErr },
+      );
+    }
+    console.error(
+      `Agent Quarter could not read ${label} at ${file} ` +
+        `(${err instanceof Error ? err.message : String(err)}). ` +
+        `The broken file was kept as ${quarantine}.`,
+    );
+    return null;
+  }
+}
+
+/** Synchronous startup-only pause between read retries (#77). */
+function sleepSync(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* SharedArrayBuffer unavailable: retry immediately instead */
+  }
+}
+
 export function loadConfig(): AppConfig {
   loadDotEnv(join(root, '.env'));
   const localPath = process.env.AQ_CONFIG_PATH
     ? resolve(process.env.AQ_CONFIG_PATH)
     : join(root, 'config.local.json');
-  let local: Record<string, unknown> = {};
-  if (existsSync(localPath)) {
-    try {
-      const parsed: unknown = JSON.parse(readFileSync(localPath, 'utf8'));
+  // A hand-edit typo must not brick startup (the start script would
+  // blame the port): bad content is quarantined by loadPersistedJson
+  // (it may hold API keys worth rescuing) and defaults take over. A
+  // read error is different (#77): it throws, file untouched, rather
+  // than silently dropping every connected service.
+  const local: Record<string, unknown> =
+    loadPersistedJson(localPath, 'its settings file', (parsed) => {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('config is not a JSON object');
       }
-      local = parsed as Record<string, unknown>;
-    } catch (err) {
-      // A hand-edit typo must not brick startup (the start script would
-      // blame the port). Keep the broken file beside the original —
-      // it may hold API keys worth rescuing — and start from defaults.
-      const quarantine = `${localPath}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
-      try {
-        renameSync(localPath, quarantine);
-      } catch {
-        /* keep going; the warning below still names the file */
-      }
-      console.error(
-        `Agent Quarter could not read ${localPath} (${err instanceof Error ? err.message : String(err)}). ` +
-          `The broken file was kept as ${quarantine}; starting with default settings, so connected AI services may need reconnecting.`,
-      );
-      local = {};
-    }
-  }
+      return parsed as Record<string, unknown>;
+    }) ?? {};
   const dataDir = resolve(process.env.AQ_DATA_DIR ?? join(root, 'data'));
   const workspaces = Array.isArray(local.workspaces)
     ? local.workspaces

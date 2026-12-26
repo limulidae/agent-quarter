@@ -1102,6 +1102,8 @@ export function ThemeStudio({
               className="ghost saved-design-delete"
               aria-label={`${t.themeDesignDeleted(preset.name)}`}
               onClick={() => {
+                // #92: one press must not lose a saved design.
+                if (!window.confirm(t.themeDesignDeleteConfirm(preset.name))) return;
                 void deleteJson(`/api/theme/presets/${preset.id}`)
                   .then(() => onNotice(t.themeDesignDeleted(preset.name)))
                   .catch((error: Error) => onError(error.message));
@@ -1126,6 +1128,10 @@ export function ThemeStudio({
           disabled={!designName.trim()}
           onClick={() => {
             const name = designName.trim();
+            const existing = (state.themePresets ?? []).find(
+              (preset) => preset.name.toLowerCase() === name.toLowerCase(),
+            );
+            if (existing && !window.confirm(t.themeDesignReplaceConfirm(existing.name))) return;
             void flushSave()
               .then(() => postJson('/api/theme/presets', { name }))
               .then(() => {

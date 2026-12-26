@@ -108,6 +108,7 @@ const en = {
   approveAgain: 'Approve again',
   cancelTask: 'Cancel task',
   dispatchAgain: 'Dispatch again',
+  dispatchedAgain: 'Dispatched again — opening the new task.',
   approveAgainHint:
     'First check whether the action already happened. If it did, mark it done; if you no longer want it, close it; only approve again if it did not happen.',
   verifiedDone: 'It already happened \u2014 mark as done',
@@ -536,6 +537,8 @@ const en = {
     'Pick a suggestion or type any model name this service offers, e.g. Grok or Codex. Blank uses its default.',
   empModelTypePlaceholder: 'Type a model name (blank = default)',
   empModelNone: 'No model list from this service — type a model name or leave blank',
+  empModelInternalHint:
+    'This is an internal service: it always runs its own configured model, so a specific model cannot be chosen here.',
   empModelMissing: (model: string) =>
     `“${model}” is no longer in this account's model list. It stays as set until you pick another.`,
   empModelTryInstead: 'Try instead:',
@@ -683,7 +686,10 @@ const en = {
   archOpDeleteRoutine: (p: Record<string, string>) => `Delete routine “${p.name}”`,
   archOpSetTheme: (p: Record<string, string>) =>
     `Office style: ${p.name}, lighting ${p.lighting}, roof sign “${p.roofSign}”${shapePhrase(p, false)}`,
-  archOpSaveThemePreset: (p: Record<string, string>) => `Save this office design as “${p.name}”`,
+  archOpSaveThemePreset: (p: Record<string, string>) =>
+    p.replaces
+      ? `Save this office design as “${p.name}” — replaces the saved design “${p.replaces}”`
+      : `Save this office design as “${p.name}”`,
   archOpSetCompanyName: (p: Record<string, string>) => `Company name: ${p.before || '(none)'} → ${p.after}`,
   archOpDispatchTask: (p: Record<string, string>) => `Give ${p.employee} a task: “${p.name}”`,
   archOpCancelTask: (p: Record<string, string>) => `Cancel ${p.employee}’s task “${p.name}”`,
@@ -691,6 +697,11 @@ const en = {
   archPromptLabel: 'Full instruction the employee will receive:',
   archFlagOutward: 'outward (draft approval first)',
   archFlagConfidential: 'confidential (internal only)',
+  archConsKeptConfidential: (names: string) => `Kept confidential (internal models only): ${names}`,
+  archOldPromptLabel: 'Current instruction (will be replaced):',
+  themeDesignDeleteConfirm: (name: string) => `Delete the saved design “${name}”? This cannot be undone.`,
+  themeDesignReplaceConfirm: (name: string) =>
+    `A saved design named “${name}” already exists. Replace it with the current design?`,
 };
 
 export type Messages = typeof en;
@@ -769,6 +780,7 @@ const zh: Messages = {
   approveAgain: '重新批准',
   cancelTask: '取消任務',
   dispatchAgain: '重新派發',
+  dispatchedAgain: '已重新派發，正在打開新任務。',
   approveAgainHint:
     '先確認動作是不是已經發生了。如果已經發生，標記完成；如果不想做了，直接關閉；只有確定沒發生時才重新批准。',
   verifiedDone: '已經發生了 \u2014 標記完成',
@@ -1180,6 +1192,7 @@ const zh: Messages = {
     '可以選建議清單，也可以手打這個服務提供的任何 model 名稱，例如 Grok 或 Codex。留空用它的預設。',
   empModelTypePlaceholder: '手打 model 名稱（留空＝預設）',
   empModelNone: '這個服務沒有提供 model 清單——可手打名稱或留空',
+  empModelInternalHint: '這是內部服務：一律使用它自己設定的 model，這裡不能另外指定。',
   empModelMissing: (model) => `「${model}」已不在這個帳號的 model 清單裡。設定保持原樣，等你自己換。`,
   empModelTryInstead: '可以改選：',
   svcJoinedCli: '● 已加入，登入未驗證',
@@ -1323,7 +1336,10 @@ const zh: Messages = {
   archOpDeleteRoutine: (p: Record<string, string>) => `刪除巡邏「${p.name}」`,
   archOpSetTheme: (p: Record<string, string>) =>
     `辦公室風格：${p.name}，燈光 ${p.lighting}，屋頂招牌「${p.roofSign}」${shapePhrase(p, true)}`,
-  archOpSaveThemePreset: (p: Record<string, string>) => `把這個辦公室設計存成「${p.name}」`,
+  archOpSaveThemePreset: (p: Record<string, string>) =>
+    p.replaces
+      ? `把這個辦公室設計存成「${p.name}」——會取代已儲存的設計「${p.replaces}」`
+      : `把這個辦公室設計存成「${p.name}」`,
   archOpSetCompanyName: (p: Record<string, string>) => `公司名稱：${p.before || '（無）'} → ${p.after}`,
   archOpDispatchTask: (p: Record<string, string>) => `派工作給 ${p.employee}：「${p.name}」`,
   archOpCancelTask: (p: Record<string, string>) => `取消 ${p.employee} 的任務「${p.name}」`,
@@ -1331,6 +1347,11 @@ const zh: Messages = {
   archPromptLabel: '員工會收到的完整指令：',
   archFlagOutward: '對外（先核准草稿）',
   archFlagConfidential: '機密（只用內部）',
+  archConsKeptConfidential: (names: string) => `維持機密（只用內部模型）：${names}`,
+  archOldPromptLabel: '目前的指令（將被取代）：',
+  themeDesignDeleteConfirm: (name: string) => `要刪除已儲存的設計「${name}」嗎？刪了就救不回來。`,
+  themeDesignReplaceConfirm: (name: string) =>
+    `已經有一個叫「${name}」的已儲存設計，要用目前的設計取代它嗎？`,
 };
 
 export const MESSAGES: Record<Locale, Messages> = { en, 'zh-TW': zh };

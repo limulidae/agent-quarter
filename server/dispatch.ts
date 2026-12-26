@@ -69,6 +69,13 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
   }
   const now = new Date().toISOString();
   const outward = input.outward ?? false;
+  // Stamp the department's internal-only rule onto the task itself
+  // (#94): the rule must survive the employee moving departments, the
+  // department being relaxed/deleted, and "Dispatch again" on a
+  // finished task — all of which look at the task, not the department
+  // it was created in. Routing/export already treat dept-confidential
+  // as confidential, so this only makes the saved record honest.
+  const homeDepartment = store.state.departments.find((d) => d.id === employee.departmentId);
   const task: Task = {
     id: newId('task'),
     title: input.title,
@@ -77,7 +84,7 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     departmentId: employee.departmentId,
     status: 'queued',
     outward,
-    confidential: input.confidential ?? false,
+    confidential: (input.confidential ?? false) || homeDepartment?.confidentialOnlyInternal === true,
     modelOverrideId: input.modelOverrideId ?? null,
     modelUsedId: null,
     phase: outward ? 'draft' : 'execute',
@@ -313,7 +320,25 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   };
 
   const demoMode = isDemoMode(config);
-  let { candidates, error } = resolveCandidates(employee, department, task, store.state.models);
+  let {
+    candidates,
+    error,
+    warning: routingWarning,
+  } = resolveCandidates(employee, department, task, store.state.models);
+  // #91: a specific modelName on an internal brain is overridden for
+  // safety — say so on the task and in the audit log instead of
+  // silently running a different model than the one picked. Kept in
+  // task.error through completion (done/draft paths below preserve a
+  // routing warning instead of clearing it).
+  if (routingWarning && !demoMode && !error) {
+    if (task.error !== routingWarning) {
+      task.error = routingWarning;
+      store.audit('task.model_name_ignored', `"${task.title}": ${routingWarning}`);
+      store.save();
+    }
+  } else {
+    routingWarning = null;
+  }
   if (demoMode) {
     // Demo mode must never run a real agent, spend quota, or act outward,
     // no matter what model each employee is assigned to (seed employees
@@ -444,6 +469,10 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   for (const model of candidates) {
     task.modelUsedId = model.id;
     if (outwardExecute) {
+      // Remember the marker from any earlier attempt (#89): restoring
+      // a blanket false after a failed save would erase the warning
+      // that an earlier attempt may already have sent this.
+      const executeAttemptedBefore = task.executeAttempted;
       task.executeAttempted = true;
       // The attempt marker must be on disk before the action runs: if
       // saving is failing (full disk, read-only folder) and the server
@@ -451,10 +480,12 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
       // could approve the same outward action twice. Nothing has been
       // attempted yet, so park it back in the approval queue instead.
       if (!store.save()) {
-        task.executeAttempted = false;
+        task.executeAttempted = executeAttemptedBefore;
         returnToApproval(
-          'Nothing was sent: Agent Quarter could not save its data just now (see the save warning), so executing could not be recorded safely. Free up disk space or fix the folder, then approve again.',
-          `"${task.title}" not executed: state could not be saved first; draft preserved, awaiting a fresh approval`,
+          executeAttemptedBefore
+            ? 'Nothing was attempted this time, but an earlier attempt may already have acted — check before approving again. Agent Quarter could not save its data just now (see the save warning), so executing could not be recorded safely. Free up disk space or fix the folder first.'
+            : 'Nothing was sent: Agent Quarter could not save its data just now (see the save warning), so executing could not be recorded safely. Free up disk space or fix the folder, then approve again.',
+          `"${task.title}" not executed: state could not be saved first; draft preserved, awaiting a fresh approval${executeAttemptedBefore ? '; an earlier attempt may already have acted' : ''}`,
         );
         return;
       }
@@ -475,7 +506,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
         task.draft = mockNote + result.output;
         task.draftModelUsedId = model.id;
         task.draftIsMock = isMock;
-        if (redraftedReal) task.error = null;
+        if (redraftedReal) task.error = routingWarning;
         task.status = 'awaiting_approval';
         employee.status = 'waiting';
         employee.currentTaskId = null;
@@ -522,7 +553,7 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
       task.status = 'done';
       task.result = mockNote + result.output;
       task.resultIsMock = isMock;
-      task.error = null;
+      task.error = routingWarning;
       employee.status = store.state.tasks.some(
         (t) => t.employeeId === employee.id && t.id !== task.id && t.status === 'awaiting_approval',
       )
@@ -847,7 +878,16 @@ export function cancelTask(store: Store, taskId: string): Task {
  * needs_verification is refused: the action may already have happened.
  */
 export function redispatchTask(store: Store, config: AppConfig, taskId: string): Task {
-  const task = store.state.tasks.find((t) => t.id === taskId);
+  // Archived tasks are still shown in search/detail with a "Dispatch
+  // again" button, so look there too (#71), like GET /api/tasks/:id.
+  let task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) {
+    try {
+      task = store.archivedTasks().find((t) => t.id === taskId);
+    } catch {
+      /* archive unreadable: fall through to the plain not-found */
+    }
+  }
   if (!task) throw new Error(`Task not found: ${taskId}`);
   if (task.status === 'needs_verification') {
     throw new Error(
@@ -864,12 +904,17 @@ export function redispatchTask(store: Store, config: AppConfig, taskId: string):
       'An execute attempt already ran for this task, so dispatching it again could repeat the outward action. Create a new task if you are sure it did not happen.',
     );
   }
+  // Internal-only must not drop because the employee has since moved
+  // out of the confidential department (#94): keep the task's own
+  // mark (stamped at creation since the fix, so a deleted department
+  // is covered too) or its original department's rule for older tasks.
+  const originalDepartment = store.state.departments.find((d) => d.id === task.departmentId);
   return createTask(store, config, {
     title: task.title,
     prompt: task.prompt,
     employeeId: task.employeeId,
     outward: task.outward,
-    confidential: task.confidential,
+    confidential: task.confidential || originalDepartment?.confidentialOnlyInternal === true,
     modelOverrideId: task.modelOverrideId,
     source: 'manual',
     routineId: null,

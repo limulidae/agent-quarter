@@ -55,7 +55,8 @@ export interface PreviewConsequence {
     | 'moved-tasks'
     | 'disabled-routines'
     | 'reassigned-reports'
-    | 'reports-move-up';
+    | 'reports-move-up'
+    | 'kept-confidential';
   names: string[];
 }
 
@@ -174,7 +175,7 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
     },
   },
   delete_routine: { group: 'routines', required: ['id'], spec: { id: str(100, true) } },
-  set_theme: { group: 'office', required: [], spec: { presetId: str(40, true) } },
+  set_theme: { group: 'office', required: [], spec: { presetId: str(60, true) } },
   save_theme_preset: { group: 'office', required: ['name'], spec: { name: str(60, true) } },
   set_company_name: { group: 'office', required: ['name'], spec: { name: str(200, true) } },
   dispatch_task: {
@@ -194,7 +195,11 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
 export const PLAN_OP_KINDS = Object.keys(OP_SPECS);
 
 /** Fingerprint of everything a plan can touch (not task history/audit). */
-export function companyFingerprint(state: OfficeState, orgOnly = false): string {
+export function companyFingerprint(state: OfficeState): string {
+  // Tasks are deliberately excluded (#87): work starting/finishing
+  // while the boss reads a preview must not stale the whole plan.
+  // applyPlan re-simulates against current state, which re-checks
+  // deletes/cancels against whatever work is active then.
   const slice = {
     companyName: state.companyName ?? '',
     defaultModelId: state.defaultModelId ?? '',
@@ -204,7 +209,6 @@ export function companyFingerprint(state: OfficeState, orgOnly = false): string 
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
     routines: state.routines.map(({ lastRunAt, lastRunMinute, missedCount, lastMissedAt, ...rest }) => rest),
     models: state.models.map((m) => ({ id: m.id, name: m.name, adapter: m.adapter, model: m.model })),
-    activeTasks: orgOnly ? [] : state.tasks.filter(isActiveTask).map((t) => `${t.id}:${t.status}`),
   };
   return createHash('sha256').update(JSON.stringify(slice)).digest('hex');
 }
@@ -247,13 +251,22 @@ export function companySummary(state: OfficeState): string {
         state.departments.find(
           (d) => d.id === state.employees.find((e) => e.id === r.employeeId)?.departmentId,
         )?.confidentialOnlyInternal;
+      const truncated = !confidential && r.prompt.length > 500;
       return {
         id: r.id,
         name: confidential ? '[redacted: confidential]' : r.name,
         cron: r.cron,
         employeeId: r.employeeId,
         title: confidential ? '[redacted: confidential]' : r.title,
-        prompt: confidential ? '[redacted: confidential]' : r.prompt.slice(0, 500),
+        // #85: a cut prompt must say so, with its full length, or the
+        // brain rewrites the whole instruction from the visible part.
+        prompt: confidential
+          ? '[redacted: confidential]'
+          : truncated
+            ? `${r.prompt.slice(0, 500)}\n[truncated: showing the first 500 of ${r.prompt.length} characters — the rest is not shown and must not be rewritten]`
+            : r.prompt,
+        promptChars: confidential ? undefined : r.prompt.length,
+        promptTruncated: truncated || undefined,
         outward: r.outward,
         confidential: r.confidential,
         enabled: r.enabled,
@@ -273,7 +286,7 @@ export function companySummary(state: OfficeState): string {
       })),
     theme: themeFromState(state.theme),
     themePresets: THEME_PRESETS.map((p) => ({ id: p.id, name: p.nameEn })),
-    savedDesigns: (state.themePresets ?? []).map((p) => p.name),
+    savedDesigns: (state.themePresets ?? []).map((p) => ({ id: p.id, name: p.name })),
   };
   return JSON.stringify(summary);
 }
@@ -300,7 +313,7 @@ export function architectSystemPrompt(state: OfficeState): string {
     '- {"op":"create_routine","ref":"routine-x","name":"...","cron":"0 9 * * 1-5","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false,"enabled":true}',
     '- {"op":"update_routine","id":"<existing id>", ...optional routine fields...}',
     '- {"op":"delete_routine","id":"<existing id>"}',
-    '- {"op":"set_theme","presetId":"night-neon"}  and/or "theme":{...partial theme fields...}',
+    '- {"op":"set_theme","presetId":"night-neon"}  (or a saved design id/name) and/or "theme":{...partial theme fields...}',
     '- {"op":"save_theme_preset","name":"My Planet"}  (saves the office design after earlier ops under that name)',
     '- {"op":"set_company_name","name":"..."}',
     '- {"op":"dispatch_task","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false}',
@@ -314,6 +327,9 @@ export function architectSystemPrompt(state: OfficeState): string {
     '  approve outward drafts, or change permissions. If asked, say so plainly in "reply" and propose what you can.',
     '- Cron is 5 fields: minute hour day-of-month month day-of-week. "Every weekday 9am" = "0 9 * * 1-5".',
     '- Keep the plan minimal: only what the boss asked for. At most 40 ops.',
+    '- A routine prompt marked [truncated: ...] or [redacted: confidential] is NOT fully visible:',
+    '  never send a replacement prompt (or the placeholder text) for it; say it needs a manual edit.',
+    '- set_theme presetId may be a built-in preset id OR a saved design id/name from savedDesigns.',
     '',
     'Office design: theme fields are presetId, frameColor, floorMaterial (wood|concrete|carpet), floorColor,',
     'glassTint, accentPalette (up to 12 #rrggbb), furniture (cozy|modern|minimal), plantDensity (0|1|2),',
@@ -466,6 +482,29 @@ export function simulatePlan(
       ? 'Colors must look like #rrggbb.'
       : null;
 
+  // #97: preview before/after is built from the fields that actually
+  // change, one "field: value" per changed field, so nothing a plan
+  // carries can hide behind an identical before/after pair.
+  type Change = [field: string, before: string, after: string];
+  const diffParams = (changes: Change[]) => ({
+    before: changes.map(([f, b]) => `${f}: ${b}`).join('; '),
+    after: changes.map(([f, , a]) => `${f}: ${a}`).join('; '),
+    changes: changes.map(([f]) => f).join(','),
+  });
+  const yesNo = (v: boolean) => (v ? 'yes' : 'no');
+  const deptOfEmployee = (employeeId: string) =>
+    sim.departments.find((d) => d.id === sim.employees.find((e) => e.id === employeeId)?.departmentId);
+  // #95: a routine protected only by its (internal-only) department
+  // keeps that protection as its own mark when it leaves.
+  const pinRoutinesLeaving = (routines: Routine[], notes: string[]) => {
+    for (const routine of routines) {
+      if (!routine.confidential) {
+        routine.confidential = true;
+        notes.push(routine.name);
+      }
+    }
+  };
+
   for (let index = 0; index < ops.length; index++) {
     if (wanted && !wanted.has(index)) continue;
     const op = ops[index];
@@ -523,12 +562,31 @@ export function simulatePlan(
           return { error: 'The AI plan points at a department that does not exist. Nothing was changed.' };
         const bad = colorError(op.color);
         if (bad) return { error: `The AI plan was refused: ${bad} Nothing was changed.` };
-        const before = `${department.name} (${department.floor}F)`;
-        if (op.name !== undefined) department.name = (op.name as string).trim();
-        if (op.floor !== undefined) department.floor = op.floor as number;
-        if (op.color !== undefined) department.color = op.color as string;
-        if (op.description !== undefined) department.description = op.description as string;
-        push({ name: department.name, before, after: `${department.name} (${department.floor}F)` });
+        const changes: Change[] = [];
+        const track = (field: string, before: string, after: string) => {
+          if (before !== after) changes.push([field, before, after]);
+        };
+        if (op.name !== undefined) {
+          track('name', department.name, (op.name as string).trim());
+          department.name = (op.name as string).trim();
+        }
+        if (op.floor !== undefined) {
+          track('floor', `${department.floor}F`, `${op.floor as number}F`);
+          department.floor = op.floor as number;
+        }
+        if (op.color !== undefined) {
+          track('color', department.color, op.color as string);
+          department.color = op.color as string;
+        }
+        if (op.description !== undefined) {
+          track('description', department.description || '(none)', (op.description as string) || '(none)');
+          department.description = op.description as string;
+        }
+        if (changes.length === 0)
+          return {
+            error: `The AI plan step for department "${department.name}" changes nothing. Nothing was changed.`,
+          };
+        push({ name: department.name, ...diffParams(changes) });
         break;
       }
       case 'delete_department': {
@@ -608,7 +666,12 @@ export function simulatePlan(
         const employee = sim.employees.find((e) => e.id === resolve(op.id));
         if (!employee)
           return { error: 'The AI plan points at an employee who does not exist. Nothing was changed.' };
-        const before = `${employee.name} · ${employee.title} · ${deptName(employee.departmentId)} · ${brainName(employee.defaultModelId)}`;
+        const changes: Change[] = [];
+        const track = (field: string, before: string, after: string) => {
+          if (before !== after) changes.push([field, before, after]);
+        };
+        const consequences: PreviewConsequence[] = [];
+        const originalModelName = employee.modelName;
         let warning: PreviewOp['warning'];
         if (op.brainId !== undefined) {
           const brainId = op.brainId as string;
@@ -618,6 +681,11 @@ export function simulatePlan(
             };
           }
           if (brainId !== employee.defaultModelId) warning = 'brain-change';
+          track('brain', brainName(employee.defaultModelId), brainName(brainId));
+          // Changing brain clears the specific model (moveEmployeeToBrain);
+          // that side effect belongs in the preview too (#97).
+          if (brainId !== employee.defaultModelId && employee.modelName && op.modelName === undefined)
+            track('model', employee.modelName, '(none)');
           moveEmployeeToBrain(employee, brainId);
           if (!employee.allowedModelIds.includes(brainId)) employee.allowedModelIds.push(brainId);
           employee.fallbackModelIds = employee.fallbackModelIds.filter((id) => id !== brainId);
@@ -628,6 +696,7 @@ export function simulatePlan(
             const err = modelNameError(modelName);
             if (err) return { error: `The AI plan was refused: ${err}. Nothing was changed.` };
           }
+          track('model', originalModelName ?? '(none)', modelName?.trim() || '(none)');
           employee.modelName = modelName?.trim() || undefined;
         }
         if (op.departmentId !== undefined) {
@@ -638,23 +707,52 @@ export function simulatePlan(
                 'The AI plan moves an employee to a department that does not exist. Nothing was changed.',
             };
           }
-          if (departmentId !== employee.departmentId)
+          if (departmentId !== employee.departmentId) {
+            track('department', deptName(employee.departmentId), deptName(departmentId));
+            const from = sim.departments.find((d) => d.id === employee.departmentId);
+            const to = sim.departments.find((d) => d.id === departmentId);
+            // #95: routines protected only by the old internal-only
+            // department keep the mark when their employee leaves it.
+            if (from?.confidentialOnlyInternal && !to?.confidentialOnlyInternal) {
+              const pinned: string[] = [];
+              pinRoutinesLeaving(
+                sim.routines.filter((r) => r.employeeId === employee.id),
+                pinned,
+              );
+              if (pinned.length) consequences.push({ code: 'kept-confidential', names: pinned });
+            }
             moveEmployeeToDepartment(sim, employee, departmentId, audit);
+          }
         }
         if (op.managerId !== undefined) {
+          const nextManagerId = op.managerId === null ? null : resolve(op.managerId);
+          track('manager', empName(employee.managerId), empName(nextManagerId));
           if (op.managerId === null) employee.managerId = null;
           else pendingManagers.push({ employeeId: employee.id, managerRef: op.managerId as string });
         }
-        if (op.name !== undefined) employee.name = (op.name as string).trim();
-        if (op.title !== undefined) employee.title = (op.title as string).trim();
-        if (op.isLead !== undefined) employee.isLead = op.isLead as boolean;
+        if (op.name !== undefined) {
+          track('name', employee.name, (op.name as string).trim());
+          employee.name = (op.name as string).trim();
+        }
+        if (op.title !== undefined) {
+          track('title', employee.title, (op.title as string).trim());
+          employee.title = (op.title as string).trim();
+        }
+        if (op.isLead !== undefined) {
+          track('lead', yesNo(employee.isLead), yesNo(op.isLead as boolean));
+          employee.isLead = op.isLead as boolean;
+        }
         if (op.color !== undefined) {
           const bad = colorError(op.color);
           if (bad) return { error: `The AI plan was refused: ${bad} Nothing was changed.` };
+          track('color', employee.color, op.color as string);
           employee.color = op.color as string;
         }
-        const after = `${employee.name} · ${employee.title} · ${deptName(employee.departmentId)} · ${brainName(employee.defaultModelId)}${employee.modelName ? ` · ${employee.modelName}` : ''}`;
-        push({ name: employee.name, before, after }, [], warning);
+        if (changes.length === 0)
+          return {
+            error: `The AI plan step for ${employee.name} changes nothing. Nothing was changed.`,
+          };
+        push({ name: employee.name, ...diffParams(changes) }, consequences, warning);
         break;
       }
       case 'delete_employee': {
@@ -738,7 +836,38 @@ export function simulatePlan(
               'A plan cannot make a confidential routine non-confidential — that stays a manual edit. Nothing was changed.',
           };
         }
-        const before = `${routine.name} · ${routine.cron} · ${empName(routine.employeeId)} · ${routine.enabled ? 'on' : 'off'}`;
+        // #85: the planning brain only ever saw the first 500 chars
+        // (or a redaction placeholder), so a replacement prompt from
+        // it would silently drop the unseen rest. Refuse; a manual
+        // edit sees the full text. The placeholder itself is never
+        // a value, for any field.
+        const hidden = routine.confidential || deptOfEmployee(routine.employeeId)?.confidentialOnlyInternal;
+        for (const field of ['name', 'title', 'prompt'] as const) {
+          const value = op[field];
+          if (typeof value === 'string' && value.includes('[redacted: confidential]')) {
+            return {
+              error:
+                'The AI plan sends back the "[redacted: confidential]" placeholder as a value. Nothing was changed — edit that routine manually.',
+            };
+          }
+        }
+        if (
+          op.prompt !== undefined &&
+          op.prompt !== routine.prompt &&
+          (hidden || routine.prompt.length > 500)
+        ) {
+          return {
+            error: hidden
+              ? 'That routine is confidential, so the AI never saw its instruction and cannot rewrite it. Nothing was changed — edit it manually.'
+              : `That routine's instruction is ${routine.prompt.length} characters; the AI only saw the first 500, so a rewrite would drop the rest. Nothing was changed — edit it manually, or ask for a shorter routine first.`,
+          };
+        }
+        const changes: Change[] = [];
+        const track = (field: string, before: string, after: string) => {
+          if (before !== after) changes.push([field, before, after]);
+        };
+        const consequences: PreviewConsequence[] = [];
+        const oldPrompt = routine.prompt;
         if (op.employeeId !== undefined) {
           const employeeId = resolve(op.employeeId) ?? '';
           if (!sim.employees.some((e) => e.id === employeeId)) {
@@ -746,37 +875,70 @@ export function simulatePlan(
               error: 'The AI plan gives a routine to an employee who does not exist. Nothing was changed.',
             };
           }
-          routine.employeeId = employeeId;
+          if (employeeId !== routine.employeeId) {
+            track('employee', empName(routine.employeeId), empName(employeeId));
+            // #95: leaving an internal-only department pins the
+            // confidential mark onto the routine itself.
+            const from = deptOfEmployee(routine.employeeId);
+            const to = deptOfEmployee(employeeId);
+            if (from?.confidentialOnlyInternal && !to?.confidentialOnlyInternal) {
+              const pinned: string[] = [];
+              pinRoutinesLeaving([routine], pinned);
+              if (pinned.length) consequences.push({ code: 'kept-confidential', names: pinned });
+            }
+            routine.employeeId = employeeId;
+          }
         }
         if (op.cron !== undefined) {
           const cron = op.cron as string;
           if (!isValidCron(cron) || !cronHasNextRun(cron)) {
             return { error: `The AI plan has a schedule that never runs (${cron}). Nothing was changed.` };
           }
+          track('schedule', routine.cron, cron);
           routine.cron = cron;
         }
-        if (op.name !== undefined) routine.name = (op.name as string).trim();
-        if (op.title !== undefined) routine.title = (op.title as string).trim();
-        if (op.prompt !== undefined) routine.prompt = op.prompt as string;
-        if (op.outward !== undefined) routine.outward = op.outward as boolean;
-        if (op.confidential !== undefined) routine.confidential = op.confidential as boolean;
+        if (op.name !== undefined) {
+          track('name', routine.name, (op.name as string).trim());
+          routine.name = (op.name as string).trim();
+        }
+        if (op.title !== undefined) {
+          track('title', routine.title, (op.title as string).trim());
+          routine.title = (op.title as string).trim();
+        }
+        if (op.prompt !== undefined) {
+          if (op.prompt !== routine.prompt) changes.push(['prompt', '(see below)', '(see below)']);
+          routine.prompt = op.prompt as string;
+        }
+        if (op.outward !== undefined) {
+          track('outward', yesNo(routine.outward), yesNo(op.outward as boolean));
+          routine.outward = op.outward as boolean;
+        }
+        if (op.confidential !== undefined) {
+          track('confidential', yesNo(routine.confidential), yesNo(op.confidential as boolean));
+          routine.confidential = op.confidential as boolean;
+        }
         let warning: PreviewOp['warning'];
         if (op.enabled !== undefined) {
           if (op.enabled === true && !routine.enabled) warning = 'routine-enabled';
+          track('enabled', routine.enabled ? 'on' : 'off', op.enabled ? 'on' : 'off');
           routine.enabled = op.enabled as boolean;
         }
-        const after = `${routine.name} · ${routine.cron} · ${empName(routine.employeeId)} · ${routine.enabled ? 'on' : 'off'}`;
+        if (changes.length === 0 && consequences.length === 0)
+          return {
+            error: `The AI plan step for routine "${routine.name}" changes nothing. Nothing was changed.`,
+          };
         push(
           {
             name: routine.name,
-            before,
-            after,
-            ...(op.prompt !== undefined ? { prompt: routine.prompt } : {}),
+            ...diffParams(changes),
+            ...(op.prompt !== undefined && op.prompt !== oldPrompt
+              ? { prompt: routine.prompt, oldPrompt }
+              : {}),
             outward: String(routine.outward),
             confidential: String(routine.confidential),
           },
-          [],
-          warning,
+          consequences,
+          warning ?? (routine.outward && op.outward === true ? 'outward' : undefined),
         );
         break;
       }
@@ -793,15 +955,29 @@ export function simulatePlan(
         let base: OfficeTheme = themeFromState(sim.theme);
         let label = '';
         if (op.presetId !== undefined) {
-          const preset = THEME_PRESETS.find((p) => p.id === op.presetId);
-          if (!preset)
+          const wanted = String(op.presetId);
+          const preset = THEME_PRESETS.find((p) => p.id === wanted);
+          // #92: a saved design can be opened by id or by name
+          // (case-insensitive, like saving over one).
+          const saved = preset
+            ? undefined
+            : (sim.themePresets ?? []).find(
+                (p) => p.id === wanted || p.name.toLowerCase() === wanted.trim().toLowerCase(),
+              );
+          if (!preset && !saved)
             return {
-              error: `The AI plan names an office style that does not exist (${String(op.presetId)}). Nothing was changed.`,
+              error: `The AI plan names an office style that does not exist (${wanted}). Nothing was changed.`,
             };
-          // A colour preset must not demolish a composed building:
-          // keep the boss's shape and roof sign, like the studio does.
-          base = { ...preset.theme, roofSignText: base.roofSignText, shape: base.shape };
-          label = preset.nameEn;
+          if (saved) {
+            // A saved design is the whole look, shape and sign included.
+            base = themeFromState(saved.theme);
+            label = saved.name;
+          } else if (preset) {
+            // A colour preset must not demolish a composed building:
+            // keep the boss's shape and roof sign, like the studio does.
+            base = { ...preset.theme, roofSignText: base.roofSignText, shape: base.shape };
+            label = preset.nameEn;
+          }
         }
         if (op.theme !== undefined) {
           const validated = validateTheme(op.theme, { base, strict: true });
@@ -840,7 +1016,8 @@ export function simulatePlan(
         sim.themePresets = existing
           ? presets.map((p) => (p.id === existing.id ? preset : p))
           : [...presets, preset];
-        push({ name });
+        // #92: replacing a saved design must be visible in the preview.
+        push({ name, replaces: existing ? existing.name : '' });
         break;
       }
       case 'set_company_name': {
@@ -995,7 +1172,14 @@ function reconcileEmployees(current: Employee[], next: Employee[]): Employee[] {
     const existing = byId.get(incoming.id);
     if (!existing) return incoming;
     const { status, currentTaskId } = existing;
-    Object.assign(existing, incoming, { status, currentTaskId });
+    // #84: the snapshot went through JSON, so an absent optional
+    // field (modelName) is missing, not undefined — Object.assign
+    // alone would leave the plan's value in place after undo.
+    // Delete keys the incoming record does not have, then assign.
+    for (const key of Object.keys(existing)) {
+      if (!(key in incoming)) delete (existing as unknown as Record<string, unknown>)[key];
+    }
+    Object.assign(existing, incoming, { status, currentTaskId, modelName: incoming.modelName });
     return existing;
   });
 }
@@ -1006,6 +1190,11 @@ function reconcileRoutines(current: Routine[], next: Routine[]): Routine[] {
     const existing = byId.get(incoming.id);
     if (!existing) return incoming;
     const { lastRunAt, lastRunMinute, missedCount, lastMissedAt } = existing;
+    // Same #84 rule for routine optionals (missedCount/lastMissedAt
+    // are live run state, preserved explicitly below).
+    for (const key of Object.keys(existing)) {
+      if (!(key in incoming)) delete (existing as unknown as Record<string, unknown>)[key];
+    }
     Object.assign(existing, incoming, { lastRunAt, lastRunMinute, missedCount, lastMissedAt });
     return existing;
   });
@@ -1088,7 +1277,7 @@ export function applyPlan(
       approval.decidedAt = simApproval.decidedAt;
     }
   }
-  undo.appliedFingerprint = companyFingerprint(store.state, true);
+  undo.appliedFingerprint = companyFingerprint(store.state);
   try {
     const tmp = `${undoFile(dataDir)}.tmp`;
     writeFileSync(tmp, JSON.stringify(undo), { mode: 0o600 });
@@ -1114,7 +1303,7 @@ export function undoLastPlan(
 ): { ok: true; request: string; at: string } | { error: string } {
   const undo = readUndo(dataDir);
   if (!undo) return { error: 'There is no AI change to undo.' };
-  if (undo.appliedFingerprint && companyFingerprint(store.state, true) !== undo.appliedFingerprint) {
+  if (undo.appliedFingerprint && companyFingerprint(store.state) !== undo.appliedFingerprint) {
     return {
       error:
         'The company has changed since that AI plan was applied, so undoing would also wipe those later changes. Nothing was undone — edit manually, or restore the safety backup from before the plan.',

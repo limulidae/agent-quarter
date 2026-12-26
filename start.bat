@@ -15,11 +15,13 @@ if errorlevel 1 goto :no_npm
 
 rem PORT / AQ_TOKEN may live in .env next to this script (#64): the
 rem server reads .env too, so the browser must open the same port -
-rem and carry the token - or the page loads with no data. Shell values
-rem win, empty values mean "not set", and an invalid PORT falls back
-rem to 4600 instead of a random port nobody opens. The token is only
-rem ever handled URL-encoded here; the server reads the raw value.
-for /f "tokens=1,* delims==" %%a in ('node -e "const fs=require('fs');let e={};try{for(const l of fs.readFileSync('.env','utf8').split(/\r?\n/)){const m=/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(l);if(!m)continue;let v=m[2].trim();const q=(v.startsWith('\"')&&v.endsWith('\"')&&v.length>=2)||(v.startsWith(String.fromCharCode(39))&&v.endsWith(String.fromCharCode(39))&&v.length>=2);v=q?v.slice(1,-1):v.replace(/\s+#.*$/,'').trim();if(v&&!(m[1]in e))e[m[1]]=v;}}catch{}const port=Number(process.env.PORT||e.PORT);console.log('PORT='+((Number.isInteger(port)&&port>=1&&port<=65535)?port:4600));console.log('TOKENQ='+encodeURIComponent(process.env.AQ_TOKEN||e.AQ_TOKEN||'').replace(/'/g,'%27'));"') do set %%a=%%b
+rem and carry the token - or the page loads with no data. The reading
+rem lives in scripts\start-env.mjs (#67): inline JavaScript here was
+rem mangled by cmd quoting, delayed expansion, and %27 argument
+rem expansion. Shell values win, empty values mean "not set", an
+rem invalid PORT falls back to 4600, the token is only ever handled
+rem URL-encoded here, and TOKEN_FILE follows AQ_DATA_DIR (#79).
+for /f "tokens=1,* delims==" %%a in ('node scripts\start-env.mjs bat') do set %%a=%%b
 if "%PORT%"=="" set PORT=4600
 set URL=http://127.0.0.1:%PORT%
 set OPEN_URL=%URL%
@@ -72,12 +74,14 @@ echo Keep this window open while you use it. Press Ctrl+C to stop.
 echo.
 rem Open the browser once the server answers (background PowerShell helper).
 rem AQ_NO_OPEN=1 (used by CI) skips the browser and the failure pause.
+if "%TOKENQ%"=="" echo If the page asks for an access token, it is in: %TOKEN_FILE%
 if "%AQ_NO_OPEN%"=="1" goto :serve
-rem No AQ_TOKEN configured: the server generated one into
-rem data\.session-token so local processes (including agent employees)
+rem No AQ_TOKEN configured: the server generated one into the session
+rem token file (data\.session-token, or under AQ_DATA_DIR when set) so
+rem local processes (including agent employees)
 rem cannot call the API and approve their own work. The helper reads it
 rem after health passes and carries it into the browser once.
-start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; $open='%OPEN_URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; if($open -notmatch 'token='){ try { $t=(Get-Content 'data\.session-token' -Raw).Trim(); if($t){ $open=$u+'/?token='+[uri]::EscapeDataString($t) } } catch {} }; Start-Process $open; break } catch { Start-Sleep -Milliseconds 500 } }"
+start "" /min powershell -NoProfile -WindowStyle Hidden -Command "$u='%URL%'; $open='%OPEN_URL%'; for($i=0;$i -lt 60;$i++){ try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 ($u + '/api/health') | Out-Null; if($open -notmatch 'token='){ try { $t=(Get-Content '%TOKEN_FILE_PS%' -Raw).Trim(); if($t){ $open=$u+'/?token='+[uri]::EscapeDataString($t) } } catch {} }; Start-Process $open; break } catch { Start-Sleep -Milliseconds 500 } }"
 :serve
 node dist-server\server\index.js
 if errorlevel 1 goto :server_failed

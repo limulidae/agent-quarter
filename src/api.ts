@@ -26,18 +26,22 @@ const token =
 // `content-type: application/json` with an empty body (DELETE/GET).
 /**
  * Save a token the user typed into the token gate (#64) and reload
- * so every helper picks it up. Session storage only, like the
- * ?token= flow — never localStorage, never sent anywhere else.
+ * so every helper picks it up. Go through `/?token=` (#79): the
+ * server sets its HttpOnly session cookie only on that visit, so a
+ * pasted token survives new tabs and browser restarts like the
+ * start-file sign-in does — session storage alone forgot it with
+ * the tab. The page scrubs the token from the address bar on load
+ * (top of this file), so it does not linger in history.
  */
 export function saveTokenAndReload(value: string): void {
+  const trimmed = value.trim();
+  if (!trimmed) return;
   try {
-    sessionStorage.setItem('aq-token', value.trim());
+    sessionStorage.setItem('aq-token', trimmed);
   } catch {
-    /* private mode: fall back to the URL form below */
-    location.search = `?token=${encodeURIComponent(value.trim())}`;
-    return;
+    /* private mode: the cookie set by the visit below still works */
   }
-  location.reload();
+  location.href = `/?token=${encodeURIComponent(trimmed)}`;
 }
 
 const headers = (hasBody = false): Record<string, string> => ({
@@ -45,10 +49,28 @@ const headers = (hasBody = false): Record<string, string> => ({
   ...(token ? { authorization: `Bearer ${token}` } : {}),
 });
 
+/**
+ * How long the page waits for one request (#83). Most routes answer
+ * in well under a minute, but architect chat runs a whole AI program
+ * inside the request and the server allows that program 300s — a
+ * flat 60s client abort lost the finished plan and left the program
+ * spending quota. Give that one route the server's budget plus
+ * margin. (A job-id + live-push redesign would also survive proxies
+ * with their own limits; that is a bigger change, not done here.)
+ */
+export const ARCHITECT_CHAT_TIMEOUT_MS = 330_000;
+export function requestTimeoutMs(path: string): number {
+  return path === '/api/architect/chat' ? ARCHITECT_CHAT_TIMEOUT_MS : 60_000;
+}
+
 async function requestJson<T>(path: string, init: RequestInit, label: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { ...init, cache: 'no-store', signal: AbortSignal.timeout(60_000) });
+    res = await fetch(path, {
+      ...init,
+      cache: 'no-store',
+      signal: AbortSignal.timeout(requestTimeoutMs(path)),
+    });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'TimeoutError') {
       throw new Error(

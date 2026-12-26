@@ -110,6 +110,8 @@ function consequenceLabel(t: Messages, c: PreviewConsequence): string {
       return t.archConsDisabledRoutines(names);
     case 'reassigned-reports':
       return t.archConsReassignedReports(names);
+    case 'kept-confidential':
+      return t.archConsKeptConfidential(names);
     default:
       return t.archConsReportsMoveUp(names);
   }
@@ -153,6 +155,10 @@ export function ArchitectChat({
   const [busy, setBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  // #86: closing must not throw away a running call or a plan waiting
+  // for approval. (Keeping the conversation across a deliberate close
+  // needs the state lifted into App — see report.)
+  const closeGuardRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshBrains = async () => {
@@ -177,13 +183,17 @@ export function ArchitectChat({
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing) onClose();
+      if (event.key === 'Escape' && !event.isComposing && !closeGuardRef.current) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
   const pendingPlan = [...messages].reverse().find((m) => m.plan?.status === 'pending')?.plan;
+  closeGuardRef.current = busy || pendingPlan !== undefined;
+  const guardedClose = () => {
+    if (!closeGuardRef.current) onClose();
+  };
   const usableBrains = brains?.brains.filter((b) => b.usable) ?? [];
   // Known dead-end: no usable planning brain (or demo). Chips/input would
   // only earn the same no-brain reply, so disable them and let the
@@ -324,7 +334,7 @@ export function ArchitectChat({
     })[group];
 
   return createPortal(
-    <div className="arch-overlay" onClick={onClose}>
+    <div className="arch-overlay" onClick={guardedClose}>
       <section
         className="arch-card"
         role="dialog"
@@ -405,19 +415,25 @@ export function ArchitectChat({
                               {op.warning && (
                                 <span className="arch-warning">{warningLabel(t, op.warning)}</span>
                               )}
+                              {op.params.oldPrompt && (
+                                <span className="arch-prompt">
+                                  <span className="arch-prompt-label">{t.archOldPromptLabel}</span>
+                                  {op.params.oldPrompt}
+                                </span>
+                              )}
                               {op.params.prompt && (
                                 <span className="arch-prompt">
                                   <span className="arch-prompt-label">{t.archPromptLabel}</span>
                                   {op.params.prompt}
-                                  {(op.params.outward === 'true' || op.params.confidential === 'true') && (
-                                    <span className="arch-flags">
-                                      {op.params.outward === 'true' && (
-                                        <span className="arch-warning">{t.archFlagOutward}</span>
-                                      )}
-                                      {op.params.confidential === 'true' && (
-                                        <span className="arch-warning">{t.archFlagConfidential}</span>
-                                      )}
-                                    </span>
+                                </span>
+                              )}
+                              {(op.params.outward === 'true' || op.params.confidential === 'true') && (
+                                <span className="arch-flags">
+                                  {op.params.outward === 'true' && (
+                                    <span className="arch-warning">{t.archFlagOutward}</span>
+                                  )}
+                                  {op.params.confidential === 'true' && (
+                                    <span className="arch-warning">{t.archFlagConfidential}</span>
                                   )}
                                 </span>
                               )}

@@ -711,10 +711,23 @@ export default function App() {
         )}
 
         {tab === 'tasks' && (
-          <TasksPanel state={state} modelName={modelName} onChanged={refresh} panelAction={panelAction} />
+          <TasksPanel
+            state={state}
+            modelName={modelName}
+            onChanged={refresh}
+            panelAction={panelAction}
+            onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
+          />
         )}
 
-        {tab === 'routines' && <RoutinesPanel state={state} onChanged={refresh} panelAction={panelAction} />}
+        {tab === 'routines' && (
+          <RoutinesPanel
+            state={state}
+            onChanged={refresh}
+            panelAction={panelAction}
+            onActionHandled={(nonce) => setPanelAction((prev) => (prev?.nonce === nonce ? null : prev))}
+          />
+        )}
 
         {tab === 'approvals' && (
           <ApprovalsPanel
@@ -1092,6 +1105,17 @@ function EmployeeCard({
   );
 }
 
+/** Short board title for a task text: its first line, capped (#66). */
+export function taskTitleFromText(text: string): string {
+  const firstLine =
+    text
+      .split('\n')
+      .map((line) => line.trim())
+      .find(Boolean) ?? '';
+  const chars = [...firstLine];
+  return chars.length > 80 ? `${chars.slice(0, 79).join('')}…` : firstLine;
+}
+
 function TaskForm({
   state,
   onChanged,
@@ -1105,8 +1129,14 @@ function TaskForm({
   selectedEmployeeId?: string | null;
 }) {
   const t = useT();
-  const [title, setTitle] = useState('');
-  const [employeeId, setEmployeeId] = useState(state.employees[0]?.id ?? '');
+  const [text, setText] = useState('');
+  // #73: start aimed at the already-selected employee (org chart /
+  // palette jump, or returning to the office), not the first in list.
+  const [employeeId, setEmployeeId] = useState(() =>
+    selectedEmployeeId && state.employees.some((e) => e.id === selectedEmployeeId)
+      ? selectedEmployeeId
+      : (state.employees[0]?.id ?? ''),
+  );
   const [modelOverrideId, setModelOverrideId] = useState('');
   const [outward, setOutward] = useState(false);
   const [confidential, setConfidential] = useState(false);
@@ -1129,21 +1159,23 @@ function TaskForm({
   const effectiveModelOverrideId = state.models.some((m) => m.id === modelOverrideId) ? modelOverrideId : '';
   const submit = async () => {
     if (busy) return;
-    if (!title.trim()) {
+    if (!text.trim()) {
       setMessage(t.taskTitleRequired);
       return;
     }
     setBusy(true);
     try {
+      // #66: the whole text is the prompt (up to 20,000 chars on the
+      // server); only a short first line goes in the 500-char title.
       await postJson('/api/tasks', {
-        title,
-        prompt: title,
+        title: taskTitleFromText(text),
+        prompt: text,
         employeeId: effectiveEmployeeId,
         outward,
         confidential,
         modelOverrideId: effectiveModelOverrideId || null,
       });
-      setTitle('');
+      setText('');
       setMessage(outward ? t.dispatchedApproval : t.dispatched);
       await onChanged();
     } catch (err) {
@@ -1155,7 +1187,12 @@ function TaskForm({
   return (
     <div className="card">
       {!hideTitle && <h3>{t.dispatch}</h3>}
-      <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t.taskPlaceholder} />
+      <textarea
+        rows={3}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        placeholder={t.taskPlaceholder}
+      />
       <label>
         {t.employee}
         <select
@@ -1798,17 +1835,33 @@ const TASK_COLUMNS: {
   },
 ];
 
-/** Merge on-demand history pages with the pushed slice; pushed wins. */
-function mergeTasks(base: Task[], fresher: Task[]): Task[] {
+/**
+ * Merge on-demand history pages with the pushed slice; pushed wins.
+ * No size cap (#70): the pushed slice is bounded server-side and the
+ * extra copies only grow through explicit search/paging, while a cap
+ * silently dropped paged-in older tasks and left a dead Show-more.
+ */
+export function mergeTasks(base: Task[], fresher: Task[]): Task[] {
   const byId = new Map(base.map((task) => [task.id, task]));
   for (const task of fresher) {
     const existing = byId.get(task.id);
     // A full-text copy fetched for the detail view must not be
-    // overwritten by the pushed preview of the same finished task.
-    if (existing && !existing.historyTruncated && task.historyTruncated) continue;
+    // overwritten by the pushed preview of the SAME version (#69):
+    // once status or updatedAt moved on, the stored copy is stale
+    // (e.g. still "running") and the pushed preview must win so the
+    // board updates and the drawer refetches the full text.
+    if (
+      existing &&
+      !existing.historyTruncated &&
+      task.historyTruncated &&
+      existing.status === task.status &&
+      existing.updatedAt === task.updatedAt
+    ) {
+      continue;
+    }
     byId.set(task.id, task);
   }
-  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 1000);
+  return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 function TasksPanel({
@@ -1816,11 +1869,14 @@ function TasksPanel({
   modelName,
   onChanged,
   panelAction,
+  onActionHandled,
 }: {
   state: OfficeState;
   modelName: (id: string | null) => string;
   onChanged: () => Promise<void>;
   panelAction?: { kind: string; taskId?: string; nonce: number } | null;
+  /** #72: App clears the one-shot action so revisiting cannot re-run it. */
+  onActionHandled?: (nonce: number) => void;
 }) {
   const t = useT();
   const [query, setQuery] = useState('');
@@ -1836,6 +1892,11 @@ function TasksPanel({
   const [searchCounts, setSearchCounts] = useState<Record<string, number> | null>(null);
   const [searchTotal, setSearchTotal] = useState<number | null>(null);
   const [visibleLimit, setVisibleLimit] = useState<Record<string, number>>({});
+  // #70: paging owns its offset per column+filter. Counting loaded
+  // tasks instead skipped rows whenever old search hits / routine
+  // last-runs were already merged in.
+  const [pageState, setPageState] = useState<Record<string, { offset: number; exhausted: boolean }>>({});
+  const pageKey = (col: (typeof TASK_COLUMNS)[number]) => `${query.trim()}|${employeeId}|${col.key}`;
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<'json' | 'csv' | null>(null);
   const [downloadError, setDownloadError] = useState('');
@@ -1886,19 +1947,23 @@ function TasksPanel({
     if (panelAction.kind === 'new-task') setComposing(true);
     if (panelAction.kind === 'focus-task' && panelAction.taskId) setDetailId(panelAction.taskId);
   }
+  // #72: tell App to drop the action once taken; this panel unmounts
+  // on tab change, so a kept action would re-run on every revisit.
+  useEffect(() => {
+    if (panelAction) onActionHandled?.(panelAction.nonce);
+  }, [panelAction, onActionHandled]);
+  const focusFetchedRef = useRef<string | null>(null);
   useEffect(() => {
     if (panelAction?.kind !== 'focus-task' || !panelAction.taskId) return;
-    let cancelled = false;
+    if (focusFetchedRef.current === panelAction.taskId) return;
+    focusFetchedRef.current = panelAction.taskId;
+    // No cancellation on panelAction clearing (#72): the fetch must
+    // still land after App drops the one-shot action.
     fetchTask(panelAction.taskId)
-      .then((full) => {
-        if (!cancelled) setExtraTasks((prev) => mergeTasks(prev, [full]));
-      })
+      .then((full) => setExtraTasks((prev) => mergeTasks(prev, [full])))
       .catch(() => {
         /* detail drawer stays empty rather than showing a wrong task */
       });
-    return () => {
-      cancelled = true;
-    };
   }, [panelAction]);
   const allTasks = useMemo(() => mergeTasks(extraTasks, state.tasks), [extraTasks, state.tasks]);
   const detail = allTasks.find((x) => x.id === detailId) ?? null;
@@ -1940,17 +2005,46 @@ function TasksPanel({
   const showMore = async (col: (typeof TASK_COLUMNS)[number], shownCount: number) => {
     const loadedInColumn = filtered.filter((x) => col.statuses.includes(x.status)).length;
     setVisibleLimit((prev) => ({ ...prev, [col.key]: shownCount + 30 }));
-    if (loadedInColumn > shownCount || loadingMore) return;
+    const key = pageKey(col);
+    if (loadedInColumn > shownCount || loadingMore || pageState[key]?.exhausted) return;
     setLoadingMore(col.key);
     try {
-      const page = await fetchTasksPage({
-        q: query.trim() || undefined,
-        employeeId: employeeId === 'all' ? undefined : employeeId,
-        statuses: col.statuses,
-        offset: loadedInColumn,
-        limit: 30,
-      });
-      setExtraTasks((prev) => mergeTasks(prev, page.tasks));
+      // Scan from the newest in paging-owned steps (#70): pages may
+      // repeat already-loaded tasks (pushed slice, search hits), so
+      // keep going until 30 genuinely new ones arrive or the server
+      // runs out — then hide the button instead of leaving a dead one.
+      let offset = pageState[key]?.offset ?? 0;
+      const known = new Set(allTasks.map((x) => x.id));
+      const fetched: Task[] = [];
+      let fresh = 0;
+      let exhausted = false;
+      for (let i = 0; i < 40 && fresh < 30; i += 1) {
+        const page = await fetchTasksPage({
+          q: query.trim() || undefined,
+          employeeId: employeeId === 'all' ? undefined : employeeId,
+          statuses: col.statuses,
+          offset,
+          limit: 30,
+        });
+        offset += page.tasks.length;
+        if (page.tasks.length === 0) {
+          exhausted = true;
+          break;
+        }
+        for (const task of page.tasks) {
+          fetched.push(task);
+          if (!known.has(task.id)) {
+            known.add(task.id);
+            fresh += 1;
+          }
+        }
+        if (page.tasks.length < 30) {
+          exhausted = true;
+          break;
+        }
+      }
+      if (fetched.length > 0) setExtraTasks((prev) => mergeTasks(prev, fetched));
+      setPageState((prev) => ({ ...prev, [key]: { offset, exhausted } }));
     } catch {
       /* the button stays; a retry is one click */
     } finally {
@@ -2071,7 +2165,7 @@ function TasksPanel({
                         </button>
                       );
                     })}
-                    {total > tasks.length && (
+                    {total > tasks.length && !pageState[pageKey(col)]?.exhausted && (
                       <button
                         className="show-more"
                         disabled={loadingMore === col.key}
@@ -2101,7 +2195,19 @@ function TasksPanel({
       )}
       {detail && (
         <Drawer title={t.taskDetail} onClose={() => setDetailId(null)}>
-          <TaskDetail state={state} task={detail} modelName={modelName} onChanged={onChanged} />
+          <TaskDetail
+            key={detail.id}
+            state={state}
+            task={detail}
+            modelName={modelName}
+            onChanged={onChanged}
+            onOpenTask={(id) => {
+              setDetailId(id);
+              fetchTask(id)
+                .then((full) => setExtraTasks((prev) => mergeTasks(prev, [full])))
+                .catch(() => undefined);
+            }}
+          />
         </Drawer>
       )}
     </main>
@@ -2113,11 +2219,14 @@ function TaskDetail({
   task,
   modelName,
   onChanged,
+  onOpenTask,
 }: {
   state: OfficeState;
   task: Task;
   modelName: (id: string | null) => string;
   onChanged: () => Promise<void>;
+  /** #68: open the freshly redispatched task in this drawer. */
+  onOpenTask?: (id: string) => void;
 }) {
   const t = useT();
   const employee = state.employees.find((e) => e.id === task.employeeId);
@@ -2130,6 +2239,26 @@ function TaskDetail({
     try {
       await fn();
       await onChanged();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const [redispatched, setRedispatched] = useState(false);
+  const [redispatchNotice, setRedispatchNotice] = useState('');
+  // #68: a successful redispatch opens the new task and locks this
+  // button, so a second press cannot start a duplicate real run.
+  const redispatch = async () => {
+    if (busy || redispatched) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const created = await postJson<Task>(`/api/tasks/${task.id}/redispatch`, {});
+      setRedispatched(true);
+      setRedispatchNotice(t.dispatchedAgain);
+      await onChanged();
+      if (created?.id) onOpenTask?.(created.id);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : t.wizErrorGeneric);
     } finally {
@@ -2177,15 +2306,16 @@ function TaskDetail({
             </button>
           )}
           {canRedispatch && (
-            <button
-              className="primary"
-              disabled={busy}
-              onClick={() => void act(() => postJson(`/api/tasks/${task.id}/redispatch`, {}))}
-            >
+            <button className="primary" disabled={busy || redispatched} onClick={() => void redispatch()}>
               {t.dispatchAgain}
             </button>
           )}
         </div>
+      )}
+      {redispatchNotice && (
+        <p className="hint" role="status">
+          {redispatchNotice}
+        </p>
       )}
       {task.error && <p className="error">{task.error}</p>}
       {actionError && (
@@ -2220,10 +2350,13 @@ function RoutinesPanel({
   state,
   onChanged,
   panelAction,
+  onActionHandled,
 }: {
   state: OfficeState;
   onChanged: () => Promise<void>;
   panelAction?: { kind: string; taskId?: string; nonce: number } | null;
+  /** #72: App clears the one-shot action so revisiting cannot re-run it. */
+  onActionHandled?: (nonce: number) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState<Routine | 'new' | null>(null);
@@ -2232,6 +2365,10 @@ function RoutinesPanel({
     setHandledNonce(panelAction.nonce);
     if (panelAction.kind === 'new-routine') setEditing('new');
   }
+  // #72: tell App to drop the action once taken (see TasksPanel).
+  useEffect(() => {
+    if (panelAction) onActionHandled?.(panelAction.nonce);
+  }, [panelAction, onActionHandled]);
   const [message, setMessage] = useState('');
   const [runningIds, setRunningIds] = useState<ReadonlySet<string>>(new Set());
   // Next runs come from the server (its time zone is when routines fire).
@@ -2878,7 +3015,14 @@ function ApprovalsPanel({
       </details>
       {detail && (
         <Drawer title={t.taskDetail} onClose={() => setDetailId(null)}>
-          <TaskDetail state={state} task={detail} modelName={modelName} onChanged={onChanged} />
+          <TaskDetail
+            key={detail.id}
+            state={state}
+            task={detail}
+            modelName={modelName}
+            onChanged={onChanged}
+            onOpenTask={(id) => setDetailId(id)}
+          />
         </Drawer>
       )}
     </main>
@@ -3052,7 +3196,9 @@ function ModelForm({
         model: modelName,
         internal,
         endpoint,
-        apiKeyEnv: keyManaged ? undefined : apiKeyEnv || undefined,
+        // #96: empty means clear — send null, since undefined is
+        // dropped from JSON and the old variable name would stay.
+        apiKeyEnv: keyManaged ? undefined : apiKeyEnv.trim() || null,
       };
       if (model) await patchJson(`/api/models/${model.id}`, payload);
       else await postJson('/api/models', payload);
@@ -3873,7 +4019,11 @@ function EmployeeForm({
       setModelsRefreshing(false);
     }
   };
+  // #91: an internal service always runs its own configured model;
+  // a specific-model choice there would be silently ignored.
+  const brainInternal = state.models.find((m) => m.id === defaultModelId)?.internal ?? false;
   const chosenModelMissing =
+    !brainInternal &&
     modelName.trim() !== '' &&
     availableModels.length > 0 &&
     !availableModels.some((m) => m.id === modelName.trim());
@@ -3913,7 +4063,7 @@ function EmployeeForm({
       departmentId,
       managerId: managerId || null,
       defaultModelId,
-      modelName: modelName.trim(),
+      modelName: brainInternal ? '' : modelName.trim(),
       workspace,
       allowedModelIds: allowed,
       fallbackModelIds: fallback,
@@ -4036,22 +4186,29 @@ function EmployeeForm({
                 A known list becomes datalist suggestions, never a
                 cage: any name can still be typed. */}
             <input
-              value={modelName}
+              value={brainInternal ? '' : modelName}
+              disabled={brainInternal}
               onChange={(e) => setModelName(e.target.value)}
               placeholder={t.empModelTypePlaceholder}
               aria-label={t.empModelName}
-              list={availableModels.length > 0 ? 'emp-model-options' : undefined}
+              list={!brainInternal && availableModels.length > 0 ? 'emp-model-options' : undefined}
               autoComplete="off"
             />
-            {availableModels.length > 0 && (
+            {!brainInternal && availableModels.length > 0 && (
               <datalist id="emp-model-options">
                 {availableModels.map((m) => (
                   <option key={m.id} value={m.id} label={m.label} />
                 ))}
               </datalist>
             )}
-            <span className="hint">{availableModels.length > 0 ? t.empModelNameHint : t.empModelNone}</span>
-            {svcInfo?.modelsSupported && (
+            <span className="hint">
+              {brainInternal
+                ? t.empModelInternalHint
+                : availableModels.length > 0
+                  ? t.empModelNameHint
+                  : t.empModelNone}
+            </span>
+            {!brainInternal && svcInfo?.modelsSupported && (
               <span className="hint svc-models-meta">
                 {availableModels.length > 0 && <span>{t.svcModelsAvailable(availableModels.length)} </span>}
                 {svcInfo.modelsUpdatedAt && (
@@ -4075,7 +4232,9 @@ function EmployeeForm({
                 </button>
               </span>
             )}
-            {svcInfo?.modelsError && <span className="hint svc-account-warn">{svcInfo.modelsError}</span>}
+            {!brainInternal && svcInfo?.modelsError && (
+              <span className="hint svc-account-warn">{svcInfo.modelsError}</span>
+            )}
             {chosenModelMissing && (
               <span className="hint svc-account-warn">
                 {t.empModelMissing(modelName.trim())}{' '}

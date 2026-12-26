@@ -13,7 +13,7 @@ import {
   SETUP_API_KEY_ENV,
   SETUP_MODEL_ID,
 } from './config.js';
-import { pruneBackups, Store } from './store.js';
+import { parkQueuedTasksForShutdown, pruneBackups, Store } from './store.js';
 import { killAllCliChildren, resolveDraftPlan, runBrainPrompt } from './adapters.js';
 import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import { buildTaskHistoryExport, taskHistoryToCsv } from './taskExport.js';
@@ -205,6 +205,22 @@ app.addHook('onRequest', async (req, reply) => {
   // form is otherwise accepted only for the WebSocket upgrade
   // (browsers cannot set headers there); API routes take the
   // Authorization header or the cookie, keeping tokens out of URLs.
+  // Shutdown gate (#78): once stopping, no new work may be created,
+  // approved, or dispatched while running programs are being stopped.
+  // Reads still answer so the page can show the final state. This runs
+  // before the token check so it also holds with AQ_NO_TOKEN=1.
+  if (
+    api &&
+    config.stopping &&
+    decodedPathname(req.url) !== '/api/health' &&
+    req.method !== 'GET' &&
+    req.method !== 'HEAD'
+  ) {
+    await reply
+      .code(503)
+      .send({ error: 'Agent Quarter is stopping, so nothing new was started. Start it again to continue.' });
+    return;
+  }
   if (!config.token) return;
   const tokenMatches = (presented: string): boolean => {
     const expected = Buffer.from(config.token);
@@ -235,10 +251,17 @@ app.addHook('onRequest', async (req, reply) => {
   } catch {
     cookieToken = '';
   }
-  const presented = header.startsWith('Bearer ')
-    ? header.slice(7)
-    : cookieToken || (isWs ? (query ?? '') : '');
-  if (!tokenMatches(presented)) {
+  // Accept the request when ANY presented credential is right (#79):
+  // a stale cookie from an older token must not veto the correct
+  // token in the WebSocket address (that left the page open but
+  // without live updates), nor a correct Authorization header. The
+  // query form stays WebSocket-only, keeping tokens out of API URLs.
+  const candidates = [
+    header.startsWith('Bearer ') ? header.slice(7) : '',
+    cookieToken,
+    ...(isWs ? [query ?? ''] : []),
+  ];
+  if (!candidates.some((presented) => presented !== '' && tokenMatches(presented))) {
     await reply.code(401).send({ error: 'unauthorized' });
   }
 });
@@ -1497,25 +1520,25 @@ app.post('/api/config/import', async (req, reply) => {
     })
     .map((m) => m.name);
   // Restoring a backup replaces the company; keep the current one on
-  // disk first so picking the wrong file is recoverable.
-  let backupFile: string | null = null;
-  if (store.state.employees.length > 0) {
-    try {
-      const backupDir = join(config.dataDir, 'backups');
-      mkdirSync(backupDir, { recursive: true, mode: 0o700 });
-      backupFile = `org-before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
-      writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2), {
-        mode: 0o600,
-      });
-      pruneBackups(backupDir);
-    } catch (err) {
-      // The backup is the only way back from picking the wrong file;
-      // if it cannot be written, do not replace the company and do
-      // not pretend the safety net exists.
-      return reply.code(500).send({
-        error: `Restore not applied: the safety backup of your current company could not be saved (${err instanceof Error ? err.message : 'write failed'}). Free some disk space or fix the data folder, then try again.`,
-      });
-    }
+  // disk first so picking the wrong file is recoverable (#75). This
+  // always runs — even for an empty company — so the success answer
+  // can always name the safety copy the restore dialog promised.
+  let backupFile: string;
+  try {
+    const backupDir = join(config.dataDir, 'backups');
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    backupFile = `org-before-import-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+    writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2), {
+      mode: 0o600,
+    });
+    pruneBackups(backupDir);
+  } catch (err) {
+    // The backup is the only way back from picking the wrong file;
+    // if it cannot be written, do not replace the company and do
+    // not pretend the safety net exists.
+    return reply.code(500).send({
+      error: `Restore not applied: the safety backup of your current company could not be saved (${err instanceof Error ? err.message : 'write failed'}). Free some disk space or fix the data folder, then try again.`,
+    });
   }
   const previousConfigDefault = config.defaultBrainModelId;
   config.defaultBrainModelId = nextConfigDefault;
@@ -1539,7 +1562,7 @@ app.post('/api/config/import', async (req, reply) => {
   store.state.routines = nextRoutines;
   store.audit(
     'config.imported',
-    `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees` +
+    `Imported organization: ${body.departments.length} departments, ${body.employees.length} employees; previous company backed up to backups/${backupFile}` +
       (droppedRoutines.length
         ? `; routines dropped (employee not in import): ${droppedRoutines.join(', ')}`
         : '') +
@@ -1558,6 +1581,10 @@ app.post('/api/config/import', async (req, reply) => {
     adjustments: clean.adjustments,
     deadBrains,
     backupFile,
+    // Name the safety copy in words too (#75), so the page can show
+    // where the previous company went instead of a bare success.
+    backupPath: join('backups', backupFile),
+    message: `Restored. A copy of your previous company was saved first as backups/${backupFile} on this computer; restore that file to go back.`,
   };
 });
 
@@ -1837,7 +1864,7 @@ if (existsSync(distDir)) {
   });
 }
 
-startScheduler(store, config);
+const schedulerTimer = startScheduler(store, config);
 await app.listen({ host: '127.0.0.1', port: config.port });
 console.log(
   config.token
@@ -1845,23 +1872,59 @@ console.log(
     : `Agent Quarter running at http://127.0.0.1:${config.port} (AQ_NO_TOKEN=1: local API is unauthenticated)`,
 );
 
-// Graceful shutdown: stop agent CLIs first so no execute-phase child
-// outlives the server and acts after the boss thinks everything
-// stopped, then close HTTP/WS. A second signal forces exit.
+// Graceful shutdown (#78): mark stopping FIRST, park every queued
+// task, and stop the scheduler — all synchronously, before any await
+// — so the dispatch pump cannot start the next waiting task (or a
+// routine fire a new one) in the moment a stopped task ends. Then
+// stop agent CLIs so no execute-phase child outlives the server and
+// acts after the boss thinks everything stopped, and close HTTP/WS.
+// A second signal forces exit.
 let shuttingDown = false;
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
+    config.stopping = true;
+    store.stopping = true;
+    clearInterval(schedulerTimer);
+    const parked = parkQueuedTasksForShutdown(store.state);
+    if (parked > 0) {
+      store.save();
+      console.log(`Parked ${parked} waiting task(s); none will start while stopping.`);
+    }
     // Wait for the CLIs to actually die (bounded inside
     // killProcessTree) before exiting: exiting first kills the
     // SIGKILL escalation timer and orphans a SIGTERM-ignoring
-    // execute CLI, which then acts after the server is gone.
-    setTimeout(() => process.exit(0), 8000).unref();
+    // execute CLI, which then acts after the server is gone. The
+    // hard cap only fires if something below wedges.
+    setTimeout(() => process.exit(0), 15_000).unref();
     void (async () => {
-      const stopped = await killAllCliChildren();
+      // Kill in rounds: a running task whose program was just stopped
+      // may try its fallback model before it notices, spawning a new
+      // CLI after the first snapshot. Keep stopping children until a
+      // round after a short pause finds none (bounded, so a program
+      // that ignores SIGTERM still gets its SIGKILL escalation).
+      let stopped = 0;
+      const deadline = Date.now() + 12_000;
+      for (;;) {
+        const round = await killAllCliChildren();
+        stopped += round;
+        if (Date.now() > deadline) break;
+        await new Promise((resolvePromise) => setTimeout(resolvePromise, 300));
+        if (round === 0) {
+          // One quiet round after the pause: nothing new spawned.
+          const confirm = await killAllCliChildren();
+          stopped += confirm;
+          if (confirm === 0) break;
+        }
+      }
       if (stopped > 0) console.log(`Stopped ${stopped} running agent task(s).`);
-      await app.close().catch(() => undefined);
+      // Closing can wait on an open request/WebSocket; bound it so
+      // shutdown still finishes promptly once programs are stopped.
+      await Promise.race([
+        app.close().catch(() => undefined),
+        new Promise((resolvePromise) => setTimeout(resolvePromise, 3000)),
+      ]);
       process.exit(0);
     })();
   });

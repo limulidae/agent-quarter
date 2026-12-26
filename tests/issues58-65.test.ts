@@ -157,7 +157,10 @@ test('#58 moving brains clears the specific model (disconnect / default brain)',
 
 test('#59 specific model is a text input with suggestions, never a cage', () => {
   const app = readFileSync('src/App.tsx', 'utf8');
-  assert.match(app, /list=\{availableModels\.length > 0 \? 'emp-model-options' : undefined\}/);
+  assert.match(
+    app,
+    /list=\{!brainInternal && availableModels\.length > 0 \? 'emp-model-options' : undefined\}/,
+  );
   assert.match(app, /<datalist id="emp-model-options">/);
   assert.match(app, /placeholder=\{t\.empModelTypePlaceholder\}/);
   // Brain switch in the form clears the specific model (#58).
@@ -300,16 +303,19 @@ test('#64 .env empty values are unset, inline comments stripped, port falls back
 });
 
 test('#64 start files open the .env port and carry the token', () => {
+  // #67: .env reading lives in scripts/start-env.mjs (cmd quoting made
+  // inline JS in start.bat a syntax error); start files call it.
+  assert.match(readFileSync('scripts/start-env.mjs', 'utf8'), /\.env/, 'start-env reads .env');
   for (const name of ['start.sh', 'start.command']) {
     const s = readFileSync(name, 'utf8');
-    assert.match(s, /readFileSync\('\.env'/, `${name} reads .env`);
+    assert.match(s, /scripts\/start-env\.mjs shell/, `${name} reads .env via start-env`);
     assert.match(s, /OPEN_URL="\$\{URL\}\/\?token=\$\{TOKENQ\}"/, `${name} opens token URL`);
     assert.match(s, /open "\$\{OPEN_URL\}"/, `${name} opens OPEN_URL`);
   }
   const bat = readFileSync('start.bat');
   assert.ok(bat.includes(Buffer.from('\r\n')), 'start.bat keeps CRLF');
   const batText = bat.toString('ascii');
-  assert.match(batText, /readFileSync\('\.env'/);
+  assert.match(batText, /scripts\\start-env\.mjs bat/);
   assert.match(batText, /set OPEN_URL=%URL%\/\?token=%TOKENQ%/);
   assert.match(batText, /Start-Process \$open/);
 });

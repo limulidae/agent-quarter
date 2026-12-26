@@ -29,10 +29,11 @@ fi
 
 # PORT / AQ_TOKEN may live in .env next to this script (#64): the
 # server reads .env too, so the browser must open the same port —
-# and carry the token — or the page loads with no data. Shell values
-# win, empty values mean "not set", and an invalid PORT falls back
-# to 4600 instead of a random port nobody opens.
-eval "$(node -e "const fs=require('fs');let e={};try{for(const l of fs.readFileSync('.env','utf8').split(/\r?\n/)){const m=/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(l);if(!m)continue;let v=m[2].trim();const q=(v.startsWith('\"')&&v.endsWith('\"')&&v.length>=2)||(v.startsWith(String.fromCharCode(39))&&v.endsWith(String.fromCharCode(39))&&v.length>=2);v=q?v.slice(1,-1):v.replace(/\s+#.*$/,'').trim();if(v&&!(m[1]in e))e[m[1]]=v;}}catch{}const port=Number(process.env.PORT||e.PORT);console.log('PORT=\\''+((Number.isInteger(port)&&port>=1&&port<=65535)?port:4600)+'\\'');console.log('TOKENQ=\\''+encodeURIComponent(process.env.AQ_TOKEN||e.AQ_TOKEN||'').replace(/'/g,'%27')+'\\'');" 2>/dev/null)"
+# and carry the token — or the page loads with no data. The reading
+# lives in scripts/start-env.mjs (#67), shared by all three start
+# files: shell values win, empty values mean "not set", an invalid
+# PORT falls back to 4600, and TOKEN_FILE follows AQ_DATA_DIR (#79).
+eval "$(node scripts/start-env.mjs shell 2>/dev/null)"
 PORT="${PORT:-4600}"
 URL="http://127.0.0.1:${PORT}"
 OPEN_URL="${URL}"
@@ -85,12 +86,14 @@ for _ in $(seq 1 60); do
   sleep 0.5
 done
 
-# No AQ_TOKEN configured: the server generated one into
-# data/.session-token so local processes (including agent employees)
-# cannot call the API and approve their own work. Carry it into the
-# browser once; the page trades it for a session cookie.
-if [ "${READY}" = "1" ] && [ -z "${TOKENQ:-}" ] && [ -f data/.session-token ]; then
-  SESSION_TOKEN="$(tr -d '\r\n' < data/.session-token)"
+# No AQ_TOKEN configured: the server generated one into the session
+# token file (data/.session-token, or under AQ_DATA_DIR when set) so
+# local processes (including agent employees) cannot call the API and
+# approve their own work. Carry it into the browser once; the page
+# trades it for a session cookie.
+TOKEN_FILE="${TOKEN_FILE:-data/.session-token}"
+if [ "${READY}" = "1" ] && [ -z "${TOKENQ:-}" ] && [ -f "${TOKEN_FILE}" ]; then
+  SESSION_TOKEN="$(tr -d '\r\n' < ${TOKEN_FILE})"
   if [ -n "${SESSION_TOKEN}" ]; then OPEN_URL="${URL}/?token=${SESSION_TOKEN}"; fi
 fi
 if [ "${READY}" = "1" ] && [ -n "${AQ_NO_OPEN:-}" ]; then
@@ -102,6 +105,10 @@ elif [ "${READY}" = "1" ]; then
   esac
 else
   echo "The server is taking a while. Try opening ${URL} in your browser."
+fi
+
+if [ -z "${TOKENQ:-}" ]; then
+  echo "If the page asks for an access token, it is in: ${TOKEN_FILE}"
 fi
 
 wait "${SERVER_PID}"
