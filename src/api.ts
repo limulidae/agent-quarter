@@ -33,6 +33,26 @@ const token =
  * the tab. The page scrubs the token from the address bar on load
  * (top of this file), so it does not linger in history.
  */
+/**
+ * Check a pasted master key BEFORE reloading with it: a wrong key used
+ * to reload into the same gate with no explanation. /api/setup/status
+ * is master-only, so 200 means the key is right and 401/403 means it
+ * is not; anything else is a connection problem, reported as such.
+ */
+export async function verifyMasterKey(value: string): Promise<'ok' | 'wrong' | 'unreachable'> {
+  try {
+    const res = await fetch('/api/setup/status', {
+      headers: { authorization: `Bearer ${value.trim()}` },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (res.ok) return 'ok';
+    return res.status === 401 || res.status === 403 ? 'wrong' : 'unreachable';
+  } catch {
+    return 'unreachable';
+  }
+}
+
 export function saveTokenAndReload(value: string): void {
   const trimmed = value.trim();
   if (!trimmed) return;
@@ -105,8 +125,14 @@ export async function fetchState(): Promise<OfficeState> {
 }
 
 /** Unauthenticated welcome probe: has first-time setup happened yet? */
-export async function fetchWelcome(): Promise<{ configured: boolean }> {
-  return requestJson<{ configured: boolean }>('/api/welcome', {}, 'welcome');
+export async function fetchWelcome(): Promise<{ configured: boolean; signedIn?: boolean }> {
+  // Carry the header token too: a browser that blocked the session
+  // cookie still signs in by header, and welcome must say so.
+  return requestJson<{ configured: boolean; signedIn?: boolean }>(
+    '/api/welcome',
+    { headers: headers() },
+    'welcome',
+  );
 }
 
 export interface PairedDeviceInfo {

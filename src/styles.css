@@ -4668,3 +4668,117 @@ html[data-theme='dark'] .search-results button:hover {
   max-height: 180px;
   overflow: auto;
 }
+
+/* ---- Round 21: phone reachability, wizard footer, gate, contrast ---- */
+/* The devices button was the first .ghost in the header, so the mobile
+   rule meant to hide the Cmd+K palette hid Connect phone instead —
+   pairing was unreachable on the very phones it is for. */
+@media (max-width: 760px) {
+  .header-side .ghost:first-of-type {
+    display: inline-flex;
+  }
+  .header-side .palette-btn {
+    display: none;
+  }
+  .header-side .devices-btn {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 8px;
+  }
+}
+/* Wizard above the phone bottom nav (110), like drawers (115); the
+   sticky footer sits flush with the card's bottom edge instead of
+   hanging 30px past it (which clipped the CTA, worst in dark mode),
+   and the welcome/done CTA sticks too so it is always reachable. */
+.wiz-overlay {
+  z-index: 115;
+}
+.wiz-card {
+  max-height: calc(100dvh - 36px);
+  padding-bottom: 0;
+}
+.wiz-body {
+  padding-bottom: 26px;
+}
+.wiz-actions {
+  bottom: 0;
+  margin: 14px -30px 0;
+  padding: 16px 30px calc(16px + env(safe-area-inset-bottom));
+  border-radius: 0 0 26px 26px;
+}
+.wiz-body.center .primary.big {
+  position: sticky;
+  bottom: 16px;
+  z-index: 1;
+  /* solid halo so scrolling text never shows through around the CTA */
+  box-shadow:
+    0 0 0 14px color-mix(in srgb, var(--card) 88%, transparent),
+    0 10px 24px -12px rgba(0, 0, 0, 0.45);
+}
+@media (max-width: 760px) {
+  .wiz-overlay {
+    padding: 10px;
+  }
+  .wiz-card {
+    max-height: calc(100dvh - 20px);
+  }
+  .wiz-actions {
+    margin: 14px -18px 0;
+    padding: 14px 18px calc(14px + env(safe-area-inset-bottom));
+  }
+}
+/* Sign-in gate: language switch row + first-setup download link. */
+.gate-toprow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.gate-download {
+  display: inline-flex;
+  align-items: center;
+  padding: 14px 28px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #5d8a38, var(--accent));
+  color: #fff;
+  font-weight: 700;
+  font-size: 17px;
+  text-decoration: none;
+  box-shadow: 0 8px 20px -10px rgba(79, 119, 45, 0.8);
+}
+html[data-theme='dark'] .gate-download {
+  color: #14240f;
+}
+/* Org breadcrumb: white text on the dark theme's light-green accent
+   was unreadable; dark text on that accent reads in both. */
+html[data-theme='dark'] button.crumb-current {
+  /* the generic dark button rule outranks button.crumb-current, so
+     restate the accent fill here or the pill stays card-dark */
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #14240f;
+}
+html[data-theme='dark'] .org-breadcrumb .crumb-sep {
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  /* Brand mark + phone + theme + language must fit one slim row:
+     the wordmark yields instead of sliding under the buttons. */
+  .brand-text {
+    display: none;
+  }
+  .header-side .locale-select {
+    min-width: 92px;
+  }
+}
+/* Current breadcrumb is disabled (you are here) but must not fade:
+   the generic disabled opacity washed it out in dark mode. */
+button.crumb-current:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.gate-toprow .locale-select {
+  width: auto;
+  flex: none;
+  margin-left: auto;
+}

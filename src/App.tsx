@@ -41,6 +41,7 @@ import {
   fetchSetupStatus,
   type ScheduleInfo,
   fetchState,
+  fetchWelcome,
   fetchTask,
   fetchTasksPage,
   patchJson,
@@ -96,7 +97,24 @@ export default function App() {
   const t = MESSAGES[locale];
   const [state, setState] = useState<OfficeState | null>(null);
   const [error, setError] = useState('');
-  const [needsToken, setNeedsToken] = useState(false);
+  // 'checking' until /api/welcome answers: an unauthenticated visitor
+  // gets the gate WITHOUT the page first opening the WebSocket or
+  // calling authed APIs (a spray of console 401s). Only 'in' starts
+  // live updates, polling, and the setup-status check.
+  const [auth, setAuth] = useState<'checking' | 'in' | 'gate'>('checking');
+  useEffect(() => {
+    let live = true;
+    fetchWelcome()
+      .then((w) => {
+        if (live) setAuth(w.signedIn === false ? 'gate' : 'in');
+      })
+      .catch(() => {
+        if (live) setAuth('in'); // older server: try the office, 401 gates below
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
   const [devicesOpen, setDevicesOpen] = useState(false);
   const [live, setLive] = useState(false);
   const [tab, setTab] = useState<Tab>('office');
@@ -194,10 +212,11 @@ export default function App() {
     }
   }, []);
   useEffect(() => {
+    if (auth !== 'in') return;
     // First-run check: show the setup wizard when no AI service is set up.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refreshSetup();
-  }, [refreshSetup]);
+  }, [refreshSetup, auth]);
 
   const turnOffDemo = useCallback(async () => {
     try {
@@ -217,7 +236,7 @@ export default function App() {
     } catch (err) {
       // #64: a 401 with no state means AQ_TOKEN is set and this page
       // arrived without it — show the token gate, not a dead skeleton.
-      if ((err as { status?: number })?.status === 401 || String(err).includes('401')) setNeedsToken(true);
+      if ((err as { status?: number })?.status === 401 || String(err).includes('401')) setAuth('gate');
       setError(`${t.connectError}：${String(err)}`);
     }
   }, [t]);
@@ -226,6 +245,7 @@ export default function App() {
   // Applying pushed state never resets the 3D camera (Office3D keeps its
   // scene) or form drafts (editors hold local state, see below).
   useEffect(() => {
+    if (auth !== 'in') return;
     // Initial state arrives as the first WebSocket frame. Fetching
     // /api/state as well would download and parse the same state
     // twice on every page load, so refresh() is only the fallback:
@@ -250,13 +270,13 @@ export default function App() {
       clearTimeout(fallback);
       unsubscribe();
     };
-  }, [refresh]);
+  }, [refresh, auth]);
 
   useEffect(() => {
-    if (live) return;
+    if (live || auth !== 'in') return;
     const timer = setInterval(() => void refresh(), 15_000);
     return () => clearInterval(timer);
-  }, [live, refresh]);
+  }, [live, refresh, auth]);
 
   const floors = useMemo(
     () => (state ? [...new Set(state.departments.map((d) => d.floor))].sort((a, b) => a - b) : []),
@@ -276,8 +296,8 @@ export default function App() {
     localStorage.setItem('aq-locale', next);
   };
 
-  if (!state && needsToken) {
-    return <SignInGate t={t} />;
+  if (!state && auth === 'gate') {
+    return <SignInGate t={t} locale={locale} onLocaleChange={switchLocale} />;
   }
 
   if (!state) {
@@ -364,7 +384,13 @@ export default function App() {
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
             </span>
-            <button type="button" className="ghost" onClick={() => setDevicesOpen(true)}>
+            <button
+              type="button"
+              className="ghost devices-btn"
+              aria-label={t.devicesButton}
+              title={t.devicesButton}
+              onClick={() => setDevicesOpen(true)}
+            >
               <Icon name="phone" /> <span className="theme-label">{t.devicesButton}</span>
             </button>
             <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>

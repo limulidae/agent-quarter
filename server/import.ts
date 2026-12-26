@@ -1,5 +1,6 @@
 import type { AdapterKind, Department, Employee, ModelConfig, Routine } from '../shared/types.js';
 import { modelNameError } from './routing.js';
+import { isValidCron } from '../shared/schedule.js';
 
 /**
  * Strict sanitizer for organization imports (company backups).
@@ -343,8 +344,16 @@ export function sanitizeImport(
       const name = clampStr(raw.name, `routine ${id.value} name`, 200, adjustments);
       if ('error' in name) return name;
       if (!name.value.trim()) return { error: `routine ${id.value} needs a name` };
-      const cron = clampStr(raw.cron, `routine "${name.value}" cron`, 100, adjustments);
-      if ('error' in cron) return cron;
+      // A schedule must never be truncated into a DIFFERENT schedule,
+      // and an unreadable one must not import as a routine that
+      // silently never fires: refuse just this routine and name it.
+      if (typeof raw.cron !== 'string' || raw.cron.length > 100 || !isValidCron(raw.cron)) {
+        adjustments.push(
+          `routine "${name.value}" was not imported — its schedule is not a readable cron expression`,
+        );
+        continue;
+      }
+      const cron = { value: raw.cron };
       const employeeId = refId(raw.employeeId, `routine "${name.value}" employeeId`);
       if ('error' in employeeId) return employeeId;
       const title = clampStr(raw.title, `routine "${name.value}" title`, 500, adjustments, name.value);

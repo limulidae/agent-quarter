@@ -73,12 +73,13 @@ test('pairing: device session resolves, revoke invalidates, file holds only hash
 test('pairing routes: welcome is public-boolean-only, claim needs no key, device cookie opens the office', async () => {
   const server = await startTestServer();
   try {
-    // Welcome: no key, and nothing but the configured boolean leaks.
+    // Welcome: no key, and nothing but the configured/signedIn booleans leak.
     const welcome = await fetch(`${server.base}/api/welcome`);
     assert.equal(welcome.status, 200);
     const welcomeBody = (await welcome.json()) as Record<string, unknown>;
-    assert.deepEqual(Object.keys(welcomeBody), ['configured']);
+    assert.deepEqual(Object.keys(welcomeBody).sort(), ['configured', 'signedIn']);
     assert.equal(typeof welcomeBody.configured, 'boolean');
+    assert.equal(welcomeBody.signedIn, false);
 
     // Start requires sign-in.
     const anonStart = await fetch(`${server.base}/api/pairing/start`, { method: 'POST', body: '{}' });

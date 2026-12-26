@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { Messages } from './i18n';
+import type { Locale, Messages } from './i18n';
 import { Icon } from './Icon';
 import {
   claimPairing,
@@ -10,6 +10,7 @@ import {
   revokeDevice,
   saveTokenAndReload,
   startPairing,
+  verifyMasterKey,
   type PairedDeviceInfo,
 } from './api';
 
@@ -29,13 +30,23 @@ function isLocalAddress(hostname: string): boolean {
   );
 }
 
-export function SignInGate({ t }: { t: Messages }) {
+export function SignInGate({
+  t,
+  locale,
+  onLocaleChange,
+}: {
+  t: Messages;
+  locale: Locale;
+  onLocaleChange: (next: Locale) => void;
+}) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [code, setCode] = useState('');
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [keyMessage, setKeyMessage] = useState('');
+  const [keyBusy, setKeyBusy] = useState(false);
   const pairFromLink = useRef(new URLSearchParams(location.search).get('pair'));
 
   useEffect(() => {
@@ -52,18 +63,32 @@ export function SignInGate({ t }: { t: Messages }) {
     };
   }, []);
 
-  const claim = useCallback(async (value: string) => {
-    setBusy(true);
-    setMessage('');
-    try {
-      await claimPairing(value, guessDeviceName());
-      // Session cookie is set; reload into the office with a clean URL.
-      location.href = '/';
-    } catch (err) {
-      setMessage(String(err instanceof Error ? err.message : err));
-      setBusy(false);
-    }
-  }, []);
+  const claim = useCallback(
+    async (value: string) => {
+      setBusy(true);
+      setMessage('');
+      try {
+        await claimPairing(value, guessDeviceName());
+        // Session cookie is set; reload into the office with a clean URL.
+        location.href = '/';
+      } catch (err) {
+        // The server's pairing errors are English; map by status so a
+        // zh-TW gate never shows raw English (or vice versa).
+        const status = (err as { status?: number })?.status;
+        setMessage(
+          status === 401
+            ? t.gateCodeMismatch
+            : status === 410
+              ? t.gateCodeExpired
+              : status === 429
+                ? t.gateCodeTooMany
+                : t.devicesError,
+        );
+        setBusy(false);
+      }
+    },
+    [t],
+  );
 
   // QR scan lands here with ?pair=123456 — connect immediately, and
   // scrub the one-time code from the address bar either way.
@@ -85,6 +110,18 @@ export function SignInGate({ t }: { t: Messages }) {
   return (
     <div className="gate-wrap">
       <main className="gate-card">
+        <div className="gate-toprow">
+          <span />
+          <select
+            className="locale-select"
+            aria-label="Language"
+            value={locale}
+            onChange={(e) => onLocaleChange(e.target.value as Locale)}
+          >
+            <option value="en">English</option>
+            <option value="zh-TW">繁體中文</option>
+          </select>
+        </div>
         <p className="gate-brand">
           <span className="brand-mark" aria-hidden="true">
             <Icon name="building" size={24} />
@@ -96,6 +133,16 @@ export function SignInGate({ t }: { t: Messages }) {
           <>
             <h1>{t.firstTitle}</h1>
             <p className="gate-lede">{t.firstBody}</p>
+            <p>
+              <a
+                className="primary big gate-download"
+                href="https://github.com/limulidae/agent-quarter/releases"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t.gateDownload}
+              </a>
+            </p>
             <ol className="gate-steps">
               {t.firstSteps.map((step, i) => (
                 <li key={step}>
@@ -176,7 +223,17 @@ export function SignInGate({ t }: { t: Messages }) {
                 className="gate-code-row"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  if (key.trim()) saveTokenAndReload(key);
+                  if (!key.trim() || keyBusy) return;
+                  setKeyBusy(true);
+                  setKeyMessage('');
+                  void verifyMasterKey(key).then((verdict) => {
+                    if (verdict === 'ok') {
+                      saveTokenAndReload(key);
+                      return;
+                    }
+                    setKeyBusy(false);
+                    setKeyMessage(verdict === 'wrong' ? t.gateWrongKey : t.connectError);
+                  });
                 }}
               >
                 <input
@@ -187,10 +244,15 @@ export function SignInGate({ t }: { t: Messages }) {
                   placeholder={t.gateKeyPlaceholder}
                   aria-label={t.gateKeyPlaceholder}
                 />
-                <button type="submit" className="primary" disabled={!key.trim()}>
+                <button type="submit" className="primary" disabled={!key.trim() || keyBusy}>
                   {t.gateKeySubmit}
                 </button>
               </form>
+              {keyMessage && (
+                <p className="error" role="alert">
+                  {keyMessage}
+                </p>
+              )}
             </details>
           </>
         )}
@@ -317,7 +379,7 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
 
         <h3>{t.devicesListTitle}</h3>
         {devices === null ? (
-          <p className="hint">{t.loading}</p>
+          <p className="hint">{t.devicesLoading}</p>
         ) : devices.length === 0 ? (
           <p className="hint">{t.devicesNone}</p>
         ) : (

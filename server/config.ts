@@ -14,6 +14,7 @@ import type { AdapterKind } from '../shared/types.js';
 import type { ServiceId } from '../shared/services.js';
 import {
   CONFIG_SCHEMA_VERSION,
+  MigrationError,
   assertNotFromFuture,
   backupBeforeMigration,
   migrateConfig,
@@ -426,7 +427,16 @@ export function loadConfig(): AppConfig {
       loadedVersion < CONFIG_SCHEMA_VERSION
         ? backupBeforeMigration(localPath, join(dataDir, 'backups'), 'config', loadedVersion)
         : null;
-    const result = migrateConfig(local);
+    let result: ReturnType<typeof migrateConfig>;
+    try {
+      result = migrateConfig(local);
+    } catch (err) {
+      // Only now may the message mention the backup: it exists.
+      if (err instanceof MigrationError && backup && !err.backupSaved) {
+        throw new MigrationError(err.what, err.detail, true);
+      }
+      throw err;
+    }
     if (result.migrated) {
       const tmp = `${localPath}.tmp`;
       writeFileSync(tmp, `${JSON.stringify(result.value, null, 2)}\n`, { mode: 0o600 });

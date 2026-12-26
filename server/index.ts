@@ -162,6 +162,117 @@ try {
 }
 // 8MB: a full-company backup with many employees must fit, but imports
 // are untrusted input and never need unbounded bodies.
+/**
+ * Who is calling: the master key (the computer itself) or one paired
+ * device. A paired phone is the owner's, so it may view state, dispatch
+ * and approve work, run routines, and edit the org — but it is NOT the
+ * master. Credential/key/company-replace surfaces stay master-only:
+ * starting pairing (a stolen phone must not mint more sessions),
+ * revoking OTHER devices (self-revoke is fine), first-run setup,
+ * company export/import, and connecting/disconnecting/testing AI
+ * services (those handle API keys). The auth hook tags every request
+ * with its credential; live sockets remember theirs so revoking a
+ * device also ends its already-open WebSocket(s).
+ */
+type AqCredential = { kind: 'master' } | { kind: 'device'; deviceId: string };
+declare module 'fastify' {
+  interface FastifyRequest {
+    aqCredential?: AqCredential;
+  }
+}
+interface LiveSocket {
+  send: (data: string) => void;
+  readyState: number;
+  bufferedAmount: number;
+  ping: () => void;
+  terminate: () => void;
+  close: (code?: number) => void;
+  on: (event: string, listener: () => void) => void;
+}
+const sockets = new Set<LiveSocket>();
+const socketCredential = new WeakMap<LiveSocket, AqCredential>();
+function terminateDeviceSockets(deviceId: string): void {
+  for (const socket of sockets) {
+    const credential = socketCredential.get(socket);
+    if (credential?.kind === 'device' && credential.deviceId === deviceId) {
+      sockets.delete(socket);
+      try {
+        socket.terminate();
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}
+/** Routes a paired device must never reach (see AqCredential above). */
+function isMasterOnlyRoute(method: string, pathname: string, deviceId: string): boolean {
+  if (method === 'POST' && pathname === '/api/pairing/start') return true;
+  const revoke = /^\/api\/pairing\/devices\/([^/]+)$/.exec(pathname);
+  if (method === 'DELETE' && revoke) {
+    let target = revoke[1];
+    try {
+      target = decodeURIComponent(target);
+    } catch {
+      /* keep raw; it will not match the device id */
+    }
+    return target !== deviceId;
+  }
+  if (pathname === '/api/setup' || pathname.startsWith('/api/setup/')) return true;
+  if (pathname === '/api/config/export' || pathname === '/api/config/import') return true;
+  if (
+    method === 'POST' &&
+    (pathname === '/api/services/connect' ||
+      pathname === '/api/services/disconnect' ||
+      pathname === '/api/services/test')
+  )
+    return true;
+  return false;
+}
+const DEVICE_SCOPE_ERROR =
+  'This needs the master key on the computer where Agent Quarter runs. ' +
+  'A paired phone cannot change sign-in, keys, or replace the company.';
+
+function cookieValue(cookieHeader: string | undefined, name: string): string {
+  const raw = new RegExp(`(?:^|;\\s*)${name}=([^;]*)`).exec(cookieHeader ?? '')?.[1];
+  if (!raw) return '';
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return '';
+  }
+}
+function masterTokenMatches(presented: string): boolean {
+  if (!config.token || !presented) return false;
+  const expected = Buffer.from(config.token);
+  const given = Buffer.from(presented);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+/**
+ * Resolve the credential a request presents, or null. ANY correct
+ * credential wins (#79): a stale cookie must not veto a correct
+ * header/query token. The query form is WebSocket-only (browsers
+ * cannot set headers there), keeping tokens out of API URLs. With no
+ * key configured (AQ_NO_TOKEN opt-in) and no device session, the
+ * caller is the local owner: master.
+ */
+function presentedCredential(
+  headers: { authorization?: string; cookie?: string },
+  queryToken?: string,
+): AqCredential | null {
+  const header = headers.authorization ?? '';
+  const candidates = [
+    header.startsWith('Bearer ') ? header.slice(7) : '',
+    cookieValue(headers.cookie, 'aq_session'),
+    ...(queryToken !== undefined ? [queryToken] : []),
+  ];
+  if (candidates.some((presented) => masterTokenMatches(presented))) return { kind: 'master' };
+  const deviceSecret = cookieValue(headers.cookie, 'aq_device');
+  const device = deviceSecret ? pairing.deviceForSecret(deviceSecret) : null;
+  if (device) return { kind: 'device', deviceId: device.id };
+  if (!config.token) return { kind: 'master' };
+  return null;
+}
+
 const app = Fastify({ logger: false, bodyLimit: 8 * 1024 * 1024 });
 
 // Cross-site / DNS-rebinding guard for every API route, including the
@@ -226,17 +337,11 @@ app.addHook('onRequest', async (req, reply) => {
       .send({ error: 'Agent Quarter is stopping, so nothing new was started. Start it again to continue.' });
     return;
   }
-  if (!config.token) return;
-  const tokenMatches = (presented: string): boolean => {
-    const expected = Buffer.from(config.token);
-    const given = Buffer.from(presented);
-    return given.length === expected.length && timingSafeEqual(given, expected);
-  };
   const secureCookie =
     req.headers['x-forwarded-proto'] === 'https' || req.protocol === 'https' ? '; Secure' : '';
   if (!api) {
     const queryToken = (req.query as Record<string, string> | undefined)?.token;
-    if (queryToken && tokenMatches(queryToken)) {
+    if (config.token && queryToken && masterTokenMatches(queryToken)) {
       reply.header(
         'set-cookie',
         `aq_session=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secureCookie}`,
@@ -251,7 +356,8 @@ app.addHook('onRequest', async (req, reply) => {
   // Welcome is key-exempt so an unauthenticated visitor can be told the
   // truth in plain words: not set up yet (do first setup on the computer
   // itself) vs set up (pair this device / use your key). It reveals only
-  // that one boolean — no company name, services, or state.
+  // two booleans (configured, and whether this request is signed in) —
+  // no company name, services, or state.
   if (decodedPathname(req.url) === '/api/welcome' && req.method === 'GET') return;
   // Pairing claim is key-exempt by design: the single-use six-digit
   // code IS the credential, and the phone claiming it has no key yet.
@@ -259,42 +365,36 @@ app.addHook('onRequest', async (req, reply) => {
   // in server/pairing.ts, and success yields only that device's own
   // revocable session — never the master key.
   if (decodedPathname(req.url) === '/api/pairing/claim' && req.method === 'POST') return;
-  const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
   const isWs = decodedPathname(req.url) === '/api/ws';
-  const cookie = /(?:^|;\s*)aq_session=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
-  let cookieToken: string;
-  try {
-    cookieToken = cookie ? decodeURIComponent(cookie) : '';
-  } catch {
-    cookieToken = '';
+  const credential = presentedCredential(req.headers, isWs ? (query ?? '') : undefined);
+  if (credential?.kind === 'master') {
+    req.aqCredential = credential;
+    return;
   }
-  // Accept the request when ANY presented credential is right (#79):
-  // a stale cookie from an older token must not veto the correct
-  // token in the WebSocket address (that left the page open but
-  // without live updates), nor a correct Authorization header. The
-  // query form stays WebSocket-only, keeping tokens out of API URLs.
-  const candidates = [
-    header.startsWith('Bearer ') ? header.slice(7) : '',
-    cookieToken,
-    ...(isWs ? [query ?? ''] : []),
-  ];
-  if (candidates.some((presented) => presented !== '' && tokenMatches(presented))) return;
-  // A paired device presents its own session cookie instead of the key.
-  const deviceCookie = /(?:^|;\s*)aq_device=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
-  let deviceSecret: string;
-  try {
-    deviceSecret = deviceCookie ? decodeURIComponent(deviceCookie) : '';
-  } catch {
-    deviceSecret = '';
+  if (credential?.kind === 'device') {
+    // A paired device gets the owner's everyday powers, not the
+    // master's: credential, key, and company-replace routes refuse it.
+    if (isMasterOnlyRoute(req.method, decodedPathname(req.url) ?? '', credential.deviceId)) {
+      await reply.code(403).send({ error: DEVICE_SCOPE_ERROR });
+      return;
+    }
+    req.aqCredential = credential;
+    return;
   }
-  if (deviceSecret && pairing.deviceForSecret(deviceSecret)) return;
   await reply.code(401).send({ error: 'unauthorized' });
 });
 
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
 
-app.get('/api/welcome', async () => ({ configured: setupStatus(config, store.state).configured }));
+app.get('/api/welcome', async (req) => ({
+  configured: setupStatus(config, store.state).configured,
+  // Lets the page show the sign-in gate WITHOUT first opening the
+  // WebSocket or calling authed APIs (a spray of console 401s). It
+  // reveals only whether the credential THIS request presented is
+  // valid — the same answer /api/state's 401 would give.
+  signedIn: presentedCredential(req.headers) !== null,
+}));
 
 // Device pairing (phone/tablet sign-in without the master key). Start,
 // list and revoke sit behind the normal key/device guard; claim is the
@@ -323,19 +423,16 @@ app.post('/api/pairing/claim', async (req, reply) => {
 });
 
 app.get('/api/pairing/devices', async (req) => {
-  const deviceCookie = /(?:^|;\s*)aq_device=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
-  let currentId: string | null = null;
-  try {
-    currentId = deviceCookie ? (pairing.deviceForSecret(decodeURIComponent(deviceCookie))?.id ?? null) : null;
-  } catch {
-    currentId = null;
-  }
+  const currentId = req.aqCredential?.kind === 'device' ? req.aqCredential.deviceId : null;
   return { devices: pairing.list().map((d) => ({ ...d, current: d.id === currentId })) };
 });
 
 app.delete('/api/pairing/devices/:id', async (req, reply) => {
   const removed = pairing.revoke((req.params as { id: string }).id);
   if (!removed) return reply.code(404).send({ error: 'That device is not paired anymore.' });
+  // Revoking must also end live updates already flowing to that
+  // device, not just its next request.
+  terminateDeviceSockets(removed.id);
   store.audit('device.revoked', `"${removed.name}" was removed and can no longer open the office`);
   store.save();
   return { ok: true };
@@ -499,16 +596,6 @@ app.delete('/api/setup/key', async (req, reply) => {
 // slow-consumer queues: a stuck or hostile local client must not grow
 // server memory without limit.
 await app.register(fastifyWebsocket, { options: { maxPayload: 16 * 1024 } });
-interface LiveSocket {
-  send: (data: string) => void;
-  readyState: number;
-  bufferedAmount: number;
-  ping: () => void;
-  terminate: () => void;
-  close: (code?: number) => void;
-  on: (event: string, listener: () => void) => void;
-}
-const sockets = new Set<LiveSocket>();
 const socketAlive = new WeakMap<LiveSocket, boolean>();
 const heartbeat = setInterval(() => {
   for (const socket of sockets) {
@@ -551,7 +638,8 @@ store.onSave = () => {
 };
 app.get('/api/ws', { websocket: true }, (socket, req) => {
   // AQ_TOKEN is enforced by the onRequest hook above (header or ?token=).
-  void req;
+  // The socket remembers its credential (below) so revoking a
+  // device ends its live feed, not just its next request.
   // Bound connection count as the comment above promises: one boss, a
   // few tabs — 32 is generous, and a looping local client cannot grow
   // the broadcast set without limit.
@@ -560,6 +648,13 @@ app.get('/api/ws', { websocket: true }, (socket, req) => {
     return;
   }
   sockets.add(socket);
+  // Resolve here rather than trusting req.aqCredential: the websocket
+  // plugin hands the handler its own request wrapper.
+  const wsQuery = (req.query as Record<string, string> | undefined)?.token;
+  socketCredential.set(
+    socket,
+    presentedCredential(req.headers, wsQuery ?? '') ?? req.aqCredential ?? { kind: 'master' },
+  );
   socketAlive.set(socket, true);
   // The heartbeat marks sockets false and pings; without this pong
   // handler every healthy connection was terminated ~60s after connect

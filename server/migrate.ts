@@ -45,15 +45,28 @@ export class DowngradeError extends Error {
   }
 }
 
-/** Plain-language migration failure; the original file is untouched. */
+/**
+ * Plain-language migration failure; the original file is untouched.
+ * The backup sentence appears ONLY when a backup really was saved
+ * first (backupSaved): peek-stage failures (an unreadable format
+ * version) and a failed backup itself happen before any copy exists,
+ * and must not claim otherwise.
+ */
 export class MigrationError extends Error {
-  constructor(what: string, detail: string) {
+  readonly what: string;
+  readonly detail: string;
+  readonly backupSaved: boolean;
+  constructor(what: string, detail: string, backupSaved = false) {
     super(
       `Agent Quarter could not update your ${what} to the new format, so it ` +
         `stopped without changing anything. (${detail}) Your original data is ` +
-        'still exactly as it was; a backup copy was saved before the attempt.',
+        'still exactly as it was' +
+        (backupSaved ? '; a backup copy was saved before the attempt.' : '.'),
     );
     this.name = 'MigrationError';
+    this.what = what;
+    this.detail = detail;
+    this.backupSaved = backupSaved;
   }
 }
 
@@ -126,8 +139,30 @@ export interface MigrationResult<T> {
  * Everything the boss made — people, departments, routines, brains,
  * tasks, approvals, audit — is carried over untouched.
  */
+/**
+ * A collection in old data must be a list of records. employees:[null]
+ * used to crash migration with a raw TypeError; it is a plain
+ * MigrationError now, naming the unreadable list.
+ */
+function recordList(state: Record<string, unknown>, key: string): Record<string, unknown>[] {
+  const value = state[key];
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.some((entry) => !isRecord(entry))) {
+    throw new MigrationError('saved company data', `its ${key} list is not readable`);
+  }
+  return value as Record<string, unknown>[];
+}
+
 function migrateStateV1toV2(raw: Record<string, unknown>): Record<string, unknown> {
   const state = structuredClone(raw) as Record<string, unknown>;
+  // Validate every collection up front, before touching any of them.
+  const employees = recordList(state, 'employees');
+  const departments = recordList(state, 'departments');
+  const models = recordList(state, 'models');
+  const routines = recordList(state, 'routines');
+  const tasks = recordList(state, 'tasks');
+  recordList(state, 'approvals');
+  recordList(state, 'audit');
   const meta = isRecord(state.meta) ? state.meta : {};
   state.meta = { ...meta, schemaVersion: 2 };
 
@@ -147,22 +182,22 @@ function migrateStateV1toV2(raw: Record<string, unknown>): Record<string, unknow
     state.themePresets = [];
   }
 
-  for (const employee of (state.employees as Record<string, unknown>[]) ?? []) {
+  for (const employee of employees) {
     if (!Array.isArray(employee.allowedModelIds)) employee.allowedModelIds = [];
     if (!Array.isArray(employee.fallbackModelIds)) employee.fallbackModelIds = [];
     if (employee.managerId === undefined) employee.managerId = null;
     if (employee.currentTaskId === undefined) employee.currentTaskId = null;
     if (typeof employee.workspace !== 'string') employee.workspace = '';
   }
-  for (const department of (state.departments as Record<string, unknown>[]) ?? []) {
+  for (const department of departments) {
     if (department.confidentialOnlyInternal === undefined) department.confidentialOnlyInternal = false;
     if (!Array.isArray(department.allowedAdapters)) department.allowedAdapters = [];
   }
-  for (const model of (state.models as Record<string, unknown>[]) ?? []) {
+  for (const model of models) {
     if (model.internal === undefined) model.internal = false;
     if (typeof model.model !== 'string') model.model = '';
   }
-  for (const routine of (state.routines as Record<string, unknown>[]) ?? []) {
+  for (const routine of routines) {
     if (routine.outward === undefined) routine.outward = false;
     if (routine.confidential === undefined) routine.confidential = false;
     if (routine.lastRunMinute === undefined) routine.lastRunMinute = null;
@@ -170,7 +205,7 @@ function migrateStateV1toV2(raw: Record<string, unknown>): Record<string, unknow
     if (routine.missedCount === undefined) routine.missedCount = 0;
     if (routine.lastMissedAt === undefined) routine.lastMissedAt = null;
   }
-  for (const task of (state.tasks as Record<string, unknown>[]) ?? []) {
+  for (const task of tasks) {
     if (task.phase === undefined) task.phase = task.outward && !task.draft ? 'draft' : 'execute';
     if (task.draft === undefined) task.draft = null;
     if (task.draftModelUsedId === undefined) task.draftModelUsedId = null;

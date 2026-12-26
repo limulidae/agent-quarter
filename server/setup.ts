@@ -22,6 +22,7 @@ import { apiKeyError } from './validate.js';
 import { readCappedJson } from './readBody.js';
 import { pruneBackups, type Store } from './store.js';
 import { resolveDraftPlan } from './adapters.js';
+import { themeFromState } from '../shared/theme.js';
 import type { AdapterKind } from '../shared/types.js';
 
 /**
@@ -1049,27 +1050,69 @@ export function applyTemplate(
 }
 
 /**
- * Org export for backup/moving machines. Models are mapped field-by-field
- * (no endpoint, no key env name, and certainly no key — the key lives only
- * in config.local.json and is never part of state in the first place).
+ * Org export for backup/moving machines. EVERY entity is mapped
+ * field-by-field from a whitelist: a hand-added field in state (an
+ * apiKey or internalNote someone pasted onto an employee, a local
+ * workspace path, a routine's missedCount) must never ride along into
+ * a file meant to be shared or moved. Models carry no endpoint and no
+ * key env name — the key lives only in config.local.json and is never
+ * part of state in the first place. Employee workspace paths stay
+ * behind too (they are this machine's folders; import defaults them
+ * to the built-in workspace). Theme/designs pass through theme
+ * validation, which rebuilds them field-by-field the same way.
  */
 export function buildConfigExport(state: OfficeState) {
   return {
     version: 1,
     companyName: state.companyName,
     defaultModelId: state.defaultModelId,
-    theme: state.theme,
-    themePresets: state.themePresets ?? [],
-    departments: state.departments,
-    employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
+    theme: state.theme ? themeFromState(state.theme) : undefined,
+    themePresets: (state.themePresets ?? [])
+      .filter(
+        (preset) =>
+          preset && typeof preset.id === 'string' && typeof preset.name === 'string' && preset.theme,
+      )
+      .map((preset) => ({ id: preset.id, name: preset.name, theme: themeFromState(preset.theme) })),
+    departments: state.departments.map((d) => ({
+      id: d.id,
+      name: d.name,
+      floor: d.floor,
+      color: d.color,
+      description: d.description,
+      confidentialOnlyInternal: d.confidentialOnlyInternal === true,
+      allowedAdapters: [...(d.allowedAdapters ?? [])],
+    })),
+    employees: state.employees.map((e) => ({
+      id: e.id,
+      name: e.name,
+      title: e.title,
+      departmentId: e.departmentId,
+      managerId: e.managerId,
+      isLead: e.isLead === true,
+      defaultModelId: e.defaultModelId,
+      ...(e.modelName ? { modelName: e.modelName } : {}),
+      allowedModelIds: [...(e.allowedModelIds ?? [])],
+      fallbackModelIds: [...(e.fallbackModelIds ?? [])],
+      color: e.color,
+    })),
     models: state.models.map((m) => ({
       id: m.id,
       name: m.name,
       adapter: m.adapter,
       model: m.model,
-      internal: m.internal,
+      internal: m.internal === true,
     })),
-    routines: state.routines.map(({ lastRunMinute, lastRunAt, ...rest }) => rest),
+    routines: state.routines.map((r) => ({
+      id: r.id,
+      name: r.name,
+      cron: r.cron,
+      employeeId: r.employeeId,
+      title: r.title,
+      prompt: r.prompt,
+      outward: r.outward === true,
+      confidential: r.confidential === true,
+      enabled: r.enabled === true,
+    })),
   };
 }
 

@@ -822,7 +822,7 @@ export function SubscriptionsPanel({
       )}
       {anyJoined && joinedCount === 0 && (
         <div className="svc-empty">
-          <h3>{t.svcEmptyTitle}</h3>
+          <h3>{t.svcDemoOnlyTitle}</h3>
           <p className="hint">{t.svcEmptyBody}</p>
           {suggestions}
         </div>

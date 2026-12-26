@@ -84,8 +84,20 @@ camera (or open the address on the phone and type the six digits).
 The code works once and expires in five minutes; the phone then
 stays signed in with its own session, which you can remove any time
 in the same **Connect phone** panel. Your master key never leaves
-the computer. For access away from home, a VPN or Tailscale is the
-safest route; if you expose the office through a public domain
+the computer, and a paired phone is not the master: it can view the
+office, dispatch and approve work, run routines, and edit the org,
+but it cannot start pairing for another device, remove other
+devices, open setup, export/import the company, or connect,
+disconnect, or test AI services — those need the master key on the
+computer.
+
+Pairing alone does not put your office on the internet, and it does
+not make the office reachable from anywhere. The phone must be able
+to reach the office address — the same network, a VPN/Tailscale, or
+your own reverse proxy — **and** that address must be allowed via
+`allowedHosts`/`allowedOrigins` in `config.local.json`, or the
+server refuses it. For access away from home, a VPN or Tailscale is
+the safest route; if you expose the office through a public domain
 instead, the key and pairing are what keep everyone else out —
 never share them.
 

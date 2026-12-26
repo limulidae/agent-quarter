@@ -53,6 +53,16 @@ computer:
   employee must not be able to curl the API and approve its own outward
   draft. An agent running as your OS user can still read the token
   file, so treat this as a speed bump, not a sandbox.
+- Phone pairing does not expose the office by itself. A paired phone
+  must still reach the office address (same network, VPN/Tailscale, or
+  your own reverse proxy) and that address must be allowed via
+  `allowedHosts`/`allowedOrigins` in `config.local.json`. A paired
+  device session is also not the master key: it can view state,
+  dispatch and approve work, run routines, and edit the org, but it
+  cannot start pairing, revoke other devices, use setup routes,
+  export/import the company, or connect/disconnect/test AI services.
+  Device sessions expire after 180 days idle and revoking a device
+  ends its live connection immediately.
 - Your API key is stored only in `config.local.json` on your computer
   (gitignored, never uploaded) and is sent only to the AI provider you
   chose. Never commit that file, and never paste your key into an issue,

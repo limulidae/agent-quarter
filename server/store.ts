@@ -18,6 +18,7 @@ import type { OfficeState, Task } from '../shared/types.js';
 import { loadPersistedJson } from './config.js';
 import {
   ARCHIVE_SCHEMA_VERSION,
+  MigrationError,
   STATE_SCHEMA_VERSION,
   assertNotFromFuture,
   backupBeforeMigration,
@@ -80,6 +81,7 @@ export class Store {
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
     const loaded = this.loadStateFile();
     if (loaded) {
+      const themeQuarantined = quarantineCorruptTheme(loaded, dataDir);
       // Upgrade path: older data is migrated step by step, but only
       // after a backup copy exists. Migration is pure and runs
       // before any write, so a failure leaves the original file
@@ -89,7 +91,17 @@ export class Store {
         loadedVersion < STATE_SCHEMA_VERSION
           ? backupBeforeMigration(this.file, join(dataDir, 'backups'), 'state', loadedVersion)
           : null;
-      const { value, fromVersion, migrated } = migrateState(loaded);
+      let migratedState: ReturnType<typeof migrateState>;
+      try {
+        migratedState = migrateState(loaded);
+      } catch (err) {
+        // Only now may the message mention the backup: it exists.
+        if (err instanceof MigrationError && backup && !err.backupSaved) {
+          throw new MigrationError(err.what, err.detail, true);
+        }
+        throw err;
+      }
+      const { value, fromVersion, migrated } = migratedState;
       this.state = value;
       this.previousLastSeenAt = this.state.meta?.lastSeenAt ?? null;
       const appVersion = process.env.AQ_APP_VERSION;
@@ -140,7 +152,7 @@ export class Store {
         if (appVersion && !this.state.meta?.appVersion) {
           this.state.meta = { ...this.state.meta, appVersion };
         }
-        if (normalizeLoadedState(this.state)) this.save();
+        if (normalizeLoadedState(this.state) || themeQuarantined) this.save();
       }
     } else {
       this.state = seedState(process.env.AQ_LOCALE === 'zh-TW' ? 'zh-TW' : 'en');
@@ -346,6 +358,52 @@ export class Store {
 }
 
 /**
+ * A theme whose format version is unreadable (hand-edited to a string,
+ * say) must not brick startup: the broken design is copied aside for
+ * rescue, the office boots with the default design, and a plain
+ * warning says what happened. A theme from a NEWER version (integer
+ * above ours) is left alone — that is a downgrade, not corruption,
+ * and themeFromState already falls back without destroying it.
+ */
+function quarantineCorruptTheme(state: OfficeState, dataDir: string): boolean {
+  const corruptVersion = (theme: unknown): boolean => {
+    if (!theme || typeof theme !== 'object' || Array.isArray(theme)) return false;
+    const version = (theme as Record<string, unknown>).schemaVersion;
+    return (
+      version !== undefined && (typeof version !== 'number' || !Number.isInteger(version) || version < 1)
+    );
+  };
+  const quarantined: Record<string, unknown> = {};
+  if (corruptVersion(state.theme)) {
+    quarantined.theme = state.theme;
+    delete state.theme;
+  }
+  if (Array.isArray(state.themePresets)) {
+    const kept = state.themePresets.filter((preset) => !corruptVersion(preset?.theme));
+    if (kept.length !== state.themePresets.length) {
+      quarantined.themePresets = state.themePresets.filter((preset) => corruptVersion(preset?.theme));
+      state.themePresets = kept;
+    }
+  }
+  if (Object.keys(quarantined).length === 0) return false;
+  let savedAs = '';
+  try {
+    const backupDir = join(dataDir, 'backups');
+    mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+    savedAs = join(backupDir, `theme-quarantine-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
+    writeFileSync(savedAs, JSON.stringify(quarantined, null, 2), { mode: 0o600 });
+  } catch {
+    /* warning below simply omits the rescue path */
+  }
+  console.warn(
+    'Agent Quarter could not read your saved office design (its format version is not readable), ' +
+      'so the office opened with the default design instead. Your company and settings are untouched' +
+      (savedAs ? `; the broken design was kept in ${savedAs} in case you want to rescue it.` : '.'),
+  );
+  return true;
+}
+
+/**
  * Repair persisted state after a restart. Returns true when anything changed.
  * - Tasks left 'running'/'queued' by a previous process can never finish:
  *   mark them 'interrupted' with an audit entry instead of stuck forever,
@@ -371,6 +429,48 @@ export function normalizeLoadedState(state: OfficeState): boolean {
     });
     state.audit = state.audit.slice(0, 500);
   };
+
+  // Hand-edited state must not turn the string "false" (truthy!) into
+  // a safety flag: every boolean field is true only when it is exactly
+  // boolean true. This runs before anything reads outward/confidential/
+  // internal/enabled below or at dispatch time.
+  const forceBool = (record: Record<string, unknown>, field: string) => {
+    if (record[field] === undefined) return;
+    const next = record[field] === true;
+    if (record[field] !== next) {
+      record[field] = next;
+      changed = true;
+    }
+  };
+  for (const department of state.departments) {
+    forceBool(department as unknown as Record<string, unknown>, 'confidentialOnlyInternal');
+  }
+  for (const employee of state.employees) {
+    forceBool(employee as unknown as Record<string, unknown>, 'isLead');
+  }
+  for (const model of state.models) {
+    forceBool(model as unknown as Record<string, unknown>, 'internal');
+  }
+  for (const routine of state.routines) {
+    const record = routine as unknown as Record<string, unknown>;
+    forceBool(record, 'enabled');
+    forceBool(record, 'outward');
+    forceBool(record, 'confidential');
+  }
+  for (const task of state.tasks) {
+    const record = task as unknown as Record<string, unknown>;
+    forceBool(record, 'outward');
+    forceBool(record, 'confidential');
+    forceBool(record, 'draftIsMock');
+    forceBool(record, 'resultIsMock');
+    forceBool(record, 'executeAttempted');
+    forceBool(record, 'historyTruncated');
+  }
+  if (state.meta) {
+    const meta = state.meta as unknown as Record<string, unknown>;
+    forceBool(meta, 'mockFallbackStripped');
+    forceBool(meta, 'companyCreated');
+  }
 
   for (const task of state.tasks) {
     if (task.phase === undefined) {

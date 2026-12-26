@@ -158,15 +158,38 @@ export class Pairing {
     return { secret, device };
   }
 
+  /**
+   * Drop sessions idle longer than DEVICE_SESSION_MAX_AGE_SECONDS
+   * (activity renews lastSeenAt, so this is an idle expiry, matching
+   * the cookie's Max-Age). An unreadable lastSeenAt counts as expired:
+   * a hand-edited record must not become a never-expiring session.
+   * Returns true when anything was removed.
+   */
+  private pruneExpired(now: number): boolean {
+    const before = this.devices.length;
+    this.devices = this.devices.filter((d) => {
+      const lastSeen = Date.parse(d.lastSeenAt);
+      return Number.isFinite(lastSeen) && now - lastSeen <= DEVICE_SESSION_MAX_AGE_SECONDS * 1000;
+    });
+    if (this.devices.length === before) return false;
+    try {
+      this.persist();
+    } catch {
+      /* the in-memory removal still ends the session this run */
+    }
+    return true;
+  }
+
   /** Resolve a presented cookie secret to its device, or null. */
   deviceForSecret(secret: string): PairedDevice | null {
     if (!secret) return null;
+    const now = this.now();
+    this.pruneExpired(now);
     const presented = hashSecret(secret);
     const device = this.devices.find((d) => safeEqual(d.secretHash, presented));
     if (!device) return null;
     // Renew quietly at most once an hour so ordinary browsing does not
     // rewrite the file on every request.
-    const now = this.now();
     if (now - Date.parse(device.lastSeenAt) > 60 * 60_000) {
       device.lastSeenAt = new Date(now).toISOString();
       try {
@@ -179,6 +202,7 @@ export class Pairing {
   }
 
   list(): Omit<PairedDevice, 'secretHash'>[] {
+    this.pruneExpired(this.now());
     return this.devices.map(({ secretHash: _hash, ...rest }) => rest);
   }
 

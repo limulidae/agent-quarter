@@ -57,6 +57,10 @@ const en = {
   gateKeyPlaceholder: 'Paste your key',
   gateKeySubmit: 'Open my office',
   gateWrongKey: 'That key did not open the office. Check you copied the whole line, with no extra spaces.',
+  gateCodeMismatch: 'That code does not match. Check the six digits and try again.',
+  gateCodeExpired: 'That pairing code has expired. Show a new QR code on your computer and scan it again.',
+  gateCodeTooMany: 'Too many pairing tries from this device. Wait a few minutes and try again.',
+  gateDownload: 'Download Agent Quarter for your computer',
   firstTitle: 'First-time setup',
   firstBody:
     'This AI office has not been set up yet. It lives on your own computer — not in the cloud — so the first setup has to happen on that computer. That is deliberate: your AI subscriptions sign in there, and your office key is created there, so nothing secret ever travels.',
@@ -64,7 +68,7 @@ const en = {
     'On your computer, download Agent Quarter and unzip it.',
     'Double-click Agent Quarter (Agent Quarter.bat on Windows, Agent Quarter.app on Mac). Your browser opens the setup wizard and signs you in automatically.',
     'Follow the wizard: name your company, connect your AI subscriptions or keys, pick your team’s brain. About a minute.',
-    'Then come back here: in the office, tap “Connect phone” and scan the QR code to use this device from anywhere.',
+    'Then come back here: in the office, tap “Connect phone” and scan the QR code. This device must be able to reach the office address (same network, VPN, or your reverse proxy, allowed via allowedHosts/allowedOrigins in config) — pairing alone does not put the office on the internet.',
   ],
   firstWhyTitle: 'Why a key at all?',
   firstWhyBody:
@@ -74,7 +78,7 @@ const en = {
   devicesButton: 'Connect phone',
   devicesTitle: 'Your devices',
   devicesBody:
-    'Connect a phone or tablet so you can check on the office and approve work from anywhere. The code works once and expires in five minutes.',
+    'Connect a phone or tablet so you can check on the office and approve work. The phone must be able to reach this office address (same network, VPN, or your reverse proxy) and that address must be allowed via allowedHosts/allowedOrigins in config — pairing alone does not put the office on the internet. The code works once and expires in five minutes. A paired phone cannot change sign-in, keys, or replace the company; that needs the master key on this computer.',
   devicesShowCode: 'Show pairing QR code',
   devicesCodeHint: 'Scan with the phone camera, or open this address on the phone and type the six digits.',
   devicesExpires: (seconds: number) =>
@@ -90,6 +94,7 @@ const en = {
   devicesRevoke: 'Remove',
   devicesRevokeConfirm: (name: string) => `Remove “${name}”? It will no longer be able to open the office.`,
   devicesError: 'Something went wrong. Try again.',
+  devicesLoading: 'Loading devices…',
   subtitle: (depts: number, floors: number, employees: number) =>
     `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
@@ -657,6 +662,7 @@ const en = {
   svcShowing: (shown: number, total: number) => `Showing ${shown} of ${total}`,
   svcAdded: 'Added ✓',
   svcEmptyTitle: 'No AI service yet',
+  svcDemoOnlyTitle: 'Add a real AI service',
   svcEmptyBody: 'Add one you already pay for. Most people start with one of these:',
   svcJoinedTitle: 'Your AI services',
   svcJoinedSearch: 'Search your services…',
@@ -798,6 +804,10 @@ const zh: Messages = {
   gateKeyPlaceholder: '貼上你的鑰匙',
   gateKeySubmit: '打開我的辦公室',
   gateWrongKey: '這把鑰匙打不開辦公室。確認整行都複製到了，沒有多餘的空白。',
+  gateCodeMismatch: '代碼不對，確認六位數字再試一次。',
+  gateCodeExpired: '配對代碼已失效。在電腦上顯示新的 QR code，再掃一次。',
+  gateCodeTooMany: '這台裝置試太多次了，等幾分鐘再試。',
+  gateDownload: '下載 Agent Quarter 到你的電腦',
   firstTitle: '第一次設定',
   firstBody:
     '這間 AI 辦公室還沒有設定過。它住在你自己的電腦裡，不在雲端，所以第一次設定必須在那台電腦上完成。這是刻意的：你的 AI 訂閱在那台電腦登入，辦公室的鑰匙也在那裡產生，秘密的東西完全不用經過網路。',
@@ -805,7 +815,7 @@ const zh: Messages = {
     '在你的電腦下載 Agent Quarter，解壓縮。',
     '點兩下 Agent Quarter（Windows 是 Agent Quarter.bat，Mac 是 Agent Quarter.app）。瀏覽器會打開設定精靈，並自動幫你登入。',
     '跟著精靈走：幫公司取名字、連接你的 AI 訂閱或金鑰、選團隊的大腦。大約一分鐘。',
-    '然後回到這裡：在辦公室點「連接手機」，掃 QR code，之後就能用這台裝置隨時進來。',
+    '然後回到這裡：在辦公室點「連接手機」，掃 QR code。這台裝置必須連得到辦公室的網址（同一個網路、VPN 或你的 reverse proxy，並在 config 的 allowedHosts/allowedOrigins 放行）——光配對不會把辦公室放到網路上。',
   ],
   firstWhyTitle: '為什麼需要鑰匙？',
   firstWhyBody:
@@ -813,7 +823,8 @@ const zh: Messages = {
   firstRemoteNote: '遠端登入要在上面的本機設定完成之後才行。如果這不是你的辦公室，這裡還沒有東西可以登入。',
   devicesButton: '連接手機',
   devicesTitle: '你的裝置',
-  devicesBody: '連接手機或平板，之後隨時隨地都能看辦公室、核准工作。代碼只能用一次，五分鐘後失效。',
+  devicesBody:
+    '連接手機或平板，之後就能看辦公室、核准工作。手機必須連得到這間辦公室的網址（同一個網路、VPN 或你的 reverse proxy），而且該網址要在 config 的 allowedHosts/allowedOrigins 放行——光配對不會把辦公室放到網路上。代碼只能用一次，五分鐘後失效。已配對的手機不能改登入、金鑰或取代整間公司，那些需要這台電腦上的主鑰匙。',
   devicesShowCode: '顯示配對 QR code',
   devicesCodeHint: '用手機相機掃，或在手機打開這個網址，輸入六位數字。',
   devicesExpires: (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 後失效`,
@@ -828,6 +839,7 @@ const zh: Messages = {
   devicesRevoke: '移除',
   devicesRevokeConfirm: (name) => `移除「${name}」？它之後就不能再打開辦公室了。`,
   devicesError: '出了點問題，再試一次。',
+  devicesLoading: '裝置載入中…',
   subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
   tabOrg: '組織圖',
@@ -1376,6 +1388,7 @@ const zh: Messages = {
   svcShowing: (shown, total) => `顯示 ${shown} / ${total}`,
   svcAdded: '已加入 ✓',
   svcEmptyTitle: '還沒有 AI 服務',
+  svcDemoOnlyTitle: '加入真正的 AI 服務',
   svcEmptyBody: '加入一個你已經付費的。大家通常先從這幾個開始：',
   svcJoinedTitle: '你的 AI 服務',
   svcJoinedSearch: '搜尋你的服務…',
