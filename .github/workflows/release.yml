@@ -30,12 +30,12 @@ jobs:
             os: windows-latest
             smoke: true
           - target: darwin-arm64
-            os: macos-14
+            os: macos-latest
             smoke: true
           # Assembled on Apple Silicon CI (the zip preserves exec
           # bits); the Intel binary itself is not run in CI.
           - target: darwin-x64
-            os: macos-14
+            os: macos-latest
             smoke: false
           - target: linux-x64
             os: ubuntu-latest
