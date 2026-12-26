@@ -20,8 +20,11 @@ devices can sign in by pairing.
 First-open warnings (honest version): these builds are not yet
 signed with paid Microsoft/Apple certificates, so Windows
 SmartScreen may say "Windows protected your PC" (**More info → Run
-anyway**) and macOS may refuse the first open (right-click the app →
-**Open** → **Open**). That is expected for unsigned open-source
+anyway**) and macOS may refuse the first open: on macOS 15 and
+newer open **System Settings → Privacy & Security**, scroll down
+and click **Open Anyway**, then confirm (right-click → Open no
+longer works there); on older macOS, right-click the app →
+**Open** → **Open**. That is expected for unsigned open-source
 builds. Each package is smoke-tested in CI on its OS; physical
 Windows/Mac machines are not yet part of the test loop.
 
@@ -39,6 +42,17 @@ first (in the `backups` folder inside your data folder), and shows
 a plain notice that everything carried over. Opening newer data
 with an older app is refused with an explanation instead of
 mangling it.
+
+**Coming from 0.1.0?** That version kept everything inside its own
+folder (`data/` + `config.local.json`), so do **not** delete that
+folder before the first start of the new version. Keep the old
+folder next to the new download and start the new one once — the
+old company beside it is found and copied over, original
+untouched, and the start window says so. Several old folders
+beside it are named instead of guessed; copy the one you want
+(its `data` contents + `config.local.json`) into the user data
+folder yourself. Delete the old folder only once the office
+opens with your company.
 
 ## What's new
 
@@ -89,7 +103,9 @@ mangling it.
 第一次開啟的警告（老實說）：目前版本還沒有付費的
 Microsoft/Apple 簽章，Windows SmartScreen 可能跳「Windows 已
 保護您的電腦」（按「其他資訊」→「仍要執行」），Mac 可能拒絕
-第一次開啟（在 app 上按右鍵→「開啟」→再按「開啟」）。這是
+第一次開啟：macOS 15 以上到「系統設定 → 隱私權與安全性」
+往下捲，按「仍要打開」再確認（那裡按右鍵→開啟已經沒用了）；
+舊版 macOS 在 app 上按右鍵→「開啟」→再按「開啟」。這是
 未簽章開源軟體的正常一次性確認。
 
 ## 升級
@@ -102,3 +118,11 @@ Microsoft/Apple 簽章，Windows SmartScreen 可能跳「Windows 已
 保留。格式若有更動，第一次啟動會逐步自動更新，先備份舊格式
 （在資料資料夾的 `backups` 裡），並顯示白話提示。用舊版程式
 開新版資料會被拒絕並說明，不會把資料弄壞。
+
+**從 0.1.0 來的話**：那一版把所有東西放在自己的資料夾裡
+（`data/` + `config.local.json`），新版第一次啟動前**不要**
+刪掉舊資料夾。把舊資料夾放在新下載旁邊，啟動新版一次——
+旁邊的舊公司會被找到並複製過來，舊資料夾原封不動，啟動
+視窗也會說明。旁邊若有好幾個舊資料夾會列出來、不亂猜；
+自己把要的那個的 `data` 內容和 `config.local.json` 複製到
+使用者資料資料夾。等辦公室打開、公司都在，再刪舊資料夾。

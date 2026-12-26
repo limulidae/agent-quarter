@@ -367,6 +367,19 @@ test('#80 stripped sign-in variables are named in the CLI failure, values never 
   const script = join(dir, 'claude');
   writeFileSync(script, '#!/bin/sh\necho "not signed in" >&2\nexit 1\n');
   chmodSync(script, 0o755);
+  // #101: clear every sign-in variable first (a Mac desktop always
+  // has SSH_AUTH_SOCK set) and put them back afterwards.
+  const signinVars = [
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_BASE_URL',
+    'GH_TOKEN',
+    'GITHUB_TOKEN',
+    'SSH_AUTH_SOCK',
+  ];
+  const savedAll = new Map(signinVars.map((n) => [n, process.env[n]]));
+  for (const n of signinVars) delete process.env[n];
   const saved = process.env.ANTHROPIC_API_KEY;
   process.env.ANTHROPIC_API_KEY = 'sk-r18-secret-value';
   try {
@@ -385,6 +398,10 @@ test('#80 stripped sign-in variables are named in the CLI failure, values never 
     assert.match(result.error ?? '', /adapters\.<runtime>\.env/);
     assert.ok(!(result.error ?? '').includes('sk-r18-secret-value'), 'value never leaks');
   } finally {
+    for (const [n, v] of savedAll) {
+      if (v === undefined) delete process.env[n];
+      else process.env[n] = v;
+    }
     if (saved === undefined) delete process.env.ANTHROPIC_API_KEY;
     else process.env.ANTHROPIC_API_KEY = saved;
   }

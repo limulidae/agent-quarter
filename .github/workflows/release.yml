@@ -66,8 +66,16 @@ jobs:
           cd "$work/Agent Quarter"
           # PATH without any system Node: the package must run on
           # its bundled runtime alone.
-          if [ -f "Agent Quarter.command" ]; then launcher="./Agent Quarter.command"; else launcher="./Agent Quarter"; fi
-          env -i HOME="$work/home" PATH=/nonexistent AQ_SMOKE=1 PORT=4699 "$launcher"
+          if [ -d "Agent Quarter.app" ]; then
+            # #103: App Translocation runs the bundle ALONE from a
+            # read-only copy. Copy just the bundle elsewhere and
+            # start its script there — nothing beside it may be used.
+            mkdir -p "$work/alone"
+            cp -R "Agent Quarter.app" "$work/alone/"
+            env -i HOME="$work/home" PATH=/usr/bin:/bin AQ_SMOKE=1 PORT=4699 "$work/alone/Agent Quarter.app/Contents/MacOS/AgentQuarter"
+          else
+            env -i HOME="$work/home" PATH=/nonexistent AQ_SMOKE=1 PORT=4699 "./Agent Quarter"
+          fi
       - name: Smoke-test the extracted package (Windows)
         if: matrix.smoke && runner.os == 'Windows'
         shell: pwsh

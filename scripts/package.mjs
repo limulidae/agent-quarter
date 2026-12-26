@@ -152,9 +152,18 @@ function writeLaunchers(stage) {
     ')',
     '',
   ].join('\r\n');
-  const sh = ['#!/bin/sh', 'cd "${0%/*}" || exit 1', 'exec "./runtime/node" "./launcher.mjs" "$@"', ''].join(
-    '\n',
-  );
+  // #103: on macOS the payload lives INSIDE the .app bundle
+  // (Contents/Resources) so App Translocation — which runs a freshly
+  // downloaded unsigned app from a read-only copy of the bundle alone
+  // — still finds the runtime. The .command points into the bundle.
+  const sh = targetName.startsWith('darwin')
+    ? [
+        '#!/bin/sh',
+        'cd "${0%/*}" || exit 1',
+        'exec "./Agent Quarter.app/Contents/Resources/runtime/node" "./Agent Quarter.app/Contents/Resources/launcher.mjs" "$@"',
+        '',
+      ].join('\n')
+    : ['#!/bin/sh', 'cd "${0%/*}" || exit 1', 'exec "./runtime/node" "./launcher.mjs" "$@"', ''].join('\n');
   if (targetName.startsWith('win')) {
     writeFileSync(join(stage, 'Agent Quarter.bat'), bat);
   } else if (targetName.startsWith('darwin')) {
@@ -181,7 +190,12 @@ function writeLaunchers(stage) {
     );
     const appScript = [
       '#!/bin/sh',
-      'cd "${0%/*}/../../.." || exit 1',
+      '# Payload is inside the bundle (#103, App Translocation).',
+      'cd "${0%/*}/../Resources" || exit 1',
+      'if [ ! -x "./runtime/node" ] || [ ! -f "./launcher.mjs" ]; then',
+      '  osascript -e \'display dialog "Agent Quarter could not start: this download looks incomplete. Please download it again and unzip the whole folder." with title "Agent Quarter" buttons {"OK"} default button "OK"\' >/dev/null 2>&1',
+      '  exit 1',
+      'fi',
       'AQ_LAUNCHER_DIALOG=1 exec "./runtime/node" "./launcher.mjs"',
       '',
     ].join('\n');
@@ -199,7 +213,7 @@ function writeReadme(stage) {
   const open = targetName.startsWith('win')
     ? 'Double-click "Agent Quarter.bat".'
     : targetName.startsWith('darwin')
-      ? 'Double-click "Agent Quarter.app". If macOS says it cannot be opened, right-click it, choose Open, then Open again (this build is not signed with an Apple certificate yet). "Agent Quarter.command" does the same thing in a Terminal window.'
+      ? 'Double-click "Agent Quarter.app". If macOS refuses the first open (this build is not signed with an Apple certificate yet): on macOS 15 and newer, open System Settings > Privacy & Security, scroll down and click "Open Anyway", then confirm; on older macOS, right-click the app, choose Open, then Open again. "Agent Quarter.command" does the same thing in a Terminal window.'
       : 'Double-click "Agent Quarter", or run ./"Agent Quarter" in a terminal.';
   const dataWhere = targetName.startsWith('win')
     ? '%APPDATA%\\AgentQuarter'
@@ -230,7 +244,12 @@ Your company, settings, and keys are saved in:
 NOT inside this app folder. Updating = download the new version,
 replace this folder, double-click again. Your company and settings
 carry over automatically, and a backup is saved before any format
-update. To stop Agent Quarter, close its window (or press Ctrl+C).
+update. Coming from 0.1.0? That version kept everything inside its
+own folder: keep the old folder next to this new one for the first
+start (it is found and copied over, original untouched), or copy
+its "data" folder and config.local.json into the data folder above
+yourself — do not delete the old folder before the first start.
+To stop Agent Quarter, close its window (or press Ctrl+C).
 Logs: the "logs" folder inside the data folder above.
 
 Agent Quarter ${version} — 從這裡開始
@@ -241,8 +260,9 @@ Agent Quarter ${version} — 從這裡開始
    不用先裝任何東西：不用 Node、不用 npm、不用打指令。
    瀏覽器會自動打開你的辦公室，而且已經登入。
    Windows 若跳 SmartScreen，按「其他資訊」→「仍要執行」；
-   Mac 若說無法開啟，在 app 上按右鍵→「開啟」→再按「開啟」
-   （目前版本還沒有付費簽章，這是正常的一次性確認）。
+   Mac 若拒絕第一次開啟（目前版本還沒有付費簽章）：macOS 15
+   以上到「系統設定 → 隱私權與安全性」往下捲，按「仍要打開」
+   再確認；舊版 macOS 在 app 上按右鍵→「開啟」→再按「開啟」。
 
 2. 第一次設定要在這台電腦上做：取公司名字、連接你已經付費的
    AI 訂閱、選預設大腦。因為你的 AI 登入都在這台電腦上。
@@ -254,6 +274,10 @@ Agent Quarter ${version} — 從這裡開始
   ${dataWhere}
 不在這個程式資料夾裡。升級 = 下載新版、換掉這個資料夾、
 再點兩下，公司和設定自動保留，格式更新前會先自動備份。
+從 0.1.0 來的話：那一版把資料放在自己的資料夾裡。第一次
+啟動前先把舊資料夾放在新資料夾旁邊（會自動找到並複製過來，
+原資料夾不動），或自己把舊的 data 資料夾和 config.local.json
+複製到上面的資料資料夾——第一次啟動前不要刪掉舊資料夾。
 要停止辦公室，關閉它的視窗（或按 Ctrl+C）即可。
 `,
   );
@@ -270,25 +294,30 @@ async function main() {
   const stageParent = join(outDir, folderName);
   const stage = join(stageParent, 'Agent Quarter');
   rmSync(stageParent, { recursive: true, force: true });
-  mkdirSync(join(stage, 'runtime'), { recursive: true });
-  mkdirSync(join(stage, 'app'), { recursive: true });
+  // #103: macOS payload inside the bundle; other OSes beside the
+  // start file as before.
+  const payload = targetName.startsWith('darwin')
+    ? join(stage, 'Agent Quarter.app', 'Contents', 'Resources')
+    : stage;
+  mkdirSync(join(payload, 'runtime'), { recursive: true });
+  mkdirSync(join(payload, 'app'), { recursive: true });
 
-  cpSync(bin, join(stage, 'runtime', target.nodeBin));
-  if (target.nodeBin === 'node') chmodSync(join(stage, 'runtime', 'node'), 0o755);
-  if (existsSync(license)) cpSync(license, join(stage, 'runtime', 'NODE-LICENSE.txt'));
-  cpSync(join(root, 'scripts', 'launcher.mjs'), join(stage, 'launcher.mjs'));
-  cpSync(join(root, 'dist'), join(stage, 'app', 'dist'), { recursive: true });
-  mkdirSync(join(stage, 'app', 'dist-server'), { recursive: true });
+  cpSync(bin, join(payload, 'runtime', target.nodeBin));
+  if (target.nodeBin === 'node') chmodSync(join(payload, 'runtime', 'node'), 0o755);
+  if (existsSync(license)) cpSync(license, join(payload, 'runtime', 'NODE-LICENSE.txt'));
+  cpSync(join(root, 'scripts', 'launcher.mjs'), join(payload, 'launcher.mjs'));
+  cpSync(join(root, 'dist'), join(payload, 'app', 'dist'), { recursive: true });
+  mkdirSync(join(payload, 'app', 'dist-server'), { recursive: true });
   for (const part of ['server', 'shared']) {
-    cpSync(join(root, 'dist-server', part), join(stage, 'app', 'dist-server', part), {
+    cpSync(join(root, 'dist-server', part), join(payload, 'app', 'dist-server', part), {
       recursive: true,
     });
   }
   writeFileSync(
-    join(stage, 'app', 'package.json'),
+    join(payload, 'app', 'package.json'),
     `${JSON.stringify({ name: pkg.name, version, private: true, type: 'module' }, null, 2)}\n`,
   );
-  const modules = copyServerModules(join(stage, 'app', 'node_modules'));
+  const modules = copyServerModules(join(payload, 'app', 'node_modules'));
   cpSync(join(root, 'LICENSE'), join(stage, 'LICENSE.txt'));
   writeLaunchers(stage);
   writeReadme(stage);

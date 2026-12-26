@@ -30,6 +30,8 @@ import {
   statSync,
 } from 'node:fs';
 import { homedir } from 'node:os';
+import { createServer } from 'node:net';
+import { readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -82,21 +84,46 @@ function prepareDataDir() {
   } catch {
     /* rotation is best-effort */
   }
-  // Pre-package installs kept data inside the app folder. Copy it
-  // (never move/delete) the first time the packaged app runs, so
-  // upgrading from the old start-file install keeps the company.
+  // Pre-package installs (0.1.0) kept data inside the app folder.
+  // Copy it (never move/delete) the first time the packaged app
+  // runs, so upgrading keeps the company. #102: the old folder is
+  // usually NEXT TO the new download, not inside it — look at
+  // sibling folders too. Exactly one old company beside us: copy
+  // it over (original untouched) and say so. Several: name them
+  // and let the person choose, rather than guessing.
+  const legacyRoots = [appDir, packageRoot];
+  for (const base of [dirname(packageRoot), dirname(appDir)]) {
+    try {
+      for (const name of readdirSync(base)) legacyRoots.push(join(base, name));
+    } catch {
+      /* unreadable parent: in-folder checks above still apply */
+    }
+  }
+  const legacyCompanies = [...new Set(legacyRoots.map((root) => resolve(root)))].filter((root) =>
+    existsSync(join(root, 'data', 'state.json')),
+  );
+  let legacyConfig = null;
   if (!existsSync(join(dataDir, 'state.json'))) {
-    for (const legacy of [join(appDir, 'data'), join(packageRoot, 'data')]) {
-      if (existsSync(join(legacy, 'state.json'))) {
-        cpSync(legacy, dataDir, { recursive: true, force: false });
-        say(`Found your existing company in ${legacy} and copied it to ${dataDir}.`);
-        say('The old folder was left untouched.');
-        break;
-      }
+    if (legacyCompanies.length === 1) {
+      const legacy = join(legacyCompanies[0], 'data');
+      cpSync(legacy, dataDir, { recursive: true, force: false });
+      legacyConfig = join(legacyCompanies[0], 'config.local.json');
+      say(`Found your existing company in ${legacy} and copied it to ${dataDir}.`);
+      say('The old folder was left untouched; you can delete it once the office looks right.');
+    } else if (legacyCompanies.length > 1) {
+      say('Found more than one older Agent Quarter folder next to this one:');
+      for (const root of legacyCompanies) say(`  ${root}`);
+      say('Nothing was copied. To take one over, copy its "data" folder contents');
+      say(`and its config.local.json into ${dataDir}, then start again.`);
     }
   }
   if (!existsSync(configPath)) {
-    for (const legacy of [join(appDir, 'config.local.json'), join(packageRoot, 'config.local.json')]) {
+    const candidates = [
+      ...(legacyConfig ? [legacyConfig] : []),
+      join(appDir, 'config.local.json'),
+      join(packageRoot, 'config.local.json'),
+    ];
+    for (const legacy of candidates) {
       if (existsSync(legacy)) {
         cpSync(legacy, configPath, { force: false });
         say('Copied your existing settings (connected AI services) to the new data folder.');
@@ -107,6 +134,16 @@ function prepareDataDir() {
 }
 
 async function health(port) {
+  // #104: a port is free only when a test listen on 127.0.0.1
+  // succeeds. A silent/hung/non-web service must read as busy, not
+  // free — otherwise the start dies with EADDRINUSE instead of
+  // trying the next port as promised.
+  const listenable = await new Promise((resolvePromise) => {
+    const probe = createServer();
+    probe.once('error', () => resolvePromise(false));
+    probe.listen(port, '127.0.0.1', () => probe.close(() => resolvePromise(true)));
+  });
+  if (listenable) return 'free';
   try {
     const res = await fetch(`http://127.0.0.1:${port}/api/health`, {
       signal: AbortSignal.timeout(1500),
@@ -115,7 +152,7 @@ async function health(port) {
     const body = await res.json().catch(() => null);
     return body?.name === 'agent-quarter' ? 'agent-quarter' : 'busy';
   } catch {
-    return 'free';
+    return 'busy';
   }
 }
 

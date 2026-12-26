@@ -85,6 +85,17 @@ test('#80 passEnv: invalid shapes are dropped, never crash', () => {
 });
 
 test('#80 passEnv: failure hint names passEnv, and passed vars stop warning', () => {
+  // #101: clear sign-in variables a desktop may always set.
+  const signinVars = [
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ANTHROPIC_BASE_URL',
+    'GH_TOKEN',
+    'GITHUB_TOKEN',
+    'SSH_AUTH_SOCK',
+  ];
+  const savedAll = new Map(signinVars.map((n) => [n, process.env[n]]));
+  for (const n of signinVars) delete process.env[n];
   process.env.ANTHROPIC_API_KEY = 'sk-test';
   try {
     const note = strippedEnvNote('claude', undefined, undefined);
@@ -93,6 +104,10 @@ test('#80 passEnv: failure hint names passEnv, and passed vars stop warning', ()
     assert.equal(strippedEnvNote('claude', undefined, ['ANTHROPIC_API_KEY']), '');
   } finally {
     delete process.env.ANTHROPIC_API_KEY;
+    for (const [n, v] of savedAll) {
+      if (v === undefined) delete process.env[n];
+      else process.env[n] = v;
+    }
   }
 });
 

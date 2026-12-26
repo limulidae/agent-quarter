@@ -93,7 +93,7 @@ done
 # trades it for a session cookie.
 TOKEN_FILE="${TOKEN_FILE:-data/.session-token}"
 if [ "${READY}" = "1" ] && [ -z "${TOKENQ:-}" ] && [ -f "${TOKEN_FILE}" ]; then
-  SESSION_TOKEN="$(tr -d '\r\n' < ${TOKEN_FILE})"
+  SESSION_TOKEN="$(tr -d '\r\n' < "${TOKEN_FILE}")"
   if [ -n "${SESSION_TOKEN}" ]; then OPEN_URL="${URL}/?token=${SESSION_TOKEN}"; fi
 fi
 if [ "${READY}" = "1" ] && [ -n "${AQ_NO_OPEN:-}" ]; then
