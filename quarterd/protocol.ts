@@ -20,6 +20,12 @@ export interface QuarterdHello {
   hostId: string;
   /** Pairing token issued by the remote server. Never logged. */
   token: string;
+  /**
+   * Deployment mode the host owner chose. quarterd only ever dials
+   * out in `remote` mode (owner registered this server); local-only
+   * hosts never connect at all. See quarterd/deployment.ts.
+   */
+  mode: 'remote';
   /** Brain ids this host is willing to run. Anything else is refused. */
   brains: string[];
 }

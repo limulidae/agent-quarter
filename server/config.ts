@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
 import type { ServiceId } from '../shared/services.js';
 import { parseOfficeAddress, type OfficeAddress } from './officeAddress.js';
+import { registrationFromStored, type QuarterdRegistration } from '../quarterd/deployment.js';
 import {
   CONFIG_SCHEMA_VERSION,
   MigrationError,
@@ -157,6 +158,14 @@ export interface AppConfig {
    * it, effective immediately.
    */
   officeAddress?: OfficeAddress | null;
+  /**
+   * quarterd deployment: who may use this computer's AI agents.
+   * Absent/null = local-only (the default; quarterd dials nothing).
+   * Set only when the owner registered a named remote server with
+   * its pairing code. Token lives in config.local.json only — never
+   * state, exports, or the browser. Mutated on register/disconnect.
+   */
+  quarterdRegistration?: QuarterdRegistration | null;
   /** Dev mode allows the Vite dev origin (5173) through the guard. */
   devMode: boolean;
   /** Path of config.local.json (AQ_CONFIG_PATH overrides; used by tests). */
@@ -585,6 +594,9 @@ export function loadConfig(): AppConfig {
       const parsed = parseOfficeAddress(local.officeAddress);
       return parsed.ok ? parsed.address : null;
     })(),
+    // Fail closed: a hand-edited or half-written quarterd section is
+    // local-only, never a half-registered remote server.
+    quarterdRegistration: registrationFromStored(local.quarterd),
     // Shell-explicit only: NODE_ENV=development in a copied environment
     // must not silently open the Vite dev origin to every local app.
     devMode: process.env.AQ_DEV === '1',

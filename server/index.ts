@@ -29,6 +29,8 @@ import {
 } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { DEVICE_SESSION_MAX_AGE_SECONDS, Pairing } from './pairing.js';
+import { QuarterdHost } from './quarterdHost.js';
+import { PAIRING_CODE_ERRORS, parsePairingCode } from '../quarterd/deployment.js';
 import {
   OFFICE_ADDRESS_ERRORS,
   officeAddressGuard,
@@ -155,6 +157,14 @@ const store = new Store(config.dataDir);
 // Paired phones/tablets hold their own revocable sessions; the master
 // key itself never leaves this computer (see server/pairing.ts).
 const pairing = new Pairing(config.dataDir);
+// quarterd deployment (who may use this computer's AI agents):
+// local-only by default — start() dials nothing unless the owner
+// previously registered a named remote server. Audit entries land
+// in the company audit log like every other consequential change.
+const quarterdHost = new QuarterdHost(config, (action, detail) => {
+  store.audit(action, detail);
+  store.save();
+});
 // Legacy single-setup installs become normal services at startup (#45), so
 // every card button works on the record it shows. A migration failure is
 // logged, not fatal: the legacy-aware status/test paths still work.
@@ -212,7 +222,9 @@ function pushedState(): OfficeState {
   const warnings = missingSpecificModels(config, store.state);
   lastModelWarningSig = JSON.stringify(warnings);
   return {
-    ...publicState(store.state, store.archivedTasks()),
+    // Totals only: a broadcast must not parse (or keep resident) the
+    // whole task archive just to report honest counts (round 24).
+    ...publicState(store.state, store.archivedSummary()),
     ...(warnings.length > 0 ? { modelWarnings: warnings } : {}),
   };
 }
@@ -275,6 +287,9 @@ function isMasterOnlyRoute(method: string, pathname: string, deviceId: string): 
   // Changing which web address may reach the office is a sign-in
   // change: master key on this computer only, never a paired phone.
   if (pathname === '/api/office-address' && method !== 'GET') return true;
+  // Who may use this computer's AI agents is the owner's call on this
+  // computer: registering/disconnecting a remote server is master-only.
+  if (pathname.startsWith('/api/quarterd') && method !== 'GET') return true;
   if (method === 'POST' && pathname === '/api/office-address/test') return true;
   const revoke = /^\/api\/pairing\/devices\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && revoke) {
@@ -580,6 +595,34 @@ app.post('/api/office-address/test', async (_req, reply) => {
   // Bounded probe: only the saved address, only /api/welcome, no
   // redirects followed, no credentials (see probeOfficeAddress).
   return probeOfficeAddress(address);
+});
+
+// quarterd deployment: who may use this computer's AI agents.
+// Local-only (default): only this office, quarterd dials nothing.
+// Remote: the owner pastes the pairing code a named remote server
+// issued; only that server may dispatch to allowlisted brains.
+// Register/disconnect are master-only; status never carries the token.
+app.get('/api/quarterd', async () => quarterdHost.status());
+
+app.post('/api/quarterd/register', async (req, reply) => {
+  const body = (req.body ?? {}) as { pairingCode?: unknown };
+  const parsed = parsePairingCode(body.pairingCode);
+  if (!parsed.ok) {
+    return reply.code(400).send({ error: PAIRING_CODE_ERRORS[parsed.error], errorCode: parsed.error });
+  }
+  try {
+    return { ok: true, ...quarterdHost.register(parsed.registration) };
+  } catch (err) {
+    return reply.code(500).send({ error: err instanceof Error ? err.message : 'Could not save.' });
+  }
+});
+
+app.post('/api/quarterd/local-only', async (_req, reply) => {
+  try {
+    return { ok: true, ...quarterdHost.switchToLocalOnly() };
+  } catch (err) {
+    return reply.code(500).send({ error: err instanceof Error ? err.message : 'Could not save.' });
+  }
 });
 
 // The browser gets active work plus the newest slice of history and
@@ -1120,7 +1163,7 @@ app.post('/api/architect/apply', async (req, reply) => {
     }
     if (notes.length) store.save();
     return notes;
-  });
+  }, (brainId) => knownModelsForBrain(config, brainId));
   if ('error' in result)
     return reply
       .code(result.stale ? 409 : 400)
@@ -1825,20 +1868,32 @@ app.post('/api/config/import', async (req, reply) => {
         .send({ error: `Employee ${e.name} references missing default model: ${e.defaultModelId}` });
     }
   }
-  // Refuse imports that would orphan active tasks (including
-  // needs_verification, whose approve-again path needs its employee)
-  // by removing their employee or department.
+  // Refuse imports while any task is still in progress (round 24,
+  // same rule template replace already had): restoring replaces
+  // every employee with an idle copy, so a running task's employee
+  // would read idle mid-run and a queued/awaiting task could execute
+  // on a different brain than the one its draft was approved under.
+  // Naming the work lets a non-technical user finish or cancel it
+  // first instead of guessing why the restore was refused.
   const importedEmployeeIds = new Set(body.employees.map((e) => e.id));
-  const orphaned = store.state.tasks.filter(
-    (t) => isActiveTask(t) && (!importedEmployeeIds.has(t.employeeId) || !deptIds.has(t.departmentId)),
-  );
-  if (orphaned.length > 0) {
-    return reply.code(400).send({
-      error: `Import would orphan ${orphaned.length} active task(s) (${orphaned
-        .map((t) => `"${t.title}"`)
-        .join(
-          ', ',
-        )}); resolve or reject them before importing an organization without their employee/department`,
+  const inProgress = store.state.tasks.filter((t) => isActiveTask(t));
+  if (inProgress.length > 0) {
+    const statusWord: Record<string, string> = {
+      queued: 'waiting to start',
+      running: 'running now',
+      awaiting_approval: 'waiting for your approval',
+      needs_verification: 'needs checking (it may already have acted)',
+    };
+    const named = inProgress
+      .slice(0, 5)
+      .map((t) => `"${t.title}" (${statusWord[t.status] ?? t.status})`)
+      .join(', ');
+    const more = inProgress.length > 5 ? `, and ${inProgress.length - 5} more` : '';
+    return reply.code(409).send({
+      error:
+        `Restore not applied: ${inProgress.length} task(s) are still in progress — ${named}${more}. ` +
+        'Replacing the company now would change the employee and brain under that work. ' +
+        'Let them finish, or cancel/reject them, then restore again. Nothing was changed.',
     });
   }
   // Validate EVERYTHING before the first assignment (#34): a refused
@@ -2426,6 +2481,7 @@ if (existsSync(distDir)) {
 }
 
 const schedulerTimer = startScheduler(store, config);
+quarterdHost.start();
 await app.listen({ host: '127.0.0.1', port: config.port });
 console.log(
   config.token
@@ -2448,6 +2504,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     config.stopping = true;
     store.stopping = true;
     clearInterval(schedulerTimer);
+    quarterdHost.stop();
     const parked = parkQueuedTasksForShutdown(store.state);
     if (parked > 0) {
       store.save();

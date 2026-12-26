@@ -407,7 +407,7 @@ npm run build
 - Resident employee sessions and cross-department handoffs (automatic task reassignment)
 - Budget / quota tracking, department policy editing UI (runtime allowlists)
 - Signed installers (Microsoft/Apple code signing + notarization) so first launch has no SmartScreen/Gatekeeper warning
-- Cloud office borrowing your local subscriptions via **quarterd**, the host agent that dials out like cloudflared (foundation shipped and tested locally; cloud not online yet — see [docs/cloud-quarterd.md](docs/cloud-quarterd.md))
+- Cloud office borrowing your local subscriptions via **quarterd**, the gatekeeper deciding who may use this computer's AI: local-only by default (dials nothing), or registered by pairing code to one named remote server it dials out to like cloudflared — disconnect revokes instantly (foundation shipped and tested locally; cloud not online yet — see [docs/cloud-quarterd.md](docs/cloud-quarterd.md))
 
 ## License
 

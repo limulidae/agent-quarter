@@ -204,6 +204,34 @@ export async function testOfficeAddress(): Promise<{ kind: string; detail: strin
   );
 }
 
+/** quarterd deployment: who may use this computer's AI agents. */
+export interface QuarterdStatusInfo {
+  mode: 'local-only' | 'remote';
+  server: { name: string; url: string } | null;
+  state: string;
+  brains: string[];
+}
+
+export async function fetchQuarterd(): Promise<QuarterdStatusInfo> {
+  return requestJson('/api/quarterd', { headers: headers() }, 'quarterd');
+}
+
+export async function registerQuarterd(pairingCode: string): Promise<QuarterdStatusInfo> {
+  return requestJson(
+    '/api/quarterd/register',
+    { method: 'POST', headers: headers(true), body: JSON.stringify({ pairingCode }) },
+    'quarterd register',
+  );
+}
+
+export async function quarterdLocalOnly(): Promise<QuarterdStatusInfo> {
+  return requestJson(
+    '/api/quarterd/local-only',
+    { method: 'POST', headers: headers(true), body: '{}' },
+    'quarterd local-only',
+  );
+}
+
 /** A friendly label for this device, offered at pairing time. */
 export function guessDeviceName(): string {
   const ua = navigator.userAgent;

@@ -9,12 +9,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **quarterd host agent (cloud foundation)**: `quarterd/` in this repo
-  dials out to a remote office like cloudflared — no inbound port,
-  subscription logins never leave the host. Protocol v1 with pairing-
+  is the gatekeeper deciding who may use this computer's AI agents.
+  Two deployments: **local-only** (default — only this computer's
+  office, quarterd dials nothing, remote tasks refused in quarterd
+  itself) or **registered to one named remote server** by pasting its
+  pairing code, dialing out like cloudflared — no inbound port,
+  subscription logins never leave the host. Disconnecting in the
+  office ("Who can use this computer's AI?") kills the tunnel, erases
+  the stored token, and revokes instantly. Protocol v1 with pairing-
   token auth, heartbeat, host-side brain allowlist, outward actions
-  refused without boss approval + host policy, reconnect with backoff.
-  Tested end-to-end against a local fake remote; the cloud itself is
-  not online yet. See docs/cloud-quarterd.md.
+  refused without boss approval + host policy, reconnect with
+  backoff, audit log for mode changes and remote dispatches. Tested
+  end-to-end against a local fake remote; the cloud itself is not
+  online yet. See docs/cloud-quarterd.md.
 
 - **Employees pass work to each other**: give a task a passing order
   (Cody fixes → Rhea reviews → Chad writes the note) under More

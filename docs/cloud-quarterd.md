@@ -6,6 +6,34 @@ local fake remote server (`tests/quarterd.test.ts`). There is no hosted
 Agent Quarter server yet; going live needs a server/domain and token
 provisioning (see "What remains").
 
+## Deployment modes: who may use this computer's AI
+
+quarterd is the policy gatekeeper for the host's AI agents. There are
+several ways to deploy Agent Quarter, and quarterd decides who may use
+the local agents in each of them. Exactly two modes:
+
+| Mode                     | Who may use this computer's AI                   | Outbound connection                    |
+| ------------------------ | ------------------------------------------------ | -------------------------------------- |
+| **Local-only** (default) | Only the office on this same computer            | None — quarterd dials nothing          |
+| **Remote server**        | The one named remote server the owner registered | quarterd dials out to that server only |
+
+- **Local-only is the default.** A fresh install never connects out,
+  and no remote server can register itself or dispatch work. The
+  owner must explicitly switch mode.
+- **Remote means the owner registered this host** to one named server
+  by pasting the pairing code that server issued (server address +
+  token inside the code — the owner never edits config or types an
+  address). Only that authenticated server may dispatch, and only to
+  brains allowlisted on this host.
+- **Disconnect is instant revoke.** Switching back to local-only in
+  the office ("Who can use this computer's AI?") kills the tunnel,
+  erases the stored token, and quarterd refuses every further remote
+  task — no cooperation from the server needed.
+- **The gate is in quarterd itself**, not just the UI: a remote task
+  arriving while local-only (or after disconnect) is refused by
+  quarterd even if some other program crafted it. Mode changes and
+  remote dispatches are written to the audit log (never the prompt).
+
 ## The idea in plain words
 
 Your AI subscriptions (Claude Code, Cursor, Antigravity…) are signed in on
@@ -74,7 +102,21 @@ are never sent unencrypted.
 
 ## Running quarterd
 
+Most owners never run quarterd by hand: in the office, open
+**Connect phone → Who can use this computer's AI?**, choose
+"This computer only" (default) or paste a remote server's pairing
+code to register. Disconnecting there switches back instantly.
+
+Standalone, the same choice:
+
 ```sh
+# Local-only (default): says so and exits, dials nothing
+npm run quarterd
+
+# Register to the remote server that issued this pairing code
+AQ_QUARTERD_PAIRING=<pairing code> npm run quarterd
+
+# Explicit form of the same registration
 AQ_QUARTERD_URL=wss://office.example.com/quarterd \
 AQ_QUARTERD_TOKEN=<token your office issued> \
 npm run quarterd
@@ -94,8 +136,10 @@ timeout, kill path, secret-stripped environment.
 ## What remains before a real cloud
 
 1. A remote server + domain to host the office and terminate `wss://`.
-2. Token provisioning UI in the office (issue/revoke per-host tokens,
-   show host online/offline honestly, API-key fallback routing).
+2. The remote server side: issuing pairing codes, verifying hello
+   tokens, dispatching down the tunnel, showing host online/offline
+   honestly, API-key fallback routing. (The host side — mode choice,
+   pairing-code registration, instant disconnect — is built.)
 3. Packaging quarterd into the download bundle with a plain-language
    start file, like the office launcher.
 4. mTLS for a public offering; per-host task audit on the office side.
@@ -113,6 +157,12 @@ your own domain/tunnel/VPN plus **Connect phone** pairing.
 已登入的 Claude Code / Cursor 等 CLI 執行，結果傳回去；登入資訊永遠
 不離開你的電腦。同一個 repo、跟辦公室一起打包出貨，不另開 repo。
 
+部署模式由 quarterd 把關，決定誰能用這台電腦的 AI：**本機專用**（預設，
+不對外連線，只有這台電腦的辦公室能用）或**連到遠端 server**（主人貼
+遠端給的配對碼明確註冊，只有那台具名 server 能派工作；隨時斷開切回
+本機專用，隧道立刻斷、token 清除、後續遠端任務全拒絕）。把關在
+quarterd 本身，不只是 UI。
+
 安全規則：配對 token 認證（mTLS 是下一步）；只能跑 host 本機登記過的
 腦；對外動作（寄信、發文…）預設拒絕，需要老闆核准紀錄加 host 政策
 允許，遠端不能自己核准自己；host 離線就誠實顯示離線，改走 API key
@@ -120,5 +170,7 @@ your own domain/tunnel/VPN plus **Connect phone** pairing.
 辦公室可以，借給別人違反訂閱條款，多人雲端是每人自己的 quarterd
 或 API key。
 
-現況：quarterd 骨架與協定已完成，本機假遠端伺服器 e2e 測試通過；
-**雲端還沒上線**，還缺遠端 server/網域、token 發放 UI、打包進下載包。
+現況：quarterd 骨架、協定、部署模式（本機專用/註冊遠端/即時斷開）與
+辦公室設定 UI 已完成，本機假遠端伺服器 e2e 測試通過；
+**雲端還沒上線**，還缺遠端 server/網域（發配對碼、派工的那一側）、
+打包進下載包。

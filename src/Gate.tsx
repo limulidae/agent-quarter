@@ -6,6 +6,10 @@ import {
   claimPairing,
   fetchDevices,
   fetchOfficeAddress,
+  fetchQuarterd,
+  quarterdLocalOnly,
+  registerQuarterd,
+  type QuarterdStatusInfo,
   removeOfficeAddress,
   saveOfficeAddress,
   testOfficeAddress,
@@ -278,6 +282,11 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
   const [addressMessage, setAddressMessage] = useState('');
   const [addressError, setAddressError] = useState('');
   const [addressBusy, setAddressBusy] = useState(false);
+  const [quarterd, setQuarterd] = useState<QuarterdStatusInfo | null>(null);
+  const [pairingCode, setPairingCode] = useState('');
+  const [quarterdMessage, setQuarterdMessage] = useState('');
+  const [quarterdError, setQuarterdError] = useState('');
+  const [quarterdBusy, setQuarterdBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -303,6 +312,11 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
       })
       .catch(() => {
         /* older server: manual address field still works */
+      });
+    void fetchQuarterd()
+      .then(setQuarterd)
+      .catch(() => {
+        /* older server: quarterd section stays hidden */
       });
   }, [refresh]);
 
@@ -359,6 +373,44 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
       setAddressError(addressFailure(err));
     } finally {
       setAddressBusy(false);
+    }
+  };
+
+  const quarterdFailure = (err: unknown) => {
+    const e = err as { status?: number; errorCode?: string };
+    if (e?.status === 403) return t.quarterdMasterOnly;
+    if (e?.errorCode && t.quarterdErrors[e.errorCode]) return t.quarterdErrors[e.errorCode];
+    return t.devicesError;
+  };
+
+  const register = async () => {
+    setQuarterdBusy(true);
+    setQuarterdError('');
+    setQuarterdMessage('');
+    try {
+      const status = await registerQuarterd(pairingCode.trim());
+      setQuarterd(status);
+      setPairingCode('');
+      setQuarterdMessage(t.quarterdRegistered(status.server?.name ?? ''));
+    } catch (err) {
+      setQuarterdError(quarterdFailure(err));
+    } finally {
+      setQuarterdBusy(false);
+    }
+  };
+
+  const disconnect = async () => {
+    if (!window.confirm(t.quarterdDisconnectConfirm)) return;
+    setQuarterdBusy(true);
+    setQuarterdError('');
+    setQuarterdMessage('');
+    try {
+      setQuarterd(await quarterdLocalOnly());
+      setQuarterdMessage(t.quarterdDisconnected);
+    } catch (err) {
+      setQuarterdError(quarterdFailure(err));
+    } finally {
+      setQuarterdBusy(false);
     }
   };
 
@@ -509,6 +561,72 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
             </p>
           )}
         </section>
+
+        {quarterd && (
+          <section className="office-address quarterd-section">
+            <h3>{t.quarterdTitle}</h3>
+            <p className="hint">{t.quarterdBody}</p>
+            <div className="quarterd-choices">
+              <div className={quarterd.mode === 'local-only' ? 'quarterd-choice active' : 'quarterd-choice'}>
+                <strong>{t.quarterdLocalTitle}</strong>
+                <p className="hint">{t.quarterdLocalBody}</p>
+              </div>
+              <div className={quarterd.mode === 'remote' ? 'quarterd-choice active' : 'quarterd-choice'}>
+                <strong>{t.quarterdRemoteTitle}</strong>
+                <p className="hint">{t.quarterdRemoteBody}</p>
+              </div>
+            </div>
+            <p className="hint" role="status">
+              {quarterd.mode === 'remote' && quarterd.server
+                ? t.quarterdCurrentRemote(quarterd.server.name, quarterd.server.url)
+                : t.quarterdCurrentLocal}{' '}
+              {t.quarterdState[quarterd.state] ?? quarterd.state}
+              {quarterd.mode === 'remote' && <> {t.quarterdBrains(quarterd.brains.join(', '))}</>}
+            </p>
+            {quarterd.mode === 'local-only' ? (
+              <form
+                className="gate-code-row"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (pairingCode.trim() && !quarterdBusy) void register();
+                }}
+              >
+                <input
+                  value={pairingCode}
+                  onChange={(e) => setPairingCode(e.target.value)}
+                  placeholder={t.quarterdPairingPlaceholder}
+                  aria-label={t.quarterdPairingLabel}
+                  autoComplete="off"
+                />
+                <button type="submit" className="primary" disabled={!pairingCode.trim() || quarterdBusy}>
+                  {t.quarterdRegister}
+                </button>
+              </form>
+            ) : (
+              <p className="office-address-actions">
+                <button
+                  type="button"
+                  className="ghost small danger"
+                  disabled={quarterdBusy}
+                  onClick={() => void disconnect()}
+                >
+                  {t.quarterdDisconnect}
+                </button>
+              </p>
+            )}
+            <p className="hint">{t.quarterdTerms}</p>
+            {quarterdMessage && (
+              <p className="hint" role="status">
+                {quarterdMessage}
+              </p>
+            )}
+            {quarterdError && (
+              <p className="error" role="alert">
+                {quarterdError}
+              </p>
+            )}
+          </section>
+        )}
 
         <h3>{t.devicesListTitle}</h3>
         {devices === null ? (

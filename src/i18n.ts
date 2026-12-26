@@ -127,6 +127,46 @@ const en = {
     unreachable:
       'That address did not answer as your office. Check the spelling, and that your tunnel/VPN is running and points at this computer.',
   } as Record<string, string>,
+  quarterdTitle: 'Who can use this computer’s AI?',
+  quarterdBody:
+    'Your AI subscriptions are signed in on this computer, and the sign-in never leaves it. You choose who may use them:',
+  quarterdLocalTitle: 'This computer only',
+  quarterdLocalBody:
+    'The default. Only the office on this computer can use your AI. Nothing connects out, and no remote server can ask for work.',
+  quarterdRemoteTitle: 'A remote server I choose',
+  quarterdRemoteBody:
+    'Register this computer to one remote server with the pairing code it gives you. Only that server can send work, only to the AI services you joined here. Disconnect any time and it stops instantly.',
+  quarterdCurrentLocal: 'Right now: this computer only.',
+  quarterdCurrentRemote: (name: string, url: string) => `Right now: registered to “${name}” (${url}).`,
+  quarterdState: {
+    'local-only': 'Local only — no outbound connection.',
+    connecting: 'Connecting to the remote server…',
+    online: 'Connected. That server can send work to your AI here.',
+    offline: 'Not connected right now — it keeps retrying. Your AI here is not reachable meanwhile.',
+    stopped: 'Stopped.',
+  } as Record<string, string>,
+  quarterdBrains: (brains: string) => `It may use: ${brains}.`,
+  quarterdPairingLabel: 'Pairing code from your remote server',
+  quarterdPairingPlaceholder: 'Paste the pairing code',
+  quarterdRegister: 'Register this computer',
+  quarterdRegistered: (name: string) =>
+    `Registered to “${name}”. Only that server can use this computer’s AI now.`,
+  quarterdDisconnect: 'Disconnect — back to this computer only',
+  quarterdDisconnectConfirm:
+    'Disconnect the remote server? It will immediately lose access to this computer’s AI, and the stored pairing is erased.',
+  quarterdDisconnected: 'Disconnected. This computer’s AI is for this computer only again.',
+  quarterdTerms:
+    'For your own use: lending your subscription quota to other people breaks the providers’ terms. A shared cloud means each person registers their own computer, or uses API keys.',
+  quarterdMasterOnly:
+    'Changing who can use this computer’s AI needs the master key on the computer where Agent Quarter runs.',
+  quarterdErrors: {
+    empty: 'Paste the pairing code your remote server gave you first.',
+    invalid:
+      'That does not look like a pairing code. Copy the whole code from your remote server and paste it again.',
+    scheme:
+      'That pairing code points at an unencrypted address. Remote servers must use wss:// so the token and task text stay private.',
+    credentials: 'That pairing code contains a username or password in the address, so it was refused.',
+  } as Record<string, string>,
   subtitle: (depts: number, floors: number, employees: number) =>
     `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
@@ -931,6 +971,40 @@ const zh: Messages = {
     protected: '辦公室前面有東西（例如 Cloudflare Access）先要求登入。這沒問題——手機先在那裡登入，再連進來。',
     redirect: '這個網址會把訪客送去別的地方，貼手機最後打開的那個網址。',
     unreachable: '那個網址沒有以辦公室的身分回應。確認拼字，以及你的 tunnel/VPN 有在跑、指向這台電腦。',
+  },
+  quarterdTitle: '誰可以使用這台電腦的 AI？',
+  quarterdBody: '你的 AI 訂閱登入在這台電腦上，登入永遠不會離開這裡。誰能用，由你決定：',
+  quarterdLocalTitle: '本機專用',
+  quarterdLocalBody:
+    '預設就是這樣。只有這台電腦上的辦公室能用你的 AI，不對外連線，任何遠端 server 都不能派工作進來。',
+  quarterdRemoteTitle: '連到我選的遠端 server',
+  quarterdRemoteBody:
+    '用遠端 server 給你的配對碼，把這台電腦註冊上去。只有那台 server 能派工作，而且只能用你在這裡加入的 AI 服務。隨時可以斷開，立刻失效。',
+  quarterdCurrentLocal: '目前：本機專用。',
+  quarterdCurrentRemote: (name, url) => `目前：已註冊到「${name}」（${url}）。`,
+  quarterdState: {
+    'local-only': '本機專用——沒有對外連線。',
+    connecting: '正在連到遠端 server…',
+    online: '已連接。那台 server 可以派工作給這台電腦的 AI。',
+    offline: '目前連不上——會自動重試。這段時間遠端用不到這台電腦的 AI。',
+    stopped: '已停止。',
+  },
+  quarterdBrains: (brains) => `它能用：${brains}。`,
+  quarterdPairingLabel: '遠端 server 給你的配對碼',
+  quarterdPairingPlaceholder: '貼上配對碼',
+  quarterdRegister: '註冊這台電腦',
+  quarterdRegistered: (name) => `已註冊到「${name}」。現在只有那台 server 能用這台電腦的 AI。`,
+  quarterdDisconnect: '斷開——回到本機專用',
+  quarterdDisconnectConfirm: '斷開遠端 server？它會立刻失去使用這台電腦 AI 的權限，儲存的配對也會被清除。',
+  quarterdDisconnected: '已斷開。這台電腦的 AI 又是本機專用了。',
+  quarterdTerms:
+    '僅供本人使用：把訂閱額度借給別人違反服務條款。多人共用的雲端版，是每個人註冊自己的電腦，或改用 API key。',
+  quarterdMasterOnly: '更改誰能用這台電腦的 AI，需要在 Agent Quarter 所在的電腦上用主鑰匙操作。',
+  quarterdErrors: {
+    empty: '先貼上遠端 server 給你的配對碼。',
+    invalid: '這看起來不像配對碼。把遠端 server 給的整組代碼複製過來再貼一次。',
+    scheme: '這個配對碼指向未加密的網址。遠端 server 必須用 wss://，token 和任務內容才不會外洩。',
+    credentials: '這個配對碼的網址裡有帳號或密碼，所以被拒絕了。',
   },
   subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
