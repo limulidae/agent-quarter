@@ -34,11 +34,62 @@ function shapePhrase(p: Record<string, string>, zh: boolean): string {
 const en = {
   loading: 'Loading Agent Quarter…',
   connectError: 'Cannot reach the local server',
-  tokenTitle: 'This office needs its access token',
-  tokenHint:
-    'This office is protected by an access token so other programs on this computer cannot approve work in your name. Easiest: close this tab and open the office with the start file again — it signs you in automatically. Or paste the token (AQ_TOKEN, or the one in data/.session-token).',
-  tokenPlaceholder: 'Paste access token',
-  tokenSubmit: 'Open office',
+  // Sign-in gate: a stranger must understand in ten seconds. No jargon:
+  // the master credential is "your key", pairing is "connect this phone".
+  gateTitle: 'Welcome to your AI office',
+  gateBody:
+    'This office lives on your own computer, and only you may approve its work — so it asks for your key before opening. Pick whichever way fits:',
+  gateInternetNote:
+    'You are opening this office over the internet. Your key (or a paired phone) is what keeps everyone else out — never share it.',
+  gatePathComputerTitle: 'On the computer where it runs',
+  gatePathComputerBody:
+    'Double-click the Agent Quarter start file. It signs you in automatically — no key to type.',
+  gatePathPhoneTitle: 'Connect this phone or tablet',
+  gatePathPhoneBody:
+    'On your computer, open the office and tap “Connect phone”. Scan the QR code it shows, or type the six digits here:',
+  gateCodePlaceholder: 'Six-digit code',
+  gateCodeSubmit: 'Connect this device',
+  gateCodeChecking: 'Connecting…',
+  gatePairingFromLink: 'Connecting this device…',
+  gateAdvanced: 'I have my key (advanced)',
+  gateAdvancedBody:
+    'Your key is a long secret code created on your computer when the office first started. Find it in the Agent Quarter folder, in the file data/.session-token (or the AQ_TOKEN you set yourself). Paste it here — this device will remember it.',
+  gateKeyPlaceholder: 'Paste your key',
+  gateKeySubmit: 'Open my office',
+  gateWrongKey: 'That key did not open the office. Check you copied the whole line, with no extra spaces.',
+  firstTitle: 'First-time setup',
+  firstBody:
+    'This AI office has not been set up yet. It lives on your own computer — not in the cloud — so the first setup has to happen on that computer. That is deliberate: your AI subscriptions sign in there, and your office key is created there, so nothing secret ever travels.',
+  firstSteps: [
+    'On your computer, download Agent Quarter and unzip it.',
+    'Double-click the start file (start.bat on Windows, start.command on Mac). Your browser opens the setup wizard and signs you in automatically.',
+    'Follow the wizard: name your company, connect your AI subscriptions or keys, pick your team’s brain. About a minute.',
+    'Then come back here: in the office, tap “Connect phone” and scan the QR code to use this device from anywhere.',
+  ],
+  firstWhyTitle: 'Why a key at all?',
+  firstWhyBody:
+    'Your AI employees can send email and change code once you approve their drafts. The key makes sure only you can give that approval — not another program on the computer, and not a stranger who finds this address.',
+  firstRemoteNote:
+    'Remote sign-in only works after the local setup above. If this is not your office, there is nothing to sign in to here yet.',
+  devicesButton: 'Connect phone',
+  devicesTitle: 'Your devices',
+  devicesBody:
+    'Connect a phone or tablet so you can check on the office and approve work from anywhere. The code works once and expires in five minutes.',
+  devicesShowCode: 'Show pairing QR code',
+  devicesCodeHint: 'Scan with the phone camera, or open this address on the phone and type the six digits.',
+  devicesExpires: (seconds: number) =>
+    `Expires in ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`,
+  devicesExpired: 'That code expired. Show a new one.',
+  devicesAddressLabel: 'Address the phone will open',
+  devicesLocalWarning:
+    'This address only works on this computer. To connect a phone, first open the office through the address your phone can reach (your domain, or your VPN/Tailscale address), then show the code.',
+  devicesListTitle: 'Connected devices',
+  devicesNone: 'No phones or tablets connected yet.',
+  devicesThis: 'this device',
+  devicesPairedOn: (date: string) => `Connected ${date}`,
+  devicesRevoke: 'Remove',
+  devicesRevokeConfirm: (name: string) => `Remove “${name}”? It will no longer be able to open the office.`,
+  devicesError: 'Something went wrong. Try again.',
   subtitle: (depts: number, floors: number, employees: number) =>
     `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
@@ -197,6 +248,8 @@ const en = {
     `Heads up: these brains cannot run on this computer yet (no key, address, or connection saved here): ${names}. Connect them in the AI service tab before giving their employees work.`,
   saveErrorBanner:
     'Warning: Agent Quarter could not save to this computer just now (disk full or folder not writable?). Your changes are on screen and it keeps retrying — do not close the app until this warning disappears.',
+  upgradeNoticeBanner:
+    'Agent Quarter was updated, and your company and settings carried over automatically. A backup of the previous format was saved on this computer before anything changed.',
   svcDisconnectConfirm: (name: string, users: number) =>
     `Remove ${name}? Its saved key is deleted from this computer${users > 0 ? ` and ${users} employee(s) move to the Demo brain` : ''}. You can add it again later, but you will need to paste the key again.`,
 
@@ -347,13 +400,14 @@ const en = {
   aiKeySaved: (masked: string) => `Key saved on this computer (${masked})`,
   aiDemoNow: 'You are exploring in demo mode. Employees give pretend answers.',
   advancedSettings: 'Advanced settings (for technical users)',
-  wizWelcomeTitle: 'Welcome to your AI company!',
+  wizWelcomeTitle: 'First-time setup — let’s build your AI office',
   wizWelcomeBody:
-    'Build a little office of AI employees — departments, a boss, an org chart — and give them real work. This is your personal office on this computer only: single-user, local, nothing uploaded. Setup takes about a minute.',
+    'You are setting this up on your own computer, and that is where it stays: single-user, local, nothing uploaded. Setup takes about a minute, and here is exactly what it does before you agree to anything:',
   wizWelcomePoints: [
-    'Connect every AI subscription you have',
+    'Connect every AI subscription or key you have — they sign in and stay on this computer, never sent anywhere else',
+    'Your office key was already created automatically on this computer; it makes sure only you can approve work, and the start file signs you in with it',
     'Name your company and choose a starter team',
-    'Start giving tasks from your office',
+    'After setup, connect your phone from inside the office to check in and approve work remotely',
   ],
   wizStart: 'Let’s set up',
   wizSkip: 'Skip for now — explore in demo mode',
@@ -711,11 +765,56 @@ export type Messages = typeof en;
 const zh: Messages = {
   loading: 'Agent Quarter 載入中…',
   connectError: '連不到本機 server',
-  tokenTitle: '這個辦公室需要存取 token',
-  tokenHint:
-    '這個辦公室有存取 token 保護，避免這台電腦上的其他程式冒用你的名義核准工作。最簡單：關掉這個分頁，用啟動檔重新打開，會自動登入。也可以貼上 token（AQ_TOKEN，或 data/.session-token 裡的那組）。',
-  tokenPlaceholder: '貼上存取 token',
-  tokenSubmit: '打開辦公室',
+  gateTitle: '歡迎來到你的 AI 辦公室',
+  gateBody:
+    '這間辦公室住在你自己的電腦裡，而且只有你能核准它做事，所以開門前要先確認是你。選一個適合你的方式：',
+  gateInternetNote:
+    '你正透過網路打開這間辦公室。你的鑰匙（或已連接的手機）就是擋住其他人的門鎖，千萬不要分享給任何人。',
+  gatePathComputerTitle: '在辦公室所在的電腦上',
+  gatePathComputerBody: '點兩下 Agent Quarter 的啟動檔，它會自動幫你登入，不用打任何鑰匙。',
+  gatePathPhoneTitle: '連接這支手機或平板',
+  gatePathPhoneBody:
+    '在電腦上打開辦公室，點「連接手機」，用這支手機掃它顯示的 QR code，或把六位數字打在這裡：',
+  gateCodePlaceholder: '六位數字代碼',
+  gateCodeSubmit: '連接這台裝置',
+  gateCodeChecking: '連接中…',
+  gatePairingFromLink: '正在連接這台裝置…',
+  gateAdvanced: '我有我的鑰匙（進階）',
+  gateAdvancedBody:
+    '你的鑰匙是辦公室第一次啟動時，在你電腦上產生的一串長密碼。在 Agent Quarter 資料夾裡的 data/.session-token 檔案裡（或你自己設定的 AQ_TOKEN）。貼在這裡，這台裝置會記住它。',
+  gateKeyPlaceholder: '貼上你的鑰匙',
+  gateKeySubmit: '打開我的辦公室',
+  gateWrongKey: '這把鑰匙打不開辦公室。確認整行都複製到了，沒有多餘的空白。',
+  firstTitle: '第一次設定',
+  firstBody:
+    '這間 AI 辦公室還沒有設定過。它住在你自己的電腦裡，不在雲端，所以第一次設定必須在那台電腦上完成。這是刻意的：你的 AI 訂閱在那台電腦登入，辦公室的鑰匙也在那裡產生，秘密的東西完全不用經過網路。',
+  firstSteps: [
+    '在你的電腦下載 Agent Quarter，解壓縮。',
+    '點兩下啟動檔（Windows 是 start.bat，Mac 是 start.command）。瀏覽器會打開設定精靈，並自動幫你登入。',
+    '跟著精靈走：幫公司取名字、連接你的 AI 訂閱或金鑰、選團隊的大腦。大約一分鐘。',
+    '然後回到這裡：在辦公室點「連接手機」，掃 QR code，之後就能用這台裝置隨時進來。',
+  ],
+  firstWhyTitle: '為什麼需要鑰匙？',
+  firstWhyBody:
+    '你的 AI 員工在你核准後可以寄信、改程式。鑰匙確保只有你能核准——不是電腦上的其他程式，也不是找到這個網址的陌生人。',
+  firstRemoteNote: '遠端登入要在上面的本機設定完成之後才行。如果這不是你的辦公室，這裡還沒有東西可以登入。',
+  devicesButton: '連接手機',
+  devicesTitle: '你的裝置',
+  devicesBody: '連接手機或平板，之後隨時隨地都能看辦公室、核准工作。代碼只能用一次，五分鐘後失效。',
+  devicesShowCode: '顯示配對 QR code',
+  devicesCodeHint: '用手機相機掃，或在手機打開這個網址，輸入六位數字。',
+  devicesExpires: (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 後失效`,
+  devicesExpired: '代碼已失效，顯示一個新的。',
+  devicesAddressLabel: '手機要打開的網址',
+  devicesLocalWarning:
+    '這個網址只有這台電腦能開。要連接手機，請先用手機連得到的網址打開辦公室（你的網域，或 VPN/Tailscale 的網址），再顯示代碼。',
+  devicesListTitle: '已連接的裝置',
+  devicesNone: '還沒有連接任何手機或平板。',
+  devicesThis: '這台裝置',
+  devicesPairedOn: (date) => `連接於 ${date}`,
+  devicesRevoke: '移除',
+  devicesRevokeConfirm: (name) => `移除「${name}」？它之後就不能再打開辦公室了。`,
+  devicesError: '出了點問題，再試一次。',
   subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
   tabOrg: '組織圖',
@@ -868,6 +967,8 @@ const zh: Messages = {
     `提醒：這些大腦在這台電腦上還不能用（沒有存金鑰、網址或連接）：${names}。派工作給他們的員工之前，先到 AI 服務頁把它們接好。`,
   saveErrorBanner:
     '警告：Agent Quarter 剛剛沒辦法存到這台電腦（磁碟滿了或資料夾不能寫？）。你的更動還在畫面上，它會一直重試——在這個警告消失之前，先不要關掉程式。',
+  upgradeNoticeBanner:
+    'Agent Quarter 已更新，你的公司和設定都自動保留下來了。更動之前，舊格式的備份已經先存在這台電腦上。',
   svcDisconnectConfirm: (name: string, users: number) =>
     `要移除 ${name} 嗎？它存在這台電腦上的金鑰會被刪除${users > 0 ? `，${users} 位員工會改用示範大腦` : ''}。之後可以再加回來，但金鑰要重新貼上。`,
 
@@ -937,10 +1038,15 @@ const zh: Messages = {
   aiKeySaved: (masked) => `金鑰已存在這台電腦（${masked}）`,
   aiDemoNow: '你正在用示範模式探索，員工的回答是假裝的。',
   advancedSettings: '進階設定（給懂技術的人）',
-  wizWelcomeTitle: '歡迎來到你的 AI 公司！',
+  wizWelcomeTitle: '第一次設定 — 來蓋你的 AI 辦公室',
   wizWelcomeBody:
-    '打造一間小小的 AI 員工辦公室——部門、老闆、組織圖——然後交辦真正的工作。這是你個人在本機用的辦公室：單人、本機、不上傳任何東西。設定大約一分鐘。',
-  wizWelcomePoints: ['把你有的 AI 訂閱全部接上來', '幫公司取名字，選一個起始團隊', '從辦公室開始交辦任務'],
+    '你正在自己的電腦上設定，它也會一直住在這裡：單人、本機、不上傳任何東西。設定大約一分鐘，先講清楚它會做什麼，你再決定：',
+  wizWelcomePoints: [
+    '連接你所有的 AI 訂閱或金鑰——它們在這台電腦登入、留在這台電腦，不會送去任何地方',
+    '辦公室的鑰匙已經自動在這台電腦產生好了；它確保只有你能核准工作，啟動檔會用它幫你自動登入',
+    '幫公司取名字，選一個起始團隊',
+    '設定完成後，在辦公室裡連接你的手機，之後就能遠端看進度、核准工作',
+  ],
   wizStart: '開始設定',
   wizSkip: '先跳過 — 用示範模式逛逛',
   wizSkipExisting: '關閉 — 我的公司維持原樣',

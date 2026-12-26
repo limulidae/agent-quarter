@@ -201,6 +201,18 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M20 17H7M11 13l-4 4 4 4" />
     </>
   ),
+  phone: (
+    <>
+      <rect x="7" y="2.5" width="10" height="19" rx="2.5" />
+      <path d="M11 18.5h2" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="8" cy="15" r="4.5" />
+      <path d="M11.2 11.8 20 3M16.5 6.5l3 3M13.8 9.2l2.2 2.2" />
+    </>
+  ),
 };
 export function Icon({ name, size = 16 }: { name: string; size?: number }) {
   return (

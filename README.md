@@ -17,25 +17,27 @@ expose the port to your LAN or the public internet (see
 
 ## Get started (no coding needed)
 
-You need one free thing first: **Node.js** (the engine Agent Quarter runs on).
-Install the **LTS** version from [nodejs.org](https://nodejs.org) — just click
-through the installer. No Docker, no virtual machine, nothing else.
+Nothing to install first — no Node, no npm, no terminal, no Docker.
+The download bundles everything it needs.
 
-Then:
-
-1. **Download Agent Quarter.** Go to the
+1. **Download Agent Quarter for your computer** from the
    [latest release](https://github.com/limulidae/agent-quarter/releases/latest)
-   and download **Source code (zip)** under **Assets**, then unzip it
-   somewhere you will find again (for example your Desktop).
-2. **Double-click the start file for your computer** inside the unzipped folder:
-   - Windows: `start.bat`
-   - Mac: `start.command`
-   - Linux: `start.sh` (or run `./start.sh` in a terminal)
+   **Assets**, and unzip it somewhere you will find again (for
+   example your Desktop):
+   - Windows: `AgentQuarter-<version>-win-x64.zip`
+   - Mac (Apple Silicon M1/M2/M3/M4): `AgentQuarter-<version>-darwin-arm64.zip`
+   - Mac (Intel): `AgentQuarter-<version>-darwin-x64.zip`
+   - Linux: `AgentQuarter-<version>-linux-x64.tar.gz`
+2. **Double-click the one file inside:**
+   - Windows: `Agent Quarter.bat`
+   - Mac: `Agent Quarter.app`
+   - Linux: `Agent Quarter`
 
-   The first run installs and builds everything (a minute or two); after
-   that it starts in seconds. A window stays open while Agent Quarter runs —
-   that is normal. Your browser opens automatically at
-   `http://127.0.0.1:4600`. To stop, close that window (or press Ctrl+C in it).
+   Your browser opens with your office, already signed in. A window
+   stays open while Agent Quarter runs — that is normal; close it
+   (or press Ctrl+C) to stop. First-time setup happens on this
+   computer, because your AI subscriptions sign in here; after
+   setup, phones and other devices can sign in by pairing.
 
 3. **Connect your AI subscriptions — as many as you have.** The wizard
    shows every service as a checklist: Claude Code, Cursor, Antigravity,
@@ -65,6 +67,28 @@ Then:
    your 3D office. Rename people, add departments and floors, and dispatch
    your first task.
 
+**First setup is local; remote sign-in comes after.** Your office
+lives on your own computer, not in the cloud, so the first setup
+must happen there: your AI subscriptions sign in on that computer,
+and your office key is created there automatically. The key exists
+so only you can approve work your AI employees draft (sending email,
+changing code) — not another program on the computer, and not a
+stranger who finds the address. The start file signs you in with it
+automatically; you normally never type it. If you open the office
+address before setup, you will see a "First-time setup" page saying
+exactly this, with the steps above.
+
+**Use it from your phone.** After setup, open the office on your
+computer and tap **Connect phone**. Scan the QR code with your phone
+camera (or open the address on the phone and type the six digits).
+The code works once and expires in five minutes; the phone then
+stays signed in with its own session, which you can remove any time
+in the same **Connect phone** panel. Your master key never leaves
+the computer. For access away from home, a VPN or Tailscale is the
+safest route; if you expose the office through a public domain
+instead, the key and pairing are what keep everyone else out —
+never share them.
+
 **Your key stays on your computer.** It is saved only in a local file
 (`config.local.json`) that is never uploaded or shared, and it is only ever
 sent to the AI provider you chose. You can remove it any time in setup.
@@ -75,12 +99,28 @@ brain, or any employee's brain. Adding your first real AI service turns demo
 off automatically; turning demo on deliberately afterwards survives editing a
 service, and the banner then offers **Turn demo off** directly.
 
-> **Windows / Mac warning on first launch?** The start files are plain,
-> unsigned scripts, so Windows SmartScreen may say "Windows protected your
-> PC" (click **More info → Run anyway**) and macOS Gatekeeper may refuse a
-> downloaded script (right-click `start.command` → **Open** → **Open**).
-> That is expected for unsigned open-source scripts; the files are short
-> text you can read before running.
+> **Windows / Mac warning on first launch?** These builds are not yet
+> signed with paid Microsoft/Apple certificates, so Windows SmartScreen
+> may say "Windows protected your PC" (click **More info → Run anyway**)
+> and macOS may refuse the first open (right-click `Agent Quarter.app` →
+> **Open** → **Open**). That is expected for unsigned open-source builds,
+> and only needed once.
+
+### Where your company lives, and how upgrading works
+
+Your company, settings, and keys are **not** in the app folder. They
+live in your user data folder — Windows `%APPDATA%\AgentQuarter`,
+Mac `~/Library/Application Support/AgentQuarter`, Linux
+`~/.local/share/agent-quarter` — with logs in its `logs` folder and
+backups in its `backups` folder. **Upgrading is just replacing the
+app folder** with the newer download and double-clicking again:
+people, departments, routines, connected services, and keys carry
+over automatically. If a data format ever changes, the first launch
+updates it step by step, saves a backup of the old format first,
+and shows a plain notice that everything carried over; if anything
+goes wrong it stops with your original data untouched. Opening
+newer data with an older app is refused with an explanation instead
+of mangling it.
 
 ## Screenshot
 
@@ -287,13 +327,14 @@ npm run build
 - No login system — security relies on localhost binding, the Origin/Host guard, and the optional token. Do not expose the port to your LAN or the public internet. See [SECURITY.md](SECURITY.md) for supported versions and how to report a vulnerability privately.
 - Each floor renders at most 8 department pods in 3D; additional departments appear in the cards below and in the org chart.
 - Routines are scheduled patrols, not webhook-triggered.
+- Download packages bundle the Node runtime and are smoke-tested in CI on Windows/macOS/Linux, but they are not code-signed yet (first launch shows the SmartScreen/Gatekeeper steps in Get started) and have not been tested on physical Windows/Mac machines.
 
 ## Roadmap
 
 - SQLite storage, streaming CLI output
 - Resident employee sessions and cross-department handoffs (automatic task reassignment)
 - Budget / quota tracking, department policy editing UI (runtime allowlists)
-- Desktop app packaging (no Node install required)
+- Signed installers (Microsoft/Apple code signing + notarization) so first launch has no SmartScreen/Gatekeeper warning
 
 ## License
 

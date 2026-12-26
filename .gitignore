@@ -10,3 +10,5 @@ config.local.json
 .DS_Store
 .aq-build-stamp
 .aq-deps-stamp
+release/
+.package-cache/

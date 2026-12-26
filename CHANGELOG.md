@@ -8,6 +8,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **First-setup front door + phone pairing**: an unauthenticated
+  visitor no longer meets unexplained "access token" jargon. Before
+  setup, the address shows a plain-language "First-time setup" page:
+  the office lives on your own computer, first setup happens there
+  (subscriptions sign in there, the key is created there), numbered
+  steps, why a key exists, and that remote sign-in comes after.
+  After setup, the sign-in page offers three human paths — start
+  file on the computer (auto sign-in), connect this phone/tablet, or
+  paste your key (advanced, collapsed, with where-to-find steps) —
+  and honestly notes when the office is reachable over the internet.
+  **Connect phone** in the header shows a QR code + six-digit code
+  (single-use, five-minute expiry, rate-limited guessing); the phone
+  gets its own revocable session cookie (HttpOnly, SameSite=Strict,
+  Secure on HTTPS), listed with name/date and removable any time.
+  Only session hashes are stored (`data/devices.json`, 0600, outside
+  company backups); the master key never appears in pairing payloads.
+  Pair/revoke are audit-logged. The setup wizard's opening screen now
+  explains what setup does and why before asking anything.
+
+- **Download-and-double-click packages**: releases now ship one zip per
+  OS (Windows, macOS Apple Silicon, macOS Intel, Linux) with the
+  official Node runtime bundled inside — no Node install, no npm, no
+  terminal. Double-clicking opens the office in the browser already
+  signed in; the launcher picks a free port, writes logs next to the
+  data, and stops cleanly. Company data lives in the per-user data
+  folder (not the app folder), so upgrading is replacing the folder;
+  data from old in-folder installs is copied over on first run.
+  Packages are built and smoke-tested per OS in CI on version tags.
+  Honest limits: not code-signed yet (SmartScreen/Gatekeeper
+  first-open steps are documented), not tested on physical
+  Windows/Mac machines.
+- **Versioned data formats with automatic migration**: state, settings
+  (config.local.json), theme/saved designs, and the task archive each
+  carry an explicit schema version. Older data migrates step by step
+  on first launch after a pre-migration backup is saved; failure
+  stops with the original untouched and a plain-language message,
+  and the first launch shows an "updated, everything carried over"
+  notice. Newer data opened by an older app is refused with an
+  explanation instead of being mangled.
+
 - **Parametric building shapes**: the office shell is now composable
   blocks — base (garden plinth / planet surface / floating island /
   ship hull / station deck), roof (pergola / glass dome / castle

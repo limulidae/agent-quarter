@@ -175,6 +175,16 @@ export interface OfficeState {
   defaultModelId?: string;
   /** One-time migrations applied to persisted state. */
   meta?: {
+    /** On-disk format version of state.json (see server/migrate.ts). */
+    schemaVersion?: number;
+    /** App version that last opened this data (upgrade detection). */
+    appVersion?: string;
+    /**
+     * Set on the first launch after the data was migrated/upgraded;
+     * the UI shows a plain "updated, everything carried over" notice
+     * until the boss dismisses it.
+     */
+    upgradeNotice?: { fromVersion: number; toVersion: number; at: string };
     mockFallbackStripped?: boolean;
     companyCreated?: boolean;
     lastSeenAt?: string;

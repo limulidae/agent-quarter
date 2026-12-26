@@ -65,7 +65,7 @@ test('#32: changelog ships 0.1.0 dated, with an empty Unreleased on top and no d
   assert.equal(pkg.version, '0.1.0');
 });
 
-test('#32: README download step points at the latest release ZIP (EN + zh-TW)', () => {
+test('download step points at double-click packages, not source (EN + zh-TW)', () => {
   for (const f of ['README.md', 'README.zh-TW.md']) {
     const text = read(f);
     assert.match(
@@ -73,7 +73,28 @@ test('#32: README download step points at the latest release ZIP (EN + zh-TW)', 
       /https:\/\/github\.com\/limulidae\/agent-quarter\/releases\/latest/,
       `${f} must link the latest release`,
     );
-    assert.match(text, /Source code \(zip\)/, `${f} must name the release ZIP asset`);
+    // Per-OS packages with the runtime bundled: no Node/npm install
+    // may be part of the non-technical path.
+    assert.match(text, /AgentQuarter-.*-win-x64\.zip/, `${f} must name the Windows package`);
+    assert.match(text, /AgentQuarter-.*-darwin-arm64\.zip/, `${f} must name the Mac package`);
+    assert.match(text, /AgentQuarter-.*-linux-x64\.tar\.gz/, `${f} must name the Linux package`);
+    assert.doesNotMatch(text, /Source code \(zip\)/, `${f} must not send users to source code`);
     assert.doesNotMatch(text, /Download ZIP/, `${f} must not send users to Code → Download ZIP`);
+    // Upgrade story is part of the public promise.
+    assert.match(text, /AgentQuarter/, `${f} must say where data lives`);
   }
+});
+
+test('release workflow packages every OS on tag and smoke-tests natively', () => {
+  const wf = read('.github/workflows/release.yml');
+  assert.match(wf, /tags: \['v\*'\]/);
+  for (const target of ['win-x64', 'darwin-arm64', 'darwin-x64', 'linux-x64']) {
+    assert.match(wf, new RegExp(target), `release workflow must build ${target}`);
+  }
+  assert.match(wf, /scripts\/package\.mjs/);
+  assert.match(wf, /AQ_SMOKE/);
+  assert.match(wf, /gh release (create|upload)/);
+  const notes = read('docs/release-notes.md');
+  assert.match(notes, /SmartScreen/);
+  assert.match(notes, /Upgrading/);
 });

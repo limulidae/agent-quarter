@@ -46,7 +46,6 @@ import {
   patchJson,
   postJson,
   refreshServiceModels,
-  saveTokenAndReload,
   subscribeState,
   type SetupStatus,
 } from './api';
@@ -56,6 +55,7 @@ import { initialLocale, MESSAGES, type Locale, type Messages } from './i18n';
 const loadOffice3D = () => import('./Office3D');
 const Office3D = lazy(loadOffice3D);
 import { Icon } from './Icon';
+import { DevicesDrawer, SignInGate } from './Gate';
 import { LocaleContext, useT } from './locale';
 import { groupBrains, useServices } from './servicesLite';
 // On-demand surfaces ship as lazy chunks: the subscriptions panel,
@@ -97,7 +97,7 @@ export default function App() {
   const [state, setState] = useState<OfficeState | null>(null);
   const [error, setError] = useState('');
   const [needsToken, setNeedsToken] = useState(false);
-  const [tokenInput, setTokenInput] = useState('');
+  const [devicesOpen, setDevicesOpen] = useState(false);
   const [live, setLive] = useState(false);
   const [tab, setTab] = useState<Tab>('office');
   const [floor, setFloor] = useState<number | 'all'>('all');
@@ -276,38 +276,7 @@ export default function App() {
   };
 
   if (!state && needsToken) {
-    return (
-      <div className="loading">
-        <form
-          className="token-gate"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (tokenInput.trim()) saveTokenAndReload(tokenInput);
-          }}
-        >
-          <p className="token-gate-brand">
-            <span className="brand-mark" aria-hidden="true">
-              <Icon name="building" size={22} />
-            </span>
-            Agent Quarter
-          </p>
-          <h1>{t.tokenTitle}</h1>
-          <p className="hint">{t.tokenHint}</p>
-          <input
-            type="password"
-            autoFocus
-            value={tokenInput}
-            onChange={(e) => setTokenInput(e.target.value)}
-            placeholder={t.tokenPlaceholder}
-            aria-label={t.tokenPlaceholder}
-            autoComplete="off"
-          />
-          <button type="submit" className="primary" disabled={!tokenInput.trim()}>
-            {t.tokenSubmit}
-          </button>
-        </form>
-      </div>
-    );
+    return <SignInGate t={t} />;
   }
 
   if (!state) {
@@ -394,6 +363,9 @@ export default function App() {
             <span className={`pill ${live ? 'done' : 'failed'}`} title="WebSocket">
               {live ? t.liveConnected : t.liveDisconnected}
             </span>
+            <button type="button" className="ghost" onClick={() => setDevicesOpen(true)}>
+              <Icon name="phone" /> <span className="theme-label">{t.devicesButton}</span>
+            </button>
             <button type="button" className="ghost palette-btn" onClick={() => setPaletteOpen(true)}>
               {t.paletteOpen}
             </button>
@@ -437,6 +409,23 @@ export default function App() {
         {state.meta?.saveError && (
           <p className="error banner" role="alert">
             {t.saveErrorBanner}
+          </p>
+        )}
+        {state.meta?.upgradeNotice && (
+          <p className="banner" role="status">
+            {t.upgradeNoticeBanner}{' '}
+            <button
+              type="button"
+              className="ghost small"
+              aria-label={t.close}
+              onClick={() =>
+                void postJson('/api/upgrade-notice/dismiss', {}).catch((err) =>
+                  setError(String(err instanceof Error ? err.message : err)),
+                )
+              }
+            >
+              ✕
+            </button>
           </p>
         )}
         {setup?.demo && (
@@ -710,6 +699,7 @@ export default function App() {
             />
           </Suspense>
         )}
+        {devicesOpen && <DevicesDrawer t={t} onClose={() => setDevicesOpen(false)} />}
         {tab === 'org' && (
           <main className="panel wide-panel">
             <h2>{t.orgChart}</h2>

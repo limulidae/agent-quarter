@@ -1,0 +1,115 @@
+name: Release packages
+
+# Tag a version (v0.2.0) and every OS gets a download-and-double-click
+# package attached to the GitHub Release: the official Node runtime
+# is bundled inside, so users install nothing — no Node, no npm, no
+# terminal. Each package is smoke-tested on its native OS runner
+# (extract, launch with no system Node on PATH for the package,
+# health + signed-in state, clean stop) before it is uploaded.
+# Physical-machine and code-signing status is stated honestly in
+# the release notes; CI green is not a signed installer.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    name: Package (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: win-x64
+            os: windows-latest
+            smoke: true
+          - target: darwin-arm64
+            os: macos-14
+            smoke: true
+          # Assembled on Apple Silicon CI (the zip preserves exec
+          # bits); the Intel binary itself is not run in CI.
+          - target: darwin-x64
+            os: macos-14
+            smoke: false
+          - target: linux-x64
+            os: ubuntu-latest
+            smoke: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Build double-click package
+        run: node scripts/package.mjs --target ${{ matrix.target }}
+      - name: Smoke-test the extracted package (Linux/macOS)
+        if: matrix.smoke && runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          archive="$(ls release/AgentQuarter-*-${{ matrix.target }}.* | grep -v sha256 | head -1)"
+          if [[ "$archive" == *.zip ]]; then unzip -q "$archive" -d "$work"; else tar -xzf "$archive" -C "$work"; fi
+          cd "$work/Agent Quarter"
+          # PATH without any system Node: the package must run on
+          # its bundled runtime alone.
+          if [ -f "Agent Quarter.command" ]; then launcher="./Agent Quarter.command"; else launcher="./Agent Quarter"; fi
+          env -i HOME="$work/home" PATH=/nonexistent AQ_SMOKE=1 PORT=4699 "$launcher"
+      - name: Smoke-test the extracted package (Windows)
+        if: matrix.smoke && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'aq-smoke'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          $archive = Get-ChildItem release/AgentQuarter-*-win-x64.zip | Select-Object -First 1
+          Expand-Archive -Path $archive.FullName -DestinationPath $work -Force
+          $env:AQ_SMOKE = '1'
+          $env:PORT = '4699'
+          $env:APPDATA = Join-Path $work 'appdata'
+          # Empty PATH: no system Node may be involved.
+          $env:PATH = ''
+          Push-Location (Join-Path $work 'Agent Quarter')
+          cmd /c "Agent Quarter.bat"
+          if ($LASTEXITCODE -ne 0) { throw "packaged launcher smoke failed ($LASTEXITCODE)" }
+          Pop-Location
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target }}
+          path: |
+            release/AgentQuarter-*-${{ matrix.target }}.zip
+            release/AgentQuarter-*-${{ matrix.target }}.tar.gz
+            release/*.sha256
+          if-no-files-found: error
+
+  publish:
+    name: Attach packages to the release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Create or update the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          notes="docs/release-notes.md"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" packages/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" packages/* \
+              --title "Agent Quarter $GITHUB_REF_NAME" \
+              --notes-file "$notes"
+          fi

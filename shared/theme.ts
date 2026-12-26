@@ -150,6 +150,12 @@ export function validateShape(
 }
 
 export interface OfficeTheme {
+  /**
+   * On-disk format version (see server/migrate.ts). Absent in themes
+   * saved before versioning existed; those are format 1 and gain the
+   * classic building shape on migration.
+   */
+  schemaVersion?: number;
   presetId: string;
   frameColor: string;
   floorMaterial: FloorMaterial;
@@ -172,6 +178,7 @@ export interface OfficeTheme {
 }
 
 export const DEFAULT_THEME: OfficeTheme = {
+  schemaVersion: 2,
   presetId: 'warm-wood',
   frameColor: '#31572c',
   floorMaterial: 'wood',
@@ -280,6 +287,7 @@ const isHex = (v: unknown): v is string => typeof v === 'string' && HEX.test(v);
  * error string naming the first invalid field (for import/API rejection).
  */
 const THEME_FIELDS = new Set([
+  'schemaVersion',
   'presetId',
   'frameColor',
   'floorMaterial',
@@ -319,6 +327,22 @@ export function validateTheme(
     // Older themes have no shape; they load as the classic building.
     shape: { ...DEFAULT_SHAPE, ...(base.shape ?? {}) },
   };
+  if (raw.schemaVersion !== undefined) {
+    if (
+      typeof raw.schemaVersion !== 'number' ||
+      !Number.isInteger(raw.schemaVersion) ||
+      raw.schemaVersion < 1
+    )
+      return { error: 'Theme schemaVersion is not readable.' };
+    if (raw.schemaVersion > 2)
+      return {
+        error:
+          'This office design was saved by a newer version of Agent Quarter. ' +
+          'Please update Agent Quarter to use it; nothing was changed.',
+      };
+  }
+  // Whatever format came in, what we hand back (and save) is current.
+  theme.schemaVersion = 2;
   const colorFields = [
     'frameColor',
     'floorColor',

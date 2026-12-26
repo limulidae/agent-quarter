@@ -104,6 +104,60 @@ export async function fetchState(): Promise<OfficeState> {
   return requestJson<OfficeState>('/api/state', { headers: headers() }, 'state');
 }
 
+/** Unauthenticated welcome probe: has first-time setup happened yet? */
+export async function fetchWelcome(): Promise<{ configured: boolean }> {
+  return requestJson<{ configured: boolean }>('/api/welcome', {}, 'welcome');
+}
+
+export interface PairedDeviceInfo {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeenAt: string;
+  current: boolean;
+}
+
+/** Signed-in screen: get a fresh one-time pairing code to show as QR. */
+export async function startPairing(): Promise<{ code: string; expiresAt: string }> {
+  return requestJson('/api/pairing/start', { method: 'POST', headers: headers(true), body: '{}' }, 'pairing');
+}
+
+/** This device: exchange the six-digit code for its own session cookie. */
+export async function claimPairing(code: string, deviceName: string): Promise<{ ok: boolean }> {
+  return requestJson(
+    '/api/pairing/claim',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ code, deviceName }),
+    },
+    'pairing',
+  );
+}
+
+export async function fetchDevices(): Promise<{ devices: PairedDeviceInfo[] }> {
+  return requestJson('/api/pairing/devices', { headers: headers() }, 'devices');
+}
+
+export async function revokeDevice(id: string): Promise<{ ok: boolean }> {
+  return requestJson(
+    `/api/pairing/devices/${encodeURIComponent(id)}`,
+    { method: 'DELETE', headers: headers() },
+    'devices',
+  );
+}
+
+/** A friendly label for this device, offered at pairing time. */
+export function guessDeviceName(): string {
+  const ua = navigator.userAgent;
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/Android/.test(ua)) return 'Android phone';
+  if (/Macintosh/.test(ua)) return 'Mac';
+  if (/Windows/.test(ua)) return 'Windows PC';
+  return 'Paired device';
+}
+
 export interface TaskPage {
   tasks: Task[];
   total: number;

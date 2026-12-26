@@ -27,6 +27,7 @@ import {
   retryApproval,
 } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
+import { DEVICE_SESSION_MAX_AGE_SECONDS, Pairing } from './pairing.js';
 import { isActiveTask } from '../shared/types.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
@@ -140,6 +141,9 @@ function modelEndpointError(model: ModelConfig, allowedAqSentinel?: string | nul
 
 const config = loadConfig();
 const store = new Store(config.dataDir);
+// Paired phones/tablets hold their own revocable sessions; the master
+// key itself never leaves this computer (see server/pairing.ts).
+const pairing = new Pairing(config.dataDir);
 // Legacy single-setup installs become normal services at startup (#45), so
 // every card button works on the record it shows. A migration failure is
 // logged, not fatal: the legacy-aware status/test paths still work.
@@ -228,12 +232,14 @@ app.addHook('onRequest', async (req, reply) => {
     const given = Buffer.from(presented);
     return given.length === expected.length && timingSafeEqual(given, expected);
   };
+  const secureCookie =
+    req.headers['x-forwarded-proto'] === 'https' || req.protocol === 'https' ? '; Secure' : '';
   if (!api) {
     const queryToken = (req.query as Record<string, string> | undefined)?.token;
     if (queryToken && tokenMatches(queryToken)) {
       reply.header(
         'set-cookie',
-        `aq_session=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`,
+        `aq_session=${encodeURIComponent(config.token)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000${secureCookie}`,
       );
     }
     return;
@@ -242,6 +248,17 @@ app.addHook('onRequest', async (req, reply) => {
   // start scripts poll it before opening the browser and cannot know the
   // token, and it reveals nothing but the app name.
   if (decodedPathname(req.url) === '/api/health') return;
+  // Welcome is key-exempt so an unauthenticated visitor can be told the
+  // truth in plain words: not set up yet (do first setup on the computer
+  // itself) vs set up (pair this device / use your key). It reveals only
+  // that one boolean — no company name, services, or state.
+  if (decodedPathname(req.url) === '/api/welcome' && req.method === 'GET') return;
+  // Pairing claim is key-exempt by design: the single-use six-digit
+  // code IS the credential, and the phone claiming it has no key yet.
+  // Host/Origin guard above still applies, attempts are rate-limited
+  // in server/pairing.ts, and success yields only that device's own
+  // revocable session — never the master key.
+  if (decodedPathname(req.url) === '/api/pairing/claim' && req.method === 'POST') return;
   const header = req.headers.authorization ?? '';
   const query = (req.query as Record<string, string> | undefined)?.token;
   const isWs = decodedPathname(req.url) === '/api/ws';
@@ -262,12 +279,67 @@ app.addHook('onRequest', async (req, reply) => {
     cookieToken,
     ...(isWs ? [query ?? ''] : []),
   ];
-  if (!candidates.some((presented) => presented !== '' && tokenMatches(presented))) {
-    await reply.code(401).send({ error: 'unauthorized' });
+  if (candidates.some((presented) => presented !== '' && tokenMatches(presented))) return;
+  // A paired device presents its own session cookie instead of the key.
+  const deviceCookie = /(?:^|;\s*)aq_device=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
+  let deviceSecret: string;
+  try {
+    deviceSecret = deviceCookie ? decodeURIComponent(deviceCookie) : '';
+  } catch {
+    deviceSecret = '';
   }
+  if (deviceSecret && pairing.deviceForSecret(deviceSecret)) return;
+  await reply.code(401).send({ error: 'unauthorized' });
 });
 
 app.get('/api/health', async () => ({ ok: true, name: 'agent-quarter' }));
+
+app.get('/api/welcome', async () => ({ configured: setupStatus(config, store.state).configured }));
+
+// Device pairing (phone/tablet sign-in without the master key). Start,
+// list and revoke sit behind the normal key/device guard; claim is the
+// one key-exempt route (see the hook) because the code is the credential.
+app.post('/api/pairing/start', async () => {
+  const { code, expiresAt } = pairing.startPairing();
+  return { code, expiresAt: new Date(expiresAt).toISOString() };
+});
+
+app.post('/api/pairing/claim', async (req, reply) => {
+  const body = (req.body ?? {}) as { code?: unknown; deviceName?: unknown };
+  if (typeof body.code !== 'string' || !/^\d{6}$/.test(body.code.trim())) {
+    return reply.code(400).send({ error: 'Enter the six-digit pairing code shown on your computer.' });
+  }
+  const name = typeof body.deviceName === 'string' ? body.deviceName : '';
+  const result = pairing.claim(body.code, name, req.ip);
+  if ('error' in result) return reply.code(result.status).send({ error: result.error });
+  const secure = req.headers['x-forwarded-proto'] === 'https' || req.protocol === 'https' ? '; Secure' : '';
+  reply.header(
+    'set-cookie',
+    `aq_device=${encodeURIComponent(result.secret)}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${DEVICE_SESSION_MAX_AGE_SECONDS}${secure}`,
+  );
+  store.audit('device.paired', `"${result.device.name}" paired and can now open the office`);
+  store.save();
+  return { ok: true, device: { id: result.device.id, name: result.device.name } };
+});
+
+app.get('/api/pairing/devices', async (req) => {
+  const deviceCookie = /(?:^|;\s*)aq_device=([^;]*)/.exec(req.headers.cookie ?? '')?.[1];
+  let currentId: string | null = null;
+  try {
+    currentId = deviceCookie ? (pairing.deviceForSecret(decodeURIComponent(deviceCookie))?.id ?? null) : null;
+  } catch {
+    currentId = null;
+  }
+  return { devices: pairing.list().map((d) => ({ ...d, current: d.id === currentId })) };
+});
+
+app.delete('/api/pairing/devices/:id', async (req, reply) => {
+  const removed = pairing.revoke((req.params as { id: string }).id);
+  if (!removed) return reply.code(404).send({ error: 'That device is not paired anymore.' });
+  store.audit('device.revoked', `"${removed.name}" was removed and can no longer open the office`);
+  store.save();
+  return { ok: true };
+});
 // The browser gets active work plus the newest slice of history and
 // honest totals (publicState); the full history stays in the saved
 // file and is reachable through GET /api/tasks search/paging.
@@ -829,6 +901,17 @@ app.patch('/api/theme', async (req, reply) => {
   store.audit('theme.updated', `Office scenery changed (${result.theme.presetId})`);
   store.save();
   return result.theme;
+});
+
+// First launch after an upgrade/migration shows a plain notice in
+// the UI; dismissing it is a normal authenticated mutation.
+app.post('/api/upgrade-notice/dismiss', async () => {
+  if (store.state.meta?.upgradeNotice) {
+    const { upgradeNotice: _dismissed, ...meta } = store.state.meta;
+    store.state.meta = meta;
+    store.save();
+  }
+  return { ok: true };
 });
 
 // Saved office designs: compositions the boss (or the AI architect)

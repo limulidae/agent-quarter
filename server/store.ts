@@ -16,6 +16,14 @@ import {
 import { join } from 'node:path';
 import type { OfficeState, Task } from '../shared/types.js';
 import { loadPersistedJson } from './config.js';
+import {
+  ARCHIVE_SCHEMA_VERSION,
+  STATE_SCHEMA_VERSION,
+  assertNotFromFuture,
+  backupBeforeMigration,
+  isFutureArchiveRecord,
+  migrateState,
+} from './migrate.js';
 import { hasExistingData, seedState } from './seed.js';
 import { TERMINAL_STATUSES } from './publicState.js';
 
@@ -72,11 +80,75 @@ export class Store {
     this.archiveFile = join(dataDir, 'task-archive.jsonl');
     const loaded = this.loadStateFile();
     if (loaded) {
-      this.state = loaded;
+      // Upgrade path: older data is migrated step by step, but only
+      // after a backup copy exists. Migration is pure and runs
+      // before any write, so a failure leaves the original file
+      // exactly as it was (see server/migrate.ts).
+      const loadedVersion = loaded.meta?.schemaVersion ?? 1;
+      const backup =
+        loadedVersion < STATE_SCHEMA_VERSION
+          ? backupBeforeMigration(this.file, join(dataDir, 'backups'), 'state', loadedVersion)
+          : null;
+      const { value, fromVersion, migrated } = migrateState(loaded);
+      this.state = value;
       this.previousLastSeenAt = this.state.meta?.lastSeenAt ?? null;
-      if (normalizeLoadedState(this.state)) this.save();
+      const appVersion = process.env.AQ_APP_VERSION;
+      const upgradedApp = Boolean(
+        appVersion && this.state.meta?.appVersion && this.state.meta.appVersion !== appVersion,
+      );
+      if (migrated) {
+        this.state.meta = {
+          ...this.state.meta,
+          schemaVersion: STATE_SCHEMA_VERSION,
+          ...(appVersion ? { appVersion } : {}),
+          upgradeNotice: {
+            fromVersion,
+            toVersion: STATE_SCHEMA_VERSION,
+            at: new Date().toISOString(),
+          },
+        };
+        this.audit(
+          'config.migrated',
+          `Company data updated from format ${fromVersion} to ${STATE_SCHEMA_VERSION}; ` +
+            `pre-update backup saved as ${backup}`,
+        );
+        console.log(
+          `Agent Quarter updated your saved company data (format ${fromVersion} -> ` +
+            `${STATE_SCHEMA_VERSION}). Your company and settings carried over; ` +
+            `a backup of the old format is in ${backup}`,
+        );
+        normalizeLoadedState(this.state);
+        if (!this.save()) {
+          console.error(
+            'Agent Quarter migrated your data in memory but could not write it yet; ' +
+              'it will keep retrying, and the pre-migration backup is untouched.',
+          );
+        }
+      } else if (upgradedApp) {
+        this.state.meta = {
+          ...this.state.meta,
+          appVersion,
+          upgradeNotice: {
+            fromVersion: STATE_SCHEMA_VERSION,
+            toVersion: STATE_SCHEMA_VERSION,
+            at: new Date().toISOString(),
+          },
+        };
+        normalizeLoadedState(this.state);
+        this.save();
+      } else {
+        if (appVersion && !this.state.meta?.appVersion) {
+          this.state.meta = { ...this.state.meta, appVersion };
+        }
+        if (normalizeLoadedState(this.state)) this.save();
+      }
     } else {
       this.state = seedState(process.env.AQ_LOCALE === 'zh-TW' ? 'zh-TW' : 'en');
+      this.state.meta = {
+        ...this.state.meta,
+        schemaVersion: STATE_SCHEMA_VERSION,
+        ...(process.env.AQ_APP_VERSION ? { appVersion: process.env.AQ_APP_VERSION } : {}),
+      };
       this.save();
     }
   }
@@ -93,6 +165,22 @@ export class Store {
    * constructor's seed-and-save can never overwrite the original.
    */
   private loadStateFile(): OfficeState | null {
+    // Downgrade guard first: data saved by a newer app must be
+    // refused untouched — never quarantined as "broken" and never
+    // reseeded over. A file that does not parse at all falls through
+    // to the quarantine path below.
+    if (existsSync(this.file)) {
+      try {
+        const peek = JSON.parse(readFileSync(this.file, 'utf8')) as {
+          meta?: Record<string, unknown>;
+        };
+        assertNotFromFuture(peek?.meta, 'company data', STATE_SCHEMA_VERSION);
+      } catch (err) {
+        if (err instanceof Error && err.name === 'DowngradeError') throw err;
+        if (err instanceof Error && err.name === 'MigrationError') throw err;
+        /* unparseable: loadPersistedJson quarantines it below */
+      }
+    }
     const loaded = loadPersistedJson(this.file, 'its saved company data', (parsed) => {
       const state = parsed as OfficeState;
       const arrays = ['departments', 'employees', 'models', 'tasks', 'routines', 'approvals', 'audit'];
@@ -192,6 +280,7 @@ export class Store {
     const lines = excess
       .map((task) =>
         JSON.stringify({
+          schemaVersion: ARCHIVE_SCHEMA_VERSION,
           task,
           approvals: this.state.approvals.filter((a) => a.taskId === task.id),
         }),
@@ -225,6 +314,10 @@ export class Store {
       if (!line.trim()) continue;
       try {
         const parsed = JSON.parse(line) as { task?: Task };
+        // Records from a newer app version are left in the file
+        // untouched and skipped here, never mangled into this
+        // version's shape.
+        if (isFutureArchiveRecord(parsed)) continue;
         if (parsed.task?.id) byId.set(parsed.task.id, parsed.task);
       } catch {
         /* a torn last line from a crash is skipped, not fatal */

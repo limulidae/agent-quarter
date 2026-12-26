@@ -12,6 +12,12 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
 import type { ServiceId } from '../shared/services.js';
+import {
+  CONFIG_SCHEMA_VERSION,
+  assertNotFromFuture,
+  backupBeforeMigration,
+  migrateConfig,
+} from './migrate.js';
 
 export interface AdapterCommand {
   command: string;
@@ -155,6 +161,8 @@ export interface AppConfig {
   defaultBrainModelId?: string;
   /** Demo switch: pretend answers for everyone; setup/keys/brains untouched. */
   demoMode?: boolean;
+  /** Set when config.local.json was migrated from an older format at startup. */
+  migratedFromVersion?: number;
   /**
    * Set by the shutdown handler in index.ts before anything is stopped
    * (#78). While true, no new work may start: index.ts refuses mutating
@@ -389,7 +397,18 @@ export function loadConfig(): AppConfig {
   // (it may hold API keys worth rescuing) and defaults take over. A
   // read error is different (#77): it throws, file untouched, rather
   // than silently dropping every connected service.
-  const local: Record<string, unknown> =
+  // Downgrade guard before the quarantine path: settings saved by a
+  // newer app are refused untouched, never renamed away as broken.
+  if (existsSync(localPath)) {
+    try {
+      const peek = JSON.parse(readFileSync(localPath, 'utf8')) as Record<string, unknown>;
+      assertNotFromFuture(peek, 'settings', CONFIG_SCHEMA_VERSION);
+    } catch (err) {
+      if (err instanceof Error && (err.name === 'DowngradeError' || err.name === 'MigrationError')) throw err;
+      /* unparseable: loadPersistedJson quarantines it below */
+    }
+  }
+  let local: Record<string, unknown> =
     loadPersistedJson(localPath, 'its settings file', (parsed) => {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('config is not a JSON object');
@@ -397,6 +416,35 @@ export function loadConfig(): AppConfig {
       return parsed as Record<string, unknown>;
     }) ?? {};
   const dataDir = resolve(process.env.AQ_DATA_DIR ?? join(root, 'data'));
+  // Upgrade path: migrate older settings step by step. Backup first,
+  // pure transform, atomic write-back preserving every key (API keys
+  // included). Any failure throws plainly with the original intact.
+  let migratedFromVersion: number | undefined;
+  if (existsSync(localPath)) {
+    const loadedVersion = typeof local.schemaVersion === 'number' ? local.schemaVersion : 1;
+    const backup =
+      loadedVersion < CONFIG_SCHEMA_VERSION
+        ? backupBeforeMigration(localPath, join(dataDir, 'backups'), 'config', loadedVersion)
+        : null;
+    const result = migrateConfig(local);
+    if (result.migrated) {
+      const tmp = `${localPath}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(result.value, null, 2)}\n`, { mode: 0o600 });
+      renameSync(tmp, localPath);
+      try {
+        chmodSync(localPath, 0o600);
+      } catch {
+        /* Windows: POSIX modes unsupported */
+      }
+      local = result.value;
+      migratedFromVersion = result.fromVersion;
+      console.log(
+        `Agent Quarter updated your settings file (format ${result.fromVersion} -> ` +
+          `${CONFIG_SCHEMA_VERSION}). Connected services and keys carried over; ` +
+          `a backup of the old format is in ${backup}`,
+      );
+    }
+  }
   const workspaces = Array.isArray(local.workspaces)
     ? local.workspaces
         .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
@@ -514,6 +562,7 @@ export function loadConfig(): AppConfig {
     configPath: localPath,
     setup,
     demoMode: local.demoMode === true,
+    migratedFromVersion,
   };
 }
 
