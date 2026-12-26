@@ -264,6 +264,10 @@ function migrateStateV1toV2(raw: Record<string, unknown>): Record<string, unknow
     if (routine.lastRunAt === undefined) routine.lastRunAt = null;
     if (routine.missedCount === undefined) routine.missedCount = 0;
     if (routine.lastMissedAt === undefined) routine.lastMissedAt = null;
+    if (routine.skippedCount === undefined) routine.skippedCount = 0;
+    if (routine.lastSkippedAt === undefined) routine.lastSkippedAt = null;
+    if (routine.lastSkipReason === undefined) routine.lastSkipReason = null;
+    if (routine.lastSkipError === undefined) routine.lastSkipError = null;
   }
   for (const task of tasks) {
     if (task.phase === undefined) task.phase = task.outward && !task.draft ? 'draft' : 'execute';

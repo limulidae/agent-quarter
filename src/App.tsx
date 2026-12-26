@@ -149,16 +149,46 @@ export default function App() {
         setError(String(err instanceof Error ? err.message : err));
       });
   }, [wizardOpen, wizardOpening]);
+  // Round 23: a pending theme-studio open must be cancellable. Esc or
+  // switching tabs while the chunk loads used to still pop the drawer
+  // open over whatever the boss had moved on to (on phones it covers
+  // ~92% of the screen). The sequence number invalidates a stale open.
+  const themeOpenSeq = useRef(0);
+  const closeTheme = useCallback(() => {
+    themeOpenSeq.current += 1;
+    setThemeOpen(false);
+    setThemeOpening(false);
+  }, []);
   const openTheme = useCallback(() => {
     if (themeOpen || themeOpening) return;
+    const seq = ++themeOpenSeq.current;
     setThemeOpening(true);
     loadWizard()
-      .then(() => setThemeOpen(true))
+      .then(() => {
+        if (themeOpenSeq.current === seq) setThemeOpen(true);
+      })
       .catch((err: unknown) => {
+        if (themeOpenSeq.current !== seq) return;
         setThemeOpening(false);
         setError(String(err instanceof Error ? err.message : err));
       });
   }, [themeOpen, themeOpening]);
+  // Switching tabs closes the theme studio (and cancels a pending
+  // open): it belongs to the office view, not over Org chart / Tasks.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    closeTheme();
+  }, [tab, closeTheme]);
+  // Esc while the chunk is still loading cancels the pending open;
+  // once mounted, ThemeStudio's own Esc handler closes it.
+  useEffect(() => {
+    if (!themeOpening || themeOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && e.keyCode !== 229) closeTheme();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [themeOpening, themeOpen, closeTheme]);
   const [archOpen, setArchOpen] = useState(false);
   // #86: once opened, the architect chat stays mounted (hidden) so a
   // deliberate close never destroys the conversation or a pending plan.
@@ -168,7 +198,11 @@ export default function App() {
   // Prefetch the on-demand chunks once the shell is up, so the first
   // click on AI service / setup / theme opens instantly instead of
   // waiting on the lazy load. First paint still skips their code.
+  // Round 23: only after sign-in — a gate visitor (e.g. scanning the
+  // phone-pairing QR) must not download the office chunks before even
+  // seeing the sign-in page.
   useEffect(() => {
+    if (auth !== 'in') return;
     const idle = window.requestIdleCallback?.bind(window) ?? ((cb: () => void) => setTimeout(cb, 1500));
     const handle = idle(() => {
       void import('./Services');
@@ -176,9 +210,9 @@ export default function App() {
       void import('./Architect');
     });
     return () => window.cancelIdleCallback?.(handle as number);
-  }, []);
+  }, [auth]);
   useEffect(() => {
-    if (tab !== 'office' || officeReady) return;
+    if (auth !== 'in' || tab !== 'office' || officeReady) return;
     let live = true;
     void loadOffice3D().then(() => {
       if (live) setOfficeReady(true);
@@ -186,7 +220,7 @@ export default function App() {
     return () => {
       live = false;
     };
-  }, [tab, officeReady]);
+  }, [auth, tab, officeReady]);
   const [notice, setNotice] = useState('');
   const [dark, setDark] = useState<boolean>(() => {
     const saved = localStorage.getItem('aq-dark');
@@ -763,10 +797,7 @@ export default function App() {
               state={state}
               locale={locale}
               onMounted={() => setThemeOpening(false)}
-              onClose={() => {
-                setThemeOpen(false);
-                setThemeOpening(false);
-              }}
+              onClose={closeTheme}
               onError={setError}
               onNotice={setNotice}
             />
@@ -2891,6 +2922,20 @@ function RoutinesPanel({
                       routine.missedCount ?? 0,
                       new Date(routine.lastMissedAt).toLocaleString(),
                     )}
+                  </p>
+                )}
+                {(routine.skippedCount ?? 0) > 0 && routine.lastSkippedAt && (
+                  <p className="routine-missed" role="status">
+                    {routine.lastSkipReason === 'failed'
+                      ? t.routineFailedStart(
+                          routine.skippedCount ?? 0,
+                          new Date(routine.lastSkippedAt).toLocaleString(),
+                          routine.lastSkipError ?? '',
+                        )
+                      : t.routineSkipped(
+                          routine.skippedCount ?? 0,
+                          new Date(routine.lastSkippedAt).toLocaleString(),
+                        )}
                   </p>
                 )}
                 <div className="tile-actions">

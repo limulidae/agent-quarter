@@ -72,7 +72,8 @@ export interface PreviewOp {
   /** Resolved display names/values the client drops into its localized template. */
   params: Record<string, string>;
   consequences: PreviewConsequence[];
-  warning?: 'delete' | 'brain-change' | 'routine-enabled' | 'outward' | 'confidential' | 'dispatch';
+  warning?:
+    'delete' | 'brain-change' | 'routine-enabled' | 'outward' | 'confidential' | 'dispatch' | 'model-missing';
 }
 
 export interface ArchitectPlan {
@@ -215,7 +216,19 @@ export function companyFingerprint(state: OfficeState): string {
     themePresets: state.themePresets ?? [],
     departments: state.departments,
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
-    routines: state.routines.map(({ lastRunAt, lastRunMinute, missedCount, lastMissedAt, ...rest }) => rest),
+    routines: state.routines.map(
+      ({
+        lastRunAt,
+        lastRunMinute,
+        missedCount,
+        lastMissedAt,
+        skippedCount,
+        lastSkippedAt,
+        lastSkipReason,
+        lastSkipError,
+        ...rest
+      }) => rest,
+    ),
     models: state.models.map((m) => ({ id: m.id, name: m.name, adapter: m.adapter, model: m.model })),
   };
   return createHash('sha256').update(JSON.stringify(slice)).digest('hex');
@@ -450,6 +463,13 @@ export function simulatePlan(
   state: OfficeState,
   rawOps: unknown[],
   selected?: number[],
+  /**
+   * Last known model ids per brain (round 23), or null when the
+   * catalog is unknown. A plan naming a specific model that is not
+   * in a KNOWN list gets a 'model-missing' preview warning; an
+   * unknown catalog never warns (no false alarms).
+   */
+  knownModels?: (brainId: string) => string[] | null,
 ): { result: SimResult; ops: Record<string, unknown>[] } | { error: string } {
   if (rawOps.length > MAX_PLAN_OPS) {
     return {
@@ -515,6 +535,12 @@ export function simulatePlan(
     color !== undefined && (typeof color !== 'string' || !HEX.test(color))
       ? 'Colors must look like #rrggbb.'
       : null;
+  const modelMissing = (brainId: string, modelName: string | undefined): boolean => {
+    const chosen = modelName?.trim();
+    if (!chosen || !knownModels) return false;
+    const known = knownModels(brainId);
+    return known !== null && known.length > 0 && !known.includes(chosen);
+  };
 
   // #97: preview before/after is built from the fields that actually
   // change, one "field: value" per changed field, so nothing a plan
@@ -684,14 +710,19 @@ export function simulatePlan(
         if (op.managerId !== undefined && op.managerId !== null) {
           pendingManagers.push({ employeeId: employee.id, managerRef: op.managerId as string });
         }
-        push({
-          name: employee.name,
-          title: employee.title,
-          department: deptName(departmentId),
-          manager: op.managerId ? empName(resolve(op.managerId)) : 'the boss',
-          brain: brainName(brainId) + (employee.modelName ? ` · ${employee.modelName}` : ''),
-          ...(employee.instructions ? { instructions: employee.instructions } : {}),
-        });
+        push(
+          {
+            name: employee.name,
+            title: employee.title,
+            department: deptName(departmentId),
+            manager: op.managerId ? empName(resolve(op.managerId)) : 'the boss',
+            brain: brainName(brainId) + (employee.modelName ? ` · ${employee.modelName}` : ''),
+            ...(employee.modelName ? { model: employee.modelName } : {}),
+            ...(employee.instructions ? { instructions: employee.instructions } : {}),
+          },
+          [],
+          modelMissing(brainId, employee.modelName) ? 'model-missing' : undefined,
+        );
         break;
       }
       case 'update_employee': {
@@ -730,6 +761,9 @@ export function simulatePlan(
           }
           track('model', originalModelName ?? '(none)', modelName?.trim() || '(none)');
           employee.modelName = modelName?.trim() || undefined;
+          // A vanished specific model outranks the brain-change
+          // warning (the diff already shows the brain change).
+          if (modelMissing(employee.defaultModelId, employee.modelName)) warning = 'model-missing';
         }
         if (op.departmentId !== undefined) {
           const departmentId = resolve(op.departmentId) ?? '';
@@ -789,7 +823,15 @@ export function simulatePlan(
           return {
             error: `The AI plan step for ${employee.name} changes nothing. Nothing was changed.`,
           };
-        push({ name: employee.name, ...diffParams(changes) }, consequences, warning);
+        push(
+          {
+            name: employee.name,
+            ...diffParams(changes),
+            ...(employee.modelName ? { model: employee.modelName } : {}),
+          },
+          consequences,
+          warning,
+        );
         break;
       }
       case 'delete_employee': {
@@ -1249,13 +1291,31 @@ function reconcileRoutines(current: Routine[], next: Routine[]): Routine[] {
   return next.map((incoming) => {
     const existing = byId.get(incoming.id);
     if (!existing) return incoming;
-    const { lastRunAt, lastRunMinute, missedCount, lastMissedAt } = existing;
-    // Same #84 rule for routine optionals (missedCount/lastMissedAt
-    // are live run state, preserved explicitly below).
+    const {
+      lastRunAt,
+      lastRunMinute,
+      missedCount,
+      lastMissedAt,
+      skippedCount,
+      lastSkippedAt,
+      lastSkipReason,
+      lastSkipError,
+    } = existing;
+    // Same #84 rule for routine optionals (missed/skipped notes are
+    // live run state, preserved explicitly below).
     for (const key of Object.keys(existing)) {
       if (!(key in incoming)) delete (existing as unknown as Record<string, unknown>)[key];
     }
-    Object.assign(existing, incoming, { lastRunAt, lastRunMinute, missedCount, lastMissedAt });
+    Object.assign(existing, incoming, {
+      lastRunAt,
+      lastRunMinute,
+      missedCount,
+      lastMissedAt,
+      skippedCount,
+      lastSkippedAt,
+      lastSkipReason,
+      lastSkipError,
+    });
     return existing;
   });
 }

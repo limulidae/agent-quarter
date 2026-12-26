@@ -550,6 +550,22 @@ export function missingSpecificModels(config: AppConfig, state: OfficeState): Mi
   return warnings;
 }
 
+/**
+ * Round 23: the last known model ids for a brain, for preview-time
+ * warnings (architect plan naming a vanished specific model). Null
+ * when there is no trustworthy list — never refreshed, refresh failed
+ * empty, or the cached list belongs to a different account — so
+ * callers warn only on evidence, never on absence of it.
+ */
+export function knownModelsForBrain(config: AppConfig, brainId: string): string[] | null {
+  const def = SERVICES.find((d) => d.modelId === brainId);
+  if (!def) return null;
+  const entry = modelCache.get(def.id);
+  if (!entry || entry.models.length === 0) return null;
+  if (entry.ownerKey !== modelOwnerKey(config, def)) return null;
+  return entry.models.map((m) => m.id);
+}
+
 function cachedResult(def: ServiceDef, entry: ModelCacheEntry | undefined, now: number): ModelListResult {
   if (!entry) return { ok: false, supported: modelsSupported(def), models: [], stale: true };
   return {

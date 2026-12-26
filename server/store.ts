@@ -466,6 +466,43 @@ export function normalizeLoadedState(state: OfficeState): boolean {
     forceBool(record, 'enabled');
     forceBool(record, 'outward');
     forceBool(record, 'confidential');
+    // Missed/skipped run notes (round 23): a hand-edited count, date or
+    // reason must not render nonsense on the routine card. Absent is
+    // fine (older state files); wrong shapes are repaired to empty.
+    for (const field of ['missedCount', 'skippedCount'] as const) {
+      const value = routine[field];
+      if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < 0)) {
+        routine[field] = 0;
+        changed = true;
+      }
+    }
+    for (const field of ['lastMissedAt', 'lastSkippedAt'] as const) {
+      const value = routine[field];
+      if (value !== undefined && value !== null && typeof value !== 'string') {
+        routine[field] = null;
+        changed = true;
+      }
+    }
+    if (
+      routine.lastSkipReason !== undefined &&
+      routine.lastSkipReason !== null &&
+      routine.lastSkipReason !== 'overlap' &&
+      routine.lastSkipReason !== 'failed'
+    ) {
+      routine.lastSkipReason = null;
+      changed = true;
+    }
+    if (
+      routine.lastSkipError !== undefined &&
+      routine.lastSkipError !== null &&
+      typeof routine.lastSkipError !== 'string'
+    ) {
+      routine.lastSkipError = null;
+      changed = true;
+    } else if (typeof routine.lastSkipError === 'string' && routine.lastSkipError.length > 300) {
+      routine.lastSkipError = routine.lastSkipError.slice(0, 300);
+      changed = true;
+    }
   }
   for (const task of state.tasks) {
     const record = task as unknown as Record<string, unknown>;

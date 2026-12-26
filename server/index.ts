@@ -81,6 +81,7 @@ import {
   connectService,
   disconnectService,
   isServiceJoined,
+  knownModelsForBrain,
   missingSpecificModels,
   migrateAssumedInternalMarks,
   migrateLegacySetup,
@@ -1018,7 +1019,9 @@ app.post('/api/architect/chat', async (req, reply) => {
         };
         return;
       }
-      const simulated = simulatePlan(store.state, parsed.ops);
+      const simulated = simulatePlan(store.state, parsed.ops, undefined, (brainId) =>
+        knownModelsForBrain(config, brainId),
+      );
       if ('error' in simulated) {
         job.status = 'done';
         job.result = {
@@ -2364,6 +2367,10 @@ app.post('/api/routines/:id/run', async (req, reply) => {
     routine.lastRunAt = new Date().toISOString();
     routine.missedCount = 0;
     routine.lastMissedAt = null;
+    routine.skippedCount = 0;
+    routine.lastSkippedAt = null;
+    routine.lastSkipReason = null;
+    routine.lastSkipError = null;
     store.save();
     return task;
   } catch (err) {

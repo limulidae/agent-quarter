@@ -93,6 +93,13 @@ export function routineTick(store: Store, config: AppConfig, now: Date): void {
     // already have happened, so refiring could double-send.
     const stillActive = store.state.tasks.some((t) => t.routineId === routine.id && isActiveTask(t));
     if (stillActive) {
+      // Round 23: the skip must be visible on the routine card, not
+      // only in the audit log — an enabled routine with an old
+      // last-run time otherwise reads as broken or forgotten.
+      routine.skippedCount = (routine.skippedCount ?? 0) + 1;
+      routine.lastSkippedAt = now.toISOString();
+      routine.lastSkipReason = 'overlap';
+      routine.lastSkipError = null;
       store.audit(
         'routine.skipped_overlap',
         `"${routine.name}" skipped: its previous task is still in progress`,
@@ -115,9 +122,20 @@ export function routineTick(store: Store, config: AppConfig, now: Date): void {
       routine.lastRunAt = now.toISOString();
       routine.missedCount = 0;
       routine.lastMissedAt = null;
+      routine.skippedCount = 0;
+      routine.lastSkippedAt = null;
+      routine.lastSkipReason = null;
+      routine.lastSkipError = null;
       store.audit('routine.fired', `"${routine.name}" dispatched`);
     } catch (err) {
-      store.audit('routine.failed', `「${routine.name}」：${String(err)}`);
+      // Same card visibility as an overlap skip: a firing that could
+      // not start must not look like a quiet, healthy schedule.
+      const message = err instanceof Error ? err.message : String(err);
+      routine.skippedCount = (routine.skippedCount ?? 0) + 1;
+      routine.lastSkippedAt = now.toISOString();
+      routine.lastSkipReason = 'failed';
+      routine.lastSkipError = message.slice(0, 300);
+      store.audit('routine.failed', `"${routine.name}" could not start: ${message}`);
     }
     store.save();
   }

@@ -735,6 +735,10 @@ const en = {
   paletteLanguage: '切換成中文',
   routineMissed: (count: number, when: string) =>
     `Missed ${count} run${count === 1 ? '' : 's'} while Agent Quarter was closed (latest ${when}). Not auto-run — Run now if you still want it.`,
+  routineSkipped: (count: number, when: string) =>
+    `Skipped ${count} time${count === 1 ? '' : 's'} because the previous task was still in progress (latest ${when}). It runs again at the next scheduled time once that task finishes.`,
+  routineFailedStart: (count: number, when: string, reason: string) =>
+    `Could not start ${count} time${count === 1 ? '' : 's'} (latest ${when}): ${reason}`,
   shareSnapshot: 'Share snapshot',
   loadingOffice: 'Opening the 3D office…',
   runNowOffHint: 'Runs once now, even while the schedule is off',
@@ -797,6 +801,8 @@ const en = {
   archWarnOutward: 'Outward action — you still approve the exact draft first',
   archWarnConfidential: 'Confidential — internal models only',
   archWarnDispatch: 'Starts work now (uses quota)',
+  archWarnModelMissing: (model: string) =>
+    `Model "${model}" is not in this account's known model list — it may have been removed. Check the model before approving.`,
   archConsDeletedEmployees: (names: string) => `Also deletes: ${names}`,
   archConsCancelledTasks: (names: string) => `Cancels queued work: ${names}`,
   archConsMovedTasks: (names: string) => `Moves work with its employee: ${names}`,
@@ -1514,6 +1520,10 @@ const zh: Messages = {
   paletteLanguage: 'Switch to English',
   routineMissed: (count: number, when: string) =>
     `Agent Quarter 關閉期間錯過 ${count} 次（最近一次 ${when}）。沒有自動補跑——還需要的話按「立刻跑」。`,
+  routineSkipped: (count: number, when: string) =>
+    `因為上一個任務還沒做完，跳過了 ${count} 次（最近一次 ${when}）。那個任務完成後，下一個排定時間會照常跑。`,
+  routineFailedStart: (count: number, when: string, reason: string) =>
+    `有 ${count} 次沒能開始（最近一次 ${when}）：${reason}`,
   shareSnapshot: '分享快照',
   loadingOffice: '正在開啟 3D 辦公室…',
   runNowOffHint: '排程關閉時也能立刻跑一次',
@@ -1573,6 +1583,8 @@ const zh: Messages = {
   archWarnOutward: '對外動作——草稿還是要你核准才會送出',
   archWarnConfidential: '機密——只用內部模型',
   archWarnDispatch: '馬上開工（花額度）',
+  archWarnModelMissing: (model: string) =>
+    `模型「${model}」不在這個帳號目前已知的模型清單裡——可能已經被下架。核准前先確認這個模型。`,
   archConsDeletedEmployees: (names: string) => `同時刪除：${names}`,
   archConsCancelledTasks: (names: string) => `取消排隊中的工作：${names}`,
   archConsMovedTasks: (names: string) => `工作跟著員工搬走：${names}`,

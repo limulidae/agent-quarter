@@ -4960,3 +4960,26 @@ html[data-theme='dark'] {
     max-width: 100%;
   }
 }
+
+/* ---- Round 23: wizard sticky CTA clearance + language picker ---- */
+/* The welcome/done CTA sticks to the card bottom on phones; without
+   clearance below it, the sticky button (plus its halo) covered the
+   skip link and the last lines of body text even scrolled to the end. */
+@media (max-width: 760px) {
+  .wiz-body.center {
+    padding-bottom: 108px;
+  }
+}
+/* "繁體中文" still truncated to "繁體中…" at 390px: 92px left no room
+   for the native arrow beside four full-width glyphs. Give the picker
+   its real width and let the (icon-only) header buttons yield. */
+.locale-select {
+  min-width: 112px;
+}
+@media (max-width: 760px) {
+  .header-side .locale-select {
+    min-width: 112px;
+    max-width: none;
+    padding: 5px 6px;
+  }
+}

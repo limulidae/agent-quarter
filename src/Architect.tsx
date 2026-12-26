@@ -160,10 +160,12 @@ function consequenceLabel(t: Messages, c: PreviewConsequence): string {
   }
 }
 
-function warningLabel(t: Messages, warning: string): string {
+function warningLabel(t: Messages, warning: string, params?: Record<string, string>): string {
   switch (warning) {
     case 'delete':
       return t.archWarnDelete;
+    case 'model-missing':
+      return t.archWarnModelMissing(params?.model ?? '');
     case 'brain-change':
       return t.archWarnBrain;
     case 'routine-enabled':
@@ -557,7 +559,7 @@ export function ArchitectChat({
                             <span>
                               {opLabel(t, op)}
                               {op.warning && (
-                                <span className="arch-warning">{warningLabel(t, op.warning)}</span>
+                                <span className="arch-warning">{warningLabel(t, op.warning, op.params)}</span>
                               )}
                               {op.params.oldPrompt && (
                                 <span className="arch-prompt">

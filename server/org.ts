@@ -130,7 +130,12 @@ export interface DepartmentDeletionSummary {
  *   employee mid-run could not recall it. The caller surfaces the error.
  * - Queued / awaiting-approval tasks of deleted employees are cancelled
  *   visibly (failed with a plain reason) and their pending approvals are
- *   closed, never orphaned.
+ *   closed, never orphaned — UNLESS an earlier execute attempt may
+ *   already have acted (executeAttempted): cancelling those here would
+ *   erase the may-have-acted warning and invite redoing the outward
+ *   action by hand, so they block the deletion like
+ *   needs_verification does (cancelTask preserves the warning when the
+ *   boss resolves them one by one).
  * - Routines assigned to deleted employees are disabled (kept for the
  *   record, scheduler skips them) with an audit entry.
  * - Employees in other departments who reported to a deleted manager move
@@ -171,6 +176,34 @@ export function deleteDepartmentCascade(
       error:
         `Cannot delete ${department.name} yet: ${unverified.length} task(s) may already have acted and ` +
         `need checking first (${names}). Resolve them in the Approvals tab, then delete again.`,
+    };
+  }
+
+  // Same may-have-acted rule for tasks parked back in
+  // awaiting_approval (or queued) after an execute attempt: the
+  // cascade below would cancel them with a plain "department deleted"
+  // reason, wiping the warning that the outward action may already
+  // have happened. Block and name them instead — including tasks
+  // created in this department whose employee record is already gone
+  // (the cascade cancels those too). Tasks whose employee merely
+  // moved away are not blocked: they move with the employee, warning
+  // intact.
+  const knownEmployeeIds = new Set(state.employees.map((e) => e.id));
+  const attempted = state.tasks.filter(
+    (t) =>
+      t.executeAttempted &&
+      (t.status === 'queued' || t.status === 'awaiting_approval') &&
+      (memberIds.has(t.employeeId) ||
+        (t.departmentId === departmentId && !knownEmployeeIds.has(t.employeeId))),
+  );
+  if (attempted.length > 0) {
+    const names = attempted.map((t) => `"${t.title}"`).join(', ');
+    return {
+      error:
+        `Cannot delete ${department.name} yet: ${attempted.length} task(s) may already have performed ` +
+        `their outward action in an earlier attempt (${names}). Check whether each one went through, ` +
+        'resolve them in the Approvals tab (cancel, or approve again only if it did not happen), ' +
+        'then delete again — deleting now would erase that warning.',
     };
   }
 

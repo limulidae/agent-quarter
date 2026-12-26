@@ -191,6 +191,17 @@ export interface Routine {
    */
   missedCount?: number;
   lastMissedAt?: string | null;
+  /**
+   * Firings that did not start while the app was running: skipped
+   * because the previous task was still in progress ('overlap'), or
+   * refused at dispatch ('failed', with the plain reason kept).
+   * Shown on the routine card until the next successful run, so an
+   * enabled routine never silently does nothing (round 23).
+   */
+  skippedCount?: number;
+  lastSkippedAt?: string | null;
+  lastSkipReason?: 'overlap' | 'failed' | null;
+  lastSkipError?: string | null;
 }
 
 export interface Approval {
