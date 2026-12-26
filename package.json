@@ -43,7 +43,8 @@
     "typecheck": "tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
-    "format:check": "prettier --check ."
+    "format:check": "prettier --check .",
+    "quarterd": "node dist-server/quarterd/main.js"
   },
   "type": "module",
   "version": "0.2.0"

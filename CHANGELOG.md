@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **quarterd host agent (cloud foundation)**: `quarterd/` in this repo
+  dials out to a remote office like cloudflared — no inbound port,
+  subscription logins never leave the host. Protocol v1 with pairing-
+  token auth, heartbeat, host-side brain allowlist, outward actions
+  refused without boss approval + host policy, reconnect with backoff.
+  Tested end-to-end against a local fake remote; the cloud itself is
+  not online yet. See docs/cloud-quarterd.md.
+
 - **Employees pass work to each other**: give a task a passing order
   (Cody fixes → Rhea reviews → Chad writes the note) under More
   options, pass any task by hand with a note, let employees request a
@@ -67,6 +75,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   monitor shows the real task/phase/brain, not a live terminal.
 
 ### Fixed
+
+- **Issues #98–#108**: start files quote the token path so a folder
+  name with a space no longer opens the page signed out (#98);
+  "Show more" stays while loaded older tasks are still hidden
+  (#99); an approved AI plan that would cancel/move work its
+  preview did not name now applies nothing and returns the updated
+  preview for a fresh approval, no new AI call (#100); CLI failures
+  no longer blame SSH_AUTH_SOCK/GH_TOKEN unless the error itself
+  mentions git/SSH/GitHub, and never after a time limit (#101);
+  upgrading from 0.1.0 is documented everywhere (EN + zh) and the
+  launcher finds a single old company folder beside the download
+  and copies it over, original untouched (#102); the Mac payload
+  (runtime, launcher, app) now lives inside the .app bundle under
+  Contents/Resources so App Translocation from Downloads can start
+  it, with a dialog if a part is missing, macOS 15 "Open Anyway"
+  steps in all docs, and CI smoke-tests the bundle copied alone
+  (#103 — not yet verified on a physical Mac); the launcher treats
+  a port held by a silent/non-web service as busy and tries the
+  next port (#104); walk-mode collision uses world-space desk
+  positions with pod-scaled radius, precomputed per floor build
+  (#105); leaving the Office tab exits walk mode and the Walk
+  button waits for the office to load (#106); the sign-in page
+  names both key locations (user data folder for the download
+  package, data/.session-token for the start-file install) — the
+  wrong-key message already existed (#107); new settings files
+  carry schemaVersion so a fresh install is not mistaken for an
+  old format, and pre-migration settings backups have their API
+  keys stripped on start so a disconnected key does not linger in
+  a copy (#108).
 
 - **Vanished specific models warn everywhere**: when an employee's
   chosen model disappears from the account's refreshed list, the org

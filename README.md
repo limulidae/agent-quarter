@@ -145,7 +145,7 @@ newer data with an older app is refused with an explanation instead
 of mangling it.
 
 **Coming from 0.1.0?** That version kept the company in `data/` and
-the settings in `config.local.json`, both *inside its own folder* —
+the settings in `config.local.json`, both _inside its own folder_ —
 so do **not** delete that folder before the first start of the new
 version. Keep the old folder next to the new download and start the
 new one once: the old company beside it is found and copied into
@@ -407,6 +407,7 @@ npm run build
 - Resident employee sessions and cross-department handoffs (automatic task reassignment)
 - Budget / quota tracking, department policy editing UI (runtime allowlists)
 - Signed installers (Microsoft/Apple code signing + notarization) so first launch has no SmartScreen/Gatekeeper warning
+- Cloud office borrowing your local subscriptions via **quarterd**, the host agent that dials out like cloudflared (foundation shipped and tested locally; cloud not online yet — see [docs/cloud-quarterd.md](docs/cloud-quarterd.md))
 
 ## License
 

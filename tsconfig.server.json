@@ -10,5 +10,5 @@
     "target": "ES2022",
     "types": ["node"]
   },
-  "include": ["server", "shared", "tests"]
+  "include": ["server", "shared", "tests", "quarterd"]
 }
