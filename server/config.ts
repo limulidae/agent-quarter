@@ -12,12 +12,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { fileURLToPath } from 'node:url';
 import type { AdapterKind } from '../shared/types.js';
 import type { ServiceId } from '../shared/services.js';
+import { parseOfficeAddress, type OfficeAddress } from './officeAddress.js';
 import {
   CONFIG_SCHEMA_VERSION,
   MigrationError,
   assertNotFromFuture,
   backupBeforeMigration,
   migrateConfig,
+  scrubConfigBackups,
 } from './migrate.js';
 
 export interface AdapterCommand {
@@ -147,6 +149,14 @@ export interface AppConfig {
   allowedHosts: string[];
   /** Extra exact Origin values allowed by the Origin/Host guard. */
   allowedOrigins: string[];
+  /**
+   * The owner's office web address (their tunnel/VPN domain), saved
+   * from the Connect-phone screen. The guard allows exactly this
+   * host/origin; pairing QR codes use it. Local config only — never
+   * in a company backup export. Mutated when the owner saves/removes
+   * it, effective immediately.
+   */
+  officeAddress?: OfficeAddress | null;
   /** Dev mode allows the Vite dev origin (5173) through the guard. */
   devMode: boolean;
   /** Path of config.local.json (AQ_CONFIG_PATH overrides; used by tests). */
@@ -455,6 +465,9 @@ export function loadConfig(): AppConfig {
       );
     }
   }
+  // #108: settings loaded fine, so any pre-migration settings backup
+  // no longer needs its copy of the API keys.
+  scrubConfigBackups(join(dataDir, 'backups'));
   const workspaces = Array.isArray(local.workspaces)
     ? local.workspaces
         .filter((p): p is string => typeof p === 'string' && p.trim() !== '')
@@ -566,6 +579,12 @@ export function loadConfig(): AppConfig {
       : undefined,
     allowedHosts: stringList(local.allowedHosts),
     allowedOrigins: stringList(local.allowedOrigins),
+    // A hand-edited invalid address is ignored, never a startup crash
+    // and never partially allowed.
+    officeAddress: (() => {
+      const parsed = parseOfficeAddress(local.officeAddress);
+      return parsed.ok ? parsed.address : null;
+    })(),
     // Shell-explicit only: NODE_ENV=development in a copied environment
     // must not silently open the Vite dev origin to every local app.
     devMode: process.env.AQ_DEV === '1',

@@ -21,6 +21,7 @@ import { modelNameError, moveEmployeeToBrain } from './routing.js';
 import { apiKeyError } from './validate.js';
 import { readCappedJson } from './readBody.js';
 import { pruneBackups, type Store } from './store.js';
+import { CONFIG_SCHEMA_VERSION } from './migrate.js';
 import { resolveDraftPlan } from './adapters.js';
 import { themeFromState } from '../shared/theme.js';
 import type { AdapterKind } from '../shared/types.js';
@@ -272,6 +273,10 @@ export function writeSetupToConfigFile(
       );
     }
   }
+  // #108: a file we create carries the current format number, or
+  // the next start mistakes a brand-new install for an old one and
+  // backs the keys up into backups/.
+  if (typeof local.schemaVersion !== 'number') local.schemaVersion = CONFIG_SCHEMA_VERSION;
   if (setup) local.setup = setup;
   else delete local.setup;
   if (opts.clearDemoMode) delete local.demoMode;

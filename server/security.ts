@@ -21,6 +21,13 @@ export interface OriginHostOptions {
   allowedHosts?: string[];
   /** Extra exact Origin values (e.g. "http://office.local:4600") from local config. */
   allowedOrigins?: string[];
+  /**
+   * Host values that must match the Host header exactly, port
+   * included (the saved office web address). Unlike hand-configured
+   * allowedHosts, a bare entry here does NOT match other ports, and
+   * subdomains/lookalikes never match.
+   */
+  exactAllowedHosts?: string[];
   /** Dev mode additionally allows the Vite dev-server origin on port 5173. */
   devMode?: boolean;
 }
@@ -49,6 +56,9 @@ export function parseHostHeader(host: string): { hostname: string; port: string 
 export function isAllowedHost(host: string | undefined, options: OriginHostOptions): boolean {
   if (!host) return false;
   const normalized = host.trim().toLowerCase();
+  if ((options.exactAllowedHosts ?? []).some((h) => h.trim().toLowerCase() === normalized)) {
+    return true;
+  }
   for (const extra of options.allowedHosts ?? []) {
     const candidate = extra.trim().toLowerCase();
     if (normalized === candidate) return true;

@@ -86,7 +86,7 @@ const en = {
   devicesExpired: 'That code expired. Show a new one.',
   devicesAddressLabel: 'Address the phone will open',
   devicesLocalWarning:
-    'This address only works on this computer. Save your office web address above, and the QR code will use it.',
+    'This address only works on this computer. Save your office web address below, and the QR code will use it.',
   devicesListTitle: 'Connected devices',
   devicesNone: 'No phones or tablets connected yet.',
   devicesThis: 'this device',
@@ -889,7 +889,7 @@ const zh: Messages = {
   devicesExpires: (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 後失效`,
   devicesExpired: '代碼已失效，顯示一個新的。',
   devicesAddressLabel: '手機要打開的網址',
-  devicesLocalWarning: '這個網址只有這台電腦能開。在上面儲存你的辦公室網址，QR code 就會用它。',
+  devicesLocalWarning: '這個網址只有這台電腦能開。在下面儲存你的辦公室網址，QR code 就會用它。',
   devicesListTitle: '已連接的裝置',
   devicesNone: '還沒有連接任何手機或平板。',
   devicesThis: '這台裝置',

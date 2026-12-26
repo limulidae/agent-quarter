@@ -34,6 +34,7 @@ import {
 } from './setup.js';
 import type { Store } from './store.js';
 import { childEnv } from './adapters.js';
+import { CONFIG_SCHEMA_VERSION } from './migrate.js';
 import { modelNameError, moveEmployeeToBrain } from './routing.js';
 import { apiKeyError } from './validate.js';
 import { readCappedJson } from './readBody.js';
@@ -950,6 +951,7 @@ export function writeServicesToConfigFile(config: AppConfig): void {
       );
     }
   }
+  if (typeof local.schemaVersion !== 'number') local.schemaVersion = CONFIG_SCHEMA_VERSION; // #108
   if (config.services && Object.keys(config.services).length > 0) local.services = config.services;
   else delete local.services;
   if (config.defaultBrainModelId) local.defaultBrainModelId = config.defaultBrainModelId;
@@ -1378,7 +1380,10 @@ export async function disconnectService(
   if (store.state.defaultModelId === def.modelId) store.state.defaultModelId = undefined;
   clearModelCache(def.id);
   store.state.models = store.state.models.filter((m) => m.id !== def.modelId);
-  store.audit('service.disconnected', `Removed AI service: ${def.name}`);
+  store.audit(
+    'service.disconnected',
+    `Removed AI service: ${def.name} (its key was removed from config.local.json; older settings backups have their keys stripped on start)`,
+  );
   store.save();
   return serviceStatuses(config, store.state);
 }

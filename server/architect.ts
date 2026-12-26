@@ -1299,9 +1299,7 @@ export function applyPlan(
   for (const op of result.preview) {
     const approved = approvedByIndex.get(op.index);
     for (const cons of op.consequences) {
-      const approvedNames = new Set(
-        approved?.consequences.find((c) => c.code === cons.code)?.names ?? [],
-      );
+      const approvedNames = new Set(approved?.consequences.find((c) => c.code === cons.code)?.names ?? []);
       for (const name of cons.names) {
         if (!approvedNames.has(name)) extra.push(name);
       }

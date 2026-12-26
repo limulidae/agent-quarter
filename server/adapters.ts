@@ -226,8 +226,7 @@ export function strippedSigninEnvVars(
       ?.replace(/\.(cmd|bat|exe)$/i, '') ?? command;
   // #101: git/SSH/GitHub variables only when the failure itself
   // speaks of git, SSH or GitHub — never as a blanket blame.
-  const contextual =
-    errorText && /\b(git|ssh|github|gh)\b/i.test(errorText) ? CONTEXTUAL_SIGNIN_ENV : [];
+  const contextual = errorText && /\b(git|ssh|github|gh)\b/i.test(errorText) ? CONTEXTUAL_SIGNIN_ENV : [];
   const known = [...(KNOWN_SIGNIN_ENV[base] ?? []), ...contextual];
   return [...new Set(known)].filter(
     (name) =>
@@ -355,8 +354,8 @@ export function runCli(
             // cannot be found and killed; do not claim otherwise.
             `${process.platform === 'win32' ? ' (on Windows, helper programs it started may still be running)' : ''}. ` +
             `Try again, or give this employee a different brain in Organization.`,
-            // #101: no sign-in note after a time limit — it is not a
-            // sign-in failure and the note only hides the real reason.
+          // #101: no sign-in note after a time limit — it is not a
+          // sign-in failure and the note only hides the real reason.
         });
       });
     }, timeoutMs);

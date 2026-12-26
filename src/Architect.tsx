@@ -412,14 +412,36 @@ export function ArchitectChat({
       await onChanged();
       await refreshBrains();
     } catch (err) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: String(err instanceof Error ? err.message : err),
-          error: true,
-        },
-      ]);
+      // #100: the server refused because new work would be affected
+      // and returned the updated preview — show THAT for approval
+      // instead of a dead-end error.
+      const data = (err as { data?: { preview?: PreviewOp[] } })?.data;
+      if (data?.preview?.length) {
+        const fresh = data.preview;
+        setMessages((prev) => [
+          ...prev.map((m) =>
+            m.plan?.id === plan.id
+              ? {
+                  ...m,
+                  plan: {
+                    ...m.plan,
+                    preview: m.plan.preview.map((op) => fresh.find((f) => f.index === op.index) ?? op),
+                  },
+                }
+              : m,
+          ),
+          { role: 'assistant', content: t.archPreviewUpdated, error: true },
+        ]);
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: String(err instanceof Error ? err.message : err),
+            error: true,
+          },
+        ]);
+      }
     } finally {
       setBusy(false);
     }

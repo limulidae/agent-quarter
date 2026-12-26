@@ -1,4 +1,12 @@
-import { copyFileSync, mkdirSync } from 'node:fs';
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { validateSavedPresets, validateTheme } from '../shared/theme.js';
 import type { OfficeState } from '../shared/types.js';
@@ -122,6 +130,58 @@ export function backupBeforeMigration(
       `a safety backup could not be written first: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
+}
+
+const SECRET_FIELD = /api[-_]?key|token|secret|password|credential/i;
+
+function stripSecrets(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stripSecrets);
+  if (!isRecord(value)) return value;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value)) {
+    if (SECRET_FIELD.test(key)) continue;
+    out[key] = stripSecrets(entry);
+  }
+  return out;
+}
+
+/**
+ * #108: a pre-migration settings backup holds a second copy of every
+ * API key, and nothing ever removed it — disconnecting a service
+ * left its key behind in backups/. Once a start has succeeded, the
+ * backup's job (rollback of the format change) no longer needs the
+ * keys: strip every secret-looking field from config backups in
+ * place. Unparseable files are left alone (they may be the only
+ * copy of something the owner wants to rescue by hand).
+ */
+export function scrubConfigBackups(backupDir: string): number {
+  let scrubbed = 0;
+  let names: string[];
+  try {
+    names = readdirSync(backupDir).filter((name) => /^pre-migration-config-.*\.json$/.test(name));
+  } catch {
+    return 0;
+  }
+  for (const name of names) {
+    const path = join(backupDir, name);
+    try {
+      const parsed = JSON.parse(readFileSync(path, 'utf8')) as unknown;
+      const cleaned = stripSecrets(parsed);
+      if (JSON.stringify(cleaned) === JSON.stringify(parsed)) continue;
+      const tmp = `${path}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify(cleaned, null, 2)}\n`, { mode: 0o600 });
+      renameSync(tmp, path);
+      try {
+        chmodSync(path, 0o600);
+      } catch {
+        /* Windows: POSIX modes unsupported */
+      }
+      scrubbed += 1;
+    } catch {
+      /* leave unreadable backups untouched */
+    }
+  }
+  return scrubbed;
 }
 
 export interface MigrationResult<T> {

@@ -714,11 +714,21 @@ export function parkQueuedTasksForShutdown(state: OfficeState): number {
  */
 export function pruneBackups(backupDir: string, keep = 20): void {
   try {
-    const files = readdirSync(backupDir)
-      .filter((name) => /^org-before-.*\.json$/.test(name))
-      .sort()
-      .reverse();
-    for (const name of files.slice(keep)) {
+    // #108: pre-migration settings copies are bounded too (their
+    // keys are stripped on start; see scrubConfigBackups).
+    const files = [
+      ...readdirSync(backupDir)
+        .filter((name) => /^org-before-.*\.json$/.test(name))
+        .sort()
+        .reverse()
+        .slice(keep),
+      ...readdirSync(backupDir)
+        .filter((name) => /^pre-migration-config-.*\.json$/.test(name))
+        .sort()
+        .reverse()
+        .slice(keep),
+    ];
+    for (const name of files) {
       try {
         unlinkSync(join(backupDir, name));
       } catch {
