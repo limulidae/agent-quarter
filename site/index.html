@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Quarter — Your AI company office</title>
+<meta name="description" content="A pretty virtual office for your AI company: departments, a full org chart, and agents on any model — your subscriptions, API keys, or your own internal model. Runs on your computer. Download, double-click, done.">
+<link rel="canonical" href="https://limulidae.github.io/agent-quarter/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Agent Quarter — Your AI company office">
+<meta property="og:description" content="Departments, a full org chart, and AI employees on any model. Talk to redesign your company. Runs on your own computer — download and double-click.">
+<meta property="og:url" content="https://limulidae.github.io/agent-quarter/">
+<meta property="og:image" content="https://limulidae.github.io/agent-quarter/assets/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237fae4c'/%3E%3Cstop offset='1' stop-color='%23d9a441'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='14' fill='url(%23g)'/%3E%3Cpath d='M20 46V22l12-6 12 6v24M20 34h24M32 46V34' stroke='%2314220f' stroke-width='4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  --bg:#101a0e; --bg2:#16240f; --panel:#1b2b14; --panel2:#223619;
+  --ink:#f2f5e9; --muted:#b9c4a6; --faint:#8fa07c;
+  --green:#8fbf57; --green2:#6d9c3f; --gold:#e0aa4e; --line:#33482a;
+  --radius:20px; --max:1160px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:radial-gradient(1100px 600px at 80% -10%,#2a451c 0%,transparent 60%),radial-gradient(900px 500px at -10% 30%,#1d3315 0%,transparent 55%),var(--bg);color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--green)}
+img{max-width:100%;height:auto;display:block}.shot img,.gallery img{width:100%}
+.wrap{max-width:var(--max);margin:0 auto;padding:0 22px}
+nav{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);background:rgba(16,26,14,.78);border-bottom:1px solid var(--line)}
+.nav-in{display:flex;align-items:center;gap:18px;height:62px}
+.logo{display:flex;align-items:center;gap:10px;white-space:nowrap;font-weight:800;font-size:19px;color:var(--ink);text-decoration:none;letter-spacing:.2px}
+.logo svg{width:34px;height:34px}
+.logo span{background:linear-gradient(90deg,var(--green),var(--gold));-webkit-background-clip:text;background-clip:text;color:transparent}
+.nav-links{margin-left:auto;display:flex;align-items:center;gap:20px}
+.nav-links a{color:var(--muted);text-decoration:none;font-weight:600;font-size:15px}
+.nav-links a:hover{color:var(--ink)}
+.lang{white-space:nowrap;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 14px;font-weight:700;cursor:pointer;font-size:14px}
+.lang:hover{border-color:var(--green2)}
+.btn{display:inline-flex;align-items:center;gap:9px;background:linear-gradient(120deg,var(--green),var(--gold));color:#16240f;font-weight:800;text-decoration:none;border-radius:999px;padding:14px 28px;font-size:17px;border:0;cursor:pointer;box-shadow:0 10px 30px rgba(143,191,87,.28);transition:transform .15s,box-shadow .15s}
+.btn:hover{transform:translateY(-2px);box-shadow:0 14px 36px rgba(143,191,87,.38)}
+.btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none}
+.btn.ghost:hover{border-color:var(--green2)}
+.btn.small{padding:9px 20px;font-size:15px}
+.hero{padding:72px 0 30px;text-align:center}
+.eyebrow{display:inline-block;border:1px solid var(--line);background:var(--panel);color:var(--muted);border-radius:999px;padding:5px 16px;font-size:13.5px;font-weight:700;letter-spacing:.4px}
+h1{font-size:clamp(38px,6.2vw,68px);line-height:1.12;font-weight:850;letter-spacing:-.5px;margin:22px auto 16px;max-width:900px}
+h1 .grad{background:linear-gradient(95deg,var(--green) 10%,var(--gold) 90%);-webkit-background-clip:text;background-clip:text;color:transparent}
+.sub{font-size:clamp(17px,2.4vw,21px);color:var(--muted);max-width:760px;margin:0 auto}
+.hero-cta{margin:32px 0 12px;display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+.hero-note{color:var(--faint);font-size:14.5px}
+.hero-shot img{width:100%}.hero-shot{margin:44px auto 8px;max-width:1040px;border-radius:24px;overflow:hidden;border:1px solid var(--line);box-shadow:0 40px 90px rgba(0,0,0,.55)}
+.caption{color:var(--faint);font-size:13.5px;text-align:center;margin-top:12px}
+section{padding:74px 0 10px}
+.kicker{color:var(--gold);font-weight:800;letter-spacing:2px;font-size:13px;text-transform:uppercase}
+h2{font-size:clamp(28px,4.2vw,42px);line-height:1.2;font-weight:820;letter-spacing:-.4px;margin:10px 0 14px}
+.lead{color:var(--muted);font-size:18px;max-width:720px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:center}
+.split.rev>.txt{order:2}
+.shot{border-radius:var(--radius);overflow:hidden;border:1px solid var(--line);box-shadow:0 26px 60px rgba(0,0,0,.45)}
+.shot.tall{max-width:480px;margin:0 auto}
+ul.ticks{list-style:none;margin-top:20px;display:grid;gap:13px}
+ul.ticks li{padding-left:34px;position:relative;color:var(--muted)}
+ul.ticks li b{color:var(--ink)}
+ul.ticks li::before{content:"";position:absolute;left:0;top:3px;width:21px;height:21px;border-radius:50%;background:linear-gradient(130deg,var(--green),var(--gold))}
+ul.ticks li::after{content:"";position:absolute;left:6px;top:8px;width:9px;height:5px;border-left:2.5px solid #16240f;border-bottom:2.5px solid #16240f;transform:rotate(-45deg)}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:36px}
+.card{background:linear-gradient(170deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:26px}
+.card h3{font-size:19px;margin-bottom:8px}
+.card p{color:var(--muted);font-size:15.5px}
+.card .ic{width:44px;height:44px;border-radius:13px;background:rgba(143,191,87,.16);display:grid;place-items:center;margin-bottom:16px}
+.card .ic svg{width:24px;height:24px;stroke:var(--green)}
+.gallery{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:34px}
+.gallery figure{border-radius:16px;overflow:hidden;border:1px solid var(--line);background:var(--panel)}
+.gallery figcaption{padding:11px 15px;font-weight:700;font-size:15px}
+.gallery figcaption small{display:block;color:var(--faint);font-weight:500;font-size:13px}
+.dl{background:linear-gradient(170deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:26px;padding:40px;margin-top:36px}
+.dl-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:26px 0 8px}
+.dl-card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:16px;padding:20px;text-align:center;background:rgba(0,0,0,.18);position:relative}
+.dl-card.rec{border-color:var(--green);box-shadow:0 0 0 1px var(--green),0 14px 34px rgba(143,191,87,.18)}
+.dl-card .tag{position:absolute;top:-11px;left:50%;transform:translateX(-50%);background:linear-gradient(120deg,var(--green),var(--gold));color:#16240f;font-size:12px;font-weight:850;border-radius:999px;padding:2px 12px;white-space:nowrap;display:none}
+.dl-card.rec .tag{display:block}
+.dl-card h3{font-size:17px;margin-bottom:3px}
+.dl-card p{color:var(--faint);font-size:13.5px;margin-bottom:15px;min-height:40px}
+.dl-card .btn{margin-top:auto;width:100%;justify-content:center;padding:11px 10px;font-size:15.5px}
+.steps{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-top:30px}
+.step{padding:4px 2px}
+.step .n{width:34px;height:34px;border-radius:50%;background:linear-gradient(130deg,var(--green),var(--gold));color:#16240f;font-weight:850;display:grid;place-items:center;margin-bottom:11px}
+.step h3{font-size:16.5px;margin-bottom:5px}
+.step p{color:var(--muted);font-size:14.5px}
+.warn{margin-top:26px;border:1px solid #6b5322;background:rgba(224,170,78,.09);border-radius:16px;padding:18px 22px;color:#ecd9ae;font-size:15px}
+.warn b{color:var(--gold)}
+.faq{margin-top:32px;display:grid;gap:12px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:19px 24px}
+summary{font-weight:750;cursor:pointer;font-size:17px;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";float:right;color:var(--green);font-size:21px;line-height:1}
+details[open ] summary::after{content:"–"}
+details p{color:var(--muted);margin-top:11px}
+.final{text-align:center;padding:90px 0 70px}
+footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--faint);font-size:14.5px}
+.foot-in{display:flex;gap:22px;flex-wrap:wrap;align-items:center}
+.foot-in a{color:var(--muted);text-decoration:none;font-weight:600}
+.foot-in a:hover{color:var(--ink)}
+@media(max-width:900px){
+  .split{grid-template-columns:1fr;gap:30px}.split.rev>.txt{order:0}
+  .cards{grid-template-columns:1fr}.gallery{grid-template-columns:1fr 1fr}
+  .dl-grid{grid-template-columns:1fr 1fr}.steps{grid-template-columns:1fr 1fr}
+  .nav-links a.hideS{display:none}.dl{padding:26px 20px}
+}
+@media(max-width:520px){
+  .dl-grid,.steps{grid-template-columns:1fr}.gallery{grid-template-columns:1fr}
+  .hero{padding-top:46px}section{padding-top:54px}
+}
+</style>
+</head>
+<body>
+<nav><div class="wrap nav-in">
+  <a class="logo" href="#">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7fae4c"/><stop offset="1" stop-color="#d9a441"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#lg)"/><path d="M20 46V22l12-6 12 6v24M20 34h24M32 46V34" stroke="#14220f" stroke-width="4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span>Agent Quarter</span>
+  </a>
+  <div class="nav-links">
+    <a class="hideS" href="#features" data-en="Features" data-zh="功能">Features</a>
+    <a class="hideS" href="#download" data-en="Download" data-zh="下載">Download</a>
+    <a class="hideS" href="#faq" data-en="FAQ" data-zh="常見問題">FAQ</a>
+    <a href="https://github.com/limulidae/agent-quarter">GitHub</a>
+    <button class="lang" id="langBtn" type="button">繁體中文</button>
+  </div>
+</div></nav>
+
+<header class="hero wrap">
+  <span class="eyebrow" data-en="Free &amp; open source · Runs on your own computer" data-zh="免費開源 · 在你自己的電腦上跑">Free &amp; open source · Runs on your own computer</span>
+  <h1 data-en="Your AI company, in a <span class='grad'>beautiful office</span> you can walk around" data-zh="你的 AI 公司，住進一間<span class='grad'>漂亮的辦公室</span>">Your AI company, in a <span class="grad">beautiful office</span> you can walk around</h1>
+  <p class="sub" data-en="Departments, a full org chart, and AI employees on any model — your subscriptions, API keys, or your own internal model. Just tell the AI how to redesign your company; you approve before anything changes." data-zh="部門、完整組織圖，員工可以用任何模型——你的訂閱、API key，或公司內部模型。用講的就能改公司，AI 先提案，你核准才生效。">Departments, a full org chart, and AI employees on any model — your subscriptions, API keys, or your own internal model. Just tell the AI how to redesign your company; you approve before anything changes.</p>
+  <div class="hero-cta">
+    <a class="btn" id="heroDl" href="#download" data-en="Download free" data-zh="免費下載">Download free</a>
+    <a class="btn ghost" href="https://github.com/limulidae/agent-quarter" data-en="View on GitHub" data-zh="到 GitHub 看">View on GitHub</a>
+  </div>
+  <p class="hero-note" id="heroNote" data-en="No Node, no terminal, no Docker. Download, unzip, double-click." data-zh="不用裝 Node、不用打指令、不用 Docker。下載、解壓、點兩下。">No Node, no terminal, no Docker. Download, unzip, double-click.</p>
+  <div class="hero-shot"><img src="assets/hero-planet.jpg" alt="Agent Quarter office on a planet with a ring" width="852" height="481"></div>
+  <p class="caption" data-en="Real screenshot (demo company). Yes — you can tell the AI “make it a planet” and it builds this." data-zh="真實截圖（示範公司）。沒錯——跟 AI 說「改成星球」，它就組出這個。">Real screenshot (demo company). Yes — you can tell the AI “make it a planet” and it builds this.</p>
+</header>
+
+<section id="download"><div class="wrap">
+  <span class="kicker" data-en="Get started" data-zh="開始使用">Get started</span>
+  <h2 data-en="Download. Double-click. You're the boss." data-zh="下載、點兩下，你就是老闆。">Download. Double-click. You're the boss.</h2>
+  <p class="lead"><span data-en="Everything is bundled — nothing else to install. " data-zh="需要的東西都包好了，不用再裝任何東西。">Everything is bundled — nothing else to install. </span><span id="verLabel"></span></p>
+  <div class="dl">
+    <div class="dl-grid">
+      <div class="dl-card" data-os="win">
+        <span class="tag" data-en="For your computer" data-zh="適合你的電腦">For your computer</span>
+        <h3>Windows</h3>
+        <p data-en="Windows 10 / 11, 64-bit" data-zh="Windows 10 / 11，64 位元">Windows 10 / 11, 64-bit</p>
+        <a class="btn dl-btn" data-asset="win-x64.zip" href="https://github.com/limulidae/agent-quarter/releases/download/v0.2.0/AgentQuarter-0.2.0-win-x64.zip" data-en="Download for Windows" data-zh="下載 Windows 版">Download for Windows</a>
+      </div>
+      <div class="dl-card" data-os="mac-arm">
+        <span class="tag" data-en="For your computer" data-zh="適合你的電腦">For your computer</span>
+        <h3>Mac · Apple Silicon</h3>
+        <p data-en="M1 / M2 / M3 / M4 chips" data-zh="M1 / M2 / M3 / M4 晶片">M1 / M2 / M3 / M4 chips</p>
+        <a class="btn dl-btn" data-asset="darwin-arm64.zip" href="https://github.com/limulidae/agent-quarter/releases/download/v0.2.0/AgentQuarter-0.2.0-darwin-arm64.zip" data-en="Download for Mac" data-zh="下載 Mac 版">Download for Mac</a>
+      </div>
+      <div class="dl-card" data-os="mac-intel">
+        <span class="tag" data-en="For your computer" data-zh="適合你的電腦">For your computer</span>
+        <h3>Mac · Intel</h3>
+        <p data-en="Older Intel Macs. Not sure? Apple menu → About This Mac shows your chip." data-zh="較舊的 Intel Mac。不確定？左上角蘋果選單 → 關於這台 Mac 有寫晶片。">Older Intel Macs. Not sure? Apple menu → About This Mac shows your chip.</p>
+        <a class="btn dl-btn" data-asset="darwin-x64.zip" href="https://github.com/limulidae/agent-quarter/releases/download/v0.2.0/AgentQuarter-0.2.0-darwin-x64.zip" data-en="Download for Intel Mac" data-zh="下載 Intel Mac 版">Download for Intel Mac</a>
+      </div>
+      <div class="dl-card" data-os="linux">
+        <span class="tag" data-en="For your computer" data-zh="適合你的電腦">For your computer</span>
+        <h3>Linux</h3>
+        <p data-en="64-bit Linux (.tar.gz)" data-zh="64 位元 Linux（.tar.gz）">64-bit Linux (.tar.gz)</p>
+        <a class="btn dl-btn" data-asset="linux-x64.tar.gz" href="https://github.com/limulidae/agent-quarter/releases/download/v0.2.0/AgentQuarter-0.2.0-linux-x64.tar.gz" data-en="Download for Linux" data-zh="下載 Linux 版">Download for Linux</a>
+      </div>
+    </div>
+    <div class="steps">
+      <div class="step"><div class="n">1</div>
+        <h3 data-en="Unzip it" data-zh="解壓縮">Unzip it</h3>
+        <p data-en="Put the folder somewhere you'll find again, like your Desktop." data-zh="把資料夾放在找得到的地方，例如桌面。">Put the folder somewhere you'll find again, like your Desktop.</p></div>
+      <div class="step"><div class="n">2</div>
+        <h3 data-en="Double-click one file" data-zh="點兩下一個檔案">Double-click one file</h3>
+        <p data-en="“Agent Quarter” inside the folder. Your browser opens your office, already signed in." data-zh="資料夾裡的「Agent Quarter」。瀏覽器會打開辦公室，已經幫你登入好。">“Agent Quarter” inside the folder. Your browser opens your office, already signed in.</p></div>
+      <div class="step"><div class="n">3</div>
+        <h3 data-en="First setup, on this computer" data-zh="第一次設定，在這台電腦">First setup, on this computer</h3>
+        <p data-en="Name your company and connect the AI subscriptions you already have. About a minute." data-zh="幫公司取名字，連接你已經有的 AI 訂閱。大約一分鐘。">Name your company and connect the AI subscriptions you already have. About a minute.</p></div>
+      <div class="step"><div class="n">4</div>
+        <h3 data-en="Pair your phone" data-zh="連接手機">Pair your phone</h3>
+        <p data-en="Scan a QR code once, then check in and approve work from anywhere." data-zh="掃一次 QR code，之後隨時用手機查看、核准工作。">Scan a QR code once, then check in and approve work from anywhere.</p></div>
+    </div>
+    <div class="warn">
+      <b data-en="First-open warning? That's expected." data-zh="第一次開跳警告？那是正常的。">First-open warning? That's expected.</b>
+      <span data-en=" Agent Quarter isn't signed with a paid certificate yet, so Windows or Mac may ask if you're sure. Windows: click “More info” → “Run anyway”. Mac: right-click the app → “Open” → “Open” again. You only do this once." data-zh=" Agent Quarter 還沒買簽名憑證，Windows 或 Mac 會問你確定嗎。Windows：點「其他資訊」→「仍要執行」。Mac：右鍵點 app →「打開」→ 再按一次「打開」。只要做一次。"> Agent Quarter isn't signed with a paid certificate yet, so Windows or Mac may ask if you're sure. Windows: click “More info” → “Run anyway”. Mac: right-click the app → “Open” → “Open” again. You only do this once.</span>
+    </div>
+  </div>
+</div></section>
+
+<section id="features"><div class="wrap">
+  <div class="split">
+    <div class="txt">
+      <span class="kicker" data-en="AI architect" data-zh="AI 建築師">AI architect</span>
+      <h2 data-en="Redesign your company by talking" data-zh="用講的，改你的公司">Redesign your company by talking</h2>
+      <p class="lead" data-en="Tired of clicking through org charts and settings? Just say it:" data-zh="懶得一格一格點組織圖和設定？直接講：">Tired of clicking through org charts and settings? Just say it:</p>
+      <ul class="ticks">
+        <li data-en="<b>“Build a news department</b> — a lead on Claude, two reporters on Cursor, weekday 9am news patrol.”" data-zh="<b>「建一個新聞部</b>，主管用 Claude、兩個記者用 Cursor，平日早上 9 點巡邏新聞。」"><b>“Build a news department</b> — a lead on Claude, two reporters on Cursor, weekday 9am news patrol.”</li>
+        <li data-en="<b>“Move Kevin to Engineering</b> and switch his brain to Cursor.”" data-zh="<b>「把 Kevin 移到工程部</b>，大腦換成 Cursor。」"><b>“Move Kevin to Engineering</b> and switch his brain to Cursor.”</li>
+        <li data-en="<b>“Make the office a planet</b> and put my name on the roof sign.”" data-zh="<b>「辦公室改成星球</b>，屋頂招牌換我的名字。」"><b>“Make the office a planet</b> and put my name on the roof sign.”</li>
+        <li data-en="The AI shows a <b>preview plan first</b> — every change listed, full instructions visible. Nothing happens until you approve. Manual editing stays, for when talking doesn't get it right." data-zh="AI 先給你<b>預覽計畫</b>，每項變更、完整指令都列清楚，你核准才生效。手動編輯也都還在，講不通就用手改。">The AI shows a <b>preview plan first</b> — every change listed, full instructions visible. Nothing happens until you approve. Manual editing stays, for when talking doesn't get it right.</li>
+      </ul>
+    </div>
+    <div class="shot tall"><img src="assets/architect.jpg" alt="AI architect chat with a preview plan" loading="lazy" width="792" height="878"></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <span class="kicker" data-en="Office design" data-zh="辦公室設計">Office design</span>
+  <h2 data-en="A planet. A castle. A pirate ship." data-zh="星球、城堡、海盜船。">A planet. A castle. A pirate ship.</h2>
+  <p class="lead" data-en="Your building is made of building blocks — planet surface, tilted ring, glass dome, corner towers, sails, antenna dish. The AI composes them on request, or you arrange them yourself in the design studio. Employees keep working in every shape." data-zh="你的大樓由積木組成——星球表面、傾斜星環、玻璃穹頂、角塔、船帆、天線碟盤。AI 照你的話現場組合，你也可以自己在設計工作室拉。每種造型，員工都照常工作。">Your building is made of building blocks — planet surface, tilted ring, glass dome, corner towers, sails, antenna dish. The AI composes them on request, or you arrange them yourself in the design studio. Employees keep working in every shape.</p>
+  <div class="gallery">
+    <figure><img src="assets/shape-castle.jpg" alt="Castle office" loading="lazy"><figcaption data-en="Castle<small>Stone towers, battlements, flags</small>" data-zh="城堡<small>石塔、雉堞、旗幟</small>">Castle<small>Stone towers, battlements, flags</small></figcaption></figure>
+    <figure><img src="assets/shape-station.jpg" alt="Space station office" loading="lazy"><figcaption data-en="Space station<small>Platform, dish, solar panels</small>" data-zh="太空站<small>平台、碟盤、太陽能板</small>">Space station<small>Platform, dish, solar panels</small></figcaption></figure>
+    <figure><img src="assets/shape-ship.jpg" alt="Pirate ship office" loading="lazy"><figcaption data-en="Pirate ship<small>Hull, sails, waves</small>" data-zh="海盜船<small>船身、船帆、波浪</small>">Pirate ship<small>Hull, sails, waves</small></figcaption></figure>
+    <figure><img src="assets/shape-island.jpg" alt="Floating island office" loading="lazy"><figcaption data-en="Floating island<small>Rocky underside, open sky</small>" data-zh="漂浮島<small>岩石底、開放天空</small>">Floating island<small>Rocky underside, open sky</small></figcaption></figure>
+  </div>
+  <p class="caption" data-en="Real screenshots of the same demo company, redesigned by description." data-zh="同一間示範公司的真實截圖，靠描述改出來的。">Real screenshots of the same demo company, redesigned by description.</p>
+</div></section>
+
+<section><div class="wrap">
+  <div class="split rev">
+    <div class="txt">
+      <span class="kicker" data-en="Organization" data-zh="組織">Organization</span>
+      <h2 data-en="Departments, floors, a real org chart" data-zh="部門、樓層、真正的組織圖">Departments, floors, a real org chart</h2>
+      <p class="lead" data-en="Group employees into departments across floors, give everyone a manager, and see who reports to whom — focused views that stay readable whether you have 5 employees or 200." data-zh="員工分部門、跨樓層，每個人都有主管，誰向誰報告一目了然。5 個人還是 200 個人，畫面都看得清楚。">Group employees into departments across floors, give everyone a manager, and see who reports to whom — focused views that stay readable whether you have 5 employees or 200.</p>
+      <ul class="ticks">
+        <li data-en="<b>Click anyone</b> in the 3D office to see who they are and what they're working on." data-zh="<b>點 3D 辦公室裡任何人</b>，看他是誰、正在忙什麼。"><b>Click anyone</b> in the 3D office to see who they are and what they're working on.</li>
+        <li data-en="<b>Confidential departments</b> can be locked to your internal model only — private work never routes outside." data-zh="<b>機密部門</b>可以鎖定只用公司內部模型，機密工作永遠不外送。"><b>Confidential departments</b> can be locked to your internal model only — private work never routes outside.</li>
+        <li data-en="<b>Routines patrol for you</b> — morning news, inbox digest, GitHub issues, code reviews — on a schedule you set in plain words." data-zh="<b>巡邏自動跑</b>——晨間新聞、信箱摘要、GitHub issue、code review，用白話設定排程。"><b>Routines patrol for you</b> — morning news, inbox digest, GitHub issues, code reviews — on a schedule you set in plain words.</li>
+      </ul>
+    </div>
+    <div class="shot"><img src="assets/org-chart.jpg" alt="Org chart with departments and reporting lines" loading="lazy" width="1400" height="752"></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <span class="kicker" data-en="Any model" data-zh="任何模型">Any model</span>
+  <h2 data-en="All your subscriptions. A different brain per employee." data-zh="你的訂閱全接上，每個員工不同大腦。">All your subscriptions. A different brain per employee.</h2>
+  <p class="lead" data-en="You already pay for AI. Agent Quarter connects all of it at once — the lead thinks with Claude, the reporters run on Cursor with Grok, the confidential department stays on your company's internal model." data-zh="你已經在付 AI 的錢了。Agent Quarter 把全部同時接上——主管用 Claude 思考、記者用 Cursor 的 Grok、機密部門留在公司內部模型。">You already pay for AI. Agent Quarter connects all of it at once — the lead thinks with Claude, the reporters run on Cursor with Grok, the confidential department stays on your company's internal model.</p>
+  <div class="cards">
+    <div class="card">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v3M12 18.2v3M2.8 12h3M18.2 12h3M5.5 5.5l2.1 2.1M16.4 16.4l2.1 2.1M18.5 5.5l-2.1 2.1M7.6 16.4l-2.1 2.1"/></svg></div>
+      <h3 data-en="Subscriptions you already have" data-zh="你已經有的訂閱">Subscriptions you already have</h3>
+      <p data-en="Claude Code, Cursor, Antigravity, Gemini CLI, OpenCode — connected through their official apps on your computer, spending the quota you already pay for. Model lists refresh live from your account." data-zh="Claude Code、Cursor、Antigravity、Gemini CLI、OpenCode——透過它們在你電腦上的官方程式連接，用你已經付的額度。模型清單即時從你的帳號更新。">Claude Code, Cursor, Antigravity, Gemini CLI, OpenCode — connected through their official apps on your computer, spending the quota you already pay for. Model lists refresh live from your account.</p>
+    </div>
+    <div class="card">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round"><rect x="3" y="7" width="18" height="13" rx="3"/><path d="M8 7V5a4 4 0 0 1 8 0v2"/></svg></div>
+      <h3 data-en="API keys &amp; your own server" data-zh="API key 和你自己的伺服器">API keys &amp; your own server</h3>
+      <p data-en="OpenAI, Anthropic, Gemini, OpenRouter, or any OpenAI-compatible endpoint — including your company's internal model. Keys stay in a local file, never in the cloud." data-zh="OpenAI、Anthropic、Gemini、OpenRouter，或任何 OpenAI 相容端點——包括公司內部模型。Key 存在本機檔案，永遠不上雲。">OpenAI, Anthropic, Gemini, OpenRouter, or any OpenAI-compatible endpoint — including your company's internal model. Keys stay in a local file, never in the cloud.</p>
+    </div>
+    <div class="card">
+      <div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6z"/><path d="M9 12l2.2 2.2L15.5 10"/></svg></div>
+      <h3 data-en="Honest status, always" data-zh="狀態永遠誠實">Honest status, always</h3>
+      <p data-en="“Verified working” means a real task or test actually succeeded — not just installed, not just signed in. Nothing calls itself connected without proof." data-zh="「已驗證可用」代表真的跑成功過——不是裝了就算、登入就算。沒有證據，不會自稱已連接。">“Verified working” means a real task or test actually succeeded — not just installed, not just signed in. Nothing calls itself connected without proof.</p>
+    </div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <div class="split">
+    <div class="txt">
+      <span class="kicker" data-en="Approval gate" data-zh="核准閘門">Approval gate</span>
+      <h2 data-en="AI proposes. You approve. Then it happens." data-zh="AI 提案，你核准，才會發生。">AI proposes. You approve. Then it happens.</h2>
+      <p class="lead" data-en="Employees draft first. Anything outward — sending email, merging code, posting — waits in your approval queue with the exact draft in front of you." data-zh="員工先寫草稿。任何對外動作——寄信、merge 程式、發文——都先進你的核准佇列，草稿原文攤在你面前。">Employees draft first. Anything outward — sending email, merging code, posting — waits in your approval queue with the exact draft in front of you.</p>
+      <ul class="ticks">
+        <li data-en="<b>Approve the exact text</b> — what you read is what gets sent, unchanged." data-zh="<b>核准你看到的原文</b>——讀到的就是送出的，不會被偷改。"><b>Approve the exact text</b> — what you read is what gets sent, unchanged.</li>
+        <li data-en="<b>Never twice.</b> A failed or ambiguous send is checked, not blindly retried." data-zh="<b>絕不重複送。</b>失敗或不確定的動作會先查證，不會盲目重試。"><b>Never twice.</b> A failed or ambiguous send is checked, not blindly retried.</li>
+        <li data-en="<b>Your key, your call.</b> Only you can approve — not another program on your computer, not a stranger with the address." data-zh="<b>你的鑰匙，你說了算。</b>只有你能核准——不是你電腦上的其他程式，也不是拿到網址的陌生人。"><b>Your key, your call.</b> Only you can approve — not another program on your computer, not a stranger with the address.</li>
+      </ul>
+    </div>
+    <div class="shot"><img src="assets/office-classic.jpg" alt="Classic three-floor Agent Quarter office" loading="lazy" width="1400" height="843"></div>
+  </div>
+</div></section>
+
+<section><div class="wrap">
+  <span class="kicker" data-en="Private by design" data-zh="天生私人">Private by design</span>
+  <h2 data-en="Your office lives on your computer" data-zh="你的辦公室住在你的電腦">Your office lives on your computer</h2>
+  <p class="lead" data-en="Agent Quarter is personal software: one person, their own computer, their own subscriptions. No accounts, no team workspaces, no cloud sync." data-zh="Agent Quarter 是個人軟體：一個人、自己的電腦、自己的訂閱。沒有帳號、沒有團隊空間、沒有雲端同步。">Agent Quarter is personal software: one person, their own computer, their own subscriptions. No accounts, no team workspaces, no cloud sync.</p>
+  <div class="cards">
+    <div class="card"><h3 data-en="Subscriptions stay local" data-zh="訂閱留在本機">Subscriptions stay local</h3>
+      <p data-en="Your Claude / Cursor / Antigravity sign-ins never leave your machine. That's also why there's no cloud version of them — a cloud office could only use API keys." data-zh="你的 Claude / Cursor / Antigravity 登入永遠不離開你的電腦。這也是為什麼它們沒有雲端版——雲端辦公室只能用 API key。">Your Claude / Cursor / Antigravity sign-ins never leave your machine. That's also why there's no cloud version of them — a cloud office could only use API keys.</p></div>
+    <div class="card"><h3 data-en="Your data, your folder" data-zh="你的資料，你的資料夾">Your data, your folder</h3>
+      <p data-en="Company, settings and history live in your user folder, separate from the app. Upgrading replaces the app folder; your company carries over automatically, with a backup taken first." data-zh="公司、設定和歷史存在你的使用者資料夾，跟 app 分開。升級只要換 app 資料夾，公司自動帶過去，升級前還會先備份。">Company, settings and history live in your user folder, separate from the app. Upgrading replaces the app folder; your company carries over automatically, with a backup taken first.</p></div>
+    <div class="card"><h3 data-en="Free &amp; open source" data-zh="免費開源">Free &amp; open source</h3>
+      <p data-en="MIT licensed. Read the code, file issues, or just use it. You pay only for the AI subscriptions or API usage you choose to connect." data-zh="MIT 授權。程式碼公開，歡迎看、歡迎開 issue，或直接用。你付的只有自己選擇連接的 AI 訂閱或 API 用量。">MIT licensed. Read the code, file issues, or just use it. You pay only for the AI subscriptions or API usage you choose to connect.</p></div>
+  </div>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <span class="kicker" data-en="FAQ" data-zh="常見問題">FAQ</span>
+  <h2 data-en="Plain answers" data-zh="白話回答">Plain answers</h2>
+  <div class="faq">
+    <details><summary data-en="Do I need to install Node or anything else?" data-zh="需要先裝 Node 或其他東西嗎？">Do I need to install Node or anything else?</summary>
+      <p data-en="No. The download bundles everything. Unzip, double-click “Agent Quarter”, and your browser opens your office. No terminal, no npm, no Docker." data-zh="不用。下載包裡什麼都有。解壓、點兩下「Agent Quarter」，瀏覽器就打開你的辦公室。不用終端機、不用 npm、不用 Docker。">No. The download bundles everything. Unzip, double-click “Agent Quarter”, and your browser opens your office. No terminal, no npm, no Docker.</p></details>
+    <details><summary data-en="Where does first setup happen?" data-zh="第一次設定在哪裡做？">Where does first setup happen?</summary>
+      <p data-en="On your own computer — that's where your office lives and where your AI subscriptions sign in. The setup wizard takes about a minute. After that, you can pair your phone by scanning a QR code and approve work from anywhere." data-zh="在你自己的電腦——辦公室住在那裡，你的 AI 訂閱也在那裡登入。設定精靈大約一分鐘。之後掃 QR code 連接手機，就能隨時核准工作。">On your own computer — that's where your office lives and where your AI subscriptions sign in. The setup wizard takes about a minute. After that, you can pair your phone by scanning a QR code and approve work from anywhere.</p></details>
+    <details><summary data-en="Which Mac download do I need?" data-zh="Mac 要下載哪一個？">Which Mac download do I need?</summary>
+      <p data-en="Apple Silicon (M1/M2/M3/M4) for most Macs from the last few years; Intel for older ones. Apple menu → About This Mac shows your chip." data-zh="近幾年的 Mac 大多是 Apple Silicon（M1/M2/M3/M4），較舊的是 Intel。左上角蘋果選單 → 關於這台 Mac 有寫。">Apple Silicon (M1/M2/M3/M4) for most Macs from the last few years; Intel for older ones. Apple menu → About This Mac shows your chip.</p></details>
+    <details><summary data-en="Why does Windows / Mac warn me on first open?" data-zh="為什麼第一次開 Windows / Mac 會警告？">Why does Windows / Mac warn me on first open?</summary>
+      <p data-en="The app isn't signed with a paid developer certificate yet, so your computer double-checks with you. Windows: “More info” → “Run anyway”. Mac: right-click the app → “Open” → “Open”. Once only." data-zh="App 還沒買開發者簽名憑證，電腦會跟你再確認一次。Windows：「其他資訊」→「仍要執行」。Mac：右鍵點 app →「打開」→ 再按「打開」。只要一次。">The app isn't signed with a paid developer certificate yet, so your computer double-checks with you. Windows: “More info” → “Run anyway”. Mac: right-click the app → “Open” → “Open”. Once only.</p></details>
+    <details><summary data-en="What does it cost?" data-zh="要花錢嗎？">What does it cost?</summary>
+      <p data-en="Agent Quarter itself is free and open source. Employees think with the AI you connect — your existing subscriptions, or API usage you pay the provider for. Demo mode lets you look around without connecting anything." data-zh="Agent Quarter 本身免費開源。員工用你連接的 AI 思考——你既有的訂閱，或你付給供應商的 API 用量。也可以先用 demo 模式逛逛，什麼都不用連。">Agent Quarter itself is free and open source. Employees think with the AI you connect — your existing subscriptions, or API usage you pay the provider for. Demo mode lets you look around without connecting anything.</p></details>
+    <details><summary data-en="Where does my data live? What about upgrades?" data-zh="我的資料存在哪？升級怎麼辦？">Where does my data live? What about upgrades?</summary>
+      <p data-en="In your user folder, separate from the app folder. To upgrade, download the new version and replace the app folder — your company, settings and history carry over automatically, and a backup is taken before any settings migration." data-zh="在你的使用者資料夾，跟 app 資料夾分開。升級就是下載新版、換掉 app 資料夾——公司、設定、歷史自動帶過去，設定 migration 前還會先備份。">In your user folder, separate from the app folder. To upgrade, download the new version and replace the app folder — your company, settings and history carry over automatically, and a backup is taken before any settings migration.</p></details>
+    <details><summary data-en="Can my team share one office?" data-zh="團隊可以共用一間辦公室嗎？">Can my team share one office?</summary>
+      <p data-en="Not today — Agent Quarter is personal: one person on their own computer with their own subscriptions. That's what keeps your sign-ins and keys private." data-zh="目前不行——Agent Quarter 是個人用的：一個人、自己的電腦、自己的訂閱。這正是你的登入和 key 能保持私人的原因。">Not today — Agent Quarter is personal: one person on their own computer with their own subscriptions. That's what keeps your sign-ins and keys private.</p></details>
+  </div>
+</div></section>
+
+<div class="final wrap">
+  <h2 data-en="Your company is waiting for its boss." data-zh="你的公司在等老闆。">Your company is waiting for its boss.</h2>
+  <p class="lead" style="margin:0 auto 30px" data-en="Download, double-click, and tell the AI what to build first." data-zh="下載、點兩下，告訴 AI 先蓋什麼。">Download, double-click, and tell the AI what to build first.</p>
+  <a class="btn" href="#download" data-en="Download Agent Quarter — free" data-zh="下載 Agent Quarter — 免費">Download Agent Quarter — free</a>
+</div>
+
+<footer><div class="wrap foot-in">
+  <span>Agent Quarter · MIT</span>
+  <a href="https://github.com/limulidae/agent-quarter">GitHub</a>
+  <a href="https://github.com/limulidae/agent-quarter/releases/latest" data-en="Releases" data-zh="版本下載">Releases</a>
+  <a href="https://github.com/limulidae/agent-quarter/issues" data-en="Issues" data-zh="問題回報">Issues</a>
+  <span style="margin-left:auto" data-en="Screenshots show a demo company." data-zh="截圖為示範公司。">Screenshots show a demo company.</span>
+</div></footer>
+
+<script>
+(function(){
+  var lang = localStorage.getItem('aq-lang') || ((navigator.language||'en').toLowerCase().indexOf('zh')===0 ? 'zh' : 'en');
+  var btn = document.getElementById('langBtn');
+  function apply(){
+    document.documentElement.lang = lang==='zh' ? 'zh-Hant' : 'en';
+    document.querySelectorAll('[data-en]').forEach(function(el){
+      var v = el.getAttribute('data-'+lang);
+      if(v) el.innerHTML = v;
+    });
+    btn.textContent = lang==='zh' ? 'English' : '繁體中文';
+    document.title = lang==='zh' ? 'Agent Quarter — 你的 AI 公司辦公室' : 'Agent Quarter — Your AI company office';
+    var note = document.getElementById('heroNote');
+    if(note && detected) note.textContent = detected[lang];
+  }
+  btn.addEventListener('click',function(){
+    lang = lang==='zh' ? 'en' : 'zh';
+    localStorage.setItem('aq-lang',lang);
+    apply();
+  });
+
+  // OS detection -> recommend a package
+  var ua = navigator.userAgent || '';
+  var plat = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
+  var os = null;
+  if(/Win/i.test(plat) || /Windows/i.test(ua)) os='win';
+  else if(/Mac/i.test(plat) || /Macintosh/i.test(ua)) os='mac-arm';
+  else if(/Linux/i.test(plat) || /Linux/i.test(ua)) os='linux';
+  var detected = null;
+  if(os){
+    var card = document.querySelector('.dl-card[data-os="'+os+'"]');
+    if(card) card.classList.add('rec');
+    var names = {win:['Windows','Windows'],'mac-arm':['Mac (Apple Silicon)','Mac（Apple Silicon）'],linux:['Linux','Linux']};
+    detected = {
+      en:'Looks like you are on '+names[os][0]+' — that package is highlighted below. No Node, no terminal.',
+      zh:'看起來你用的是 '+names[os][1]+'，下面幫你標好那一包了。不用裝 Node、不用打指令。'
+    };
+    if(os==='mac-arm'){
+      detected.en += ' Intel Mac? Pick the Intel package instead.';
+      detected.zh += ' 如果是 Intel Mac，請改選 Intel 那包。';
+    }
+  }
+  apply();
+
+  // Resolve latest release assets so links never go stale
+  fetch('https://api.github.com/repos/limulidae/agent-quarter/releases/latest')
+    .then(function(r){ return r.ok ? r.json() : null; })
+    .then(function(rel){
+      if(!rel || !rel.assets) return;
+      var label = document.getElementById('verLabel');
+      if(label && rel.tag_name){
+        label.textContent = lang==='zh' ? ('最新版本 '+rel.tag_name+'。') : ('Latest version '+rel.tag_name+'.');
+      }
+      document.querySelectorAll('.dl-btn').forEach(function(a){
+        var suffix = a.getAttribute('data-asset');
+        var asset = rel.assets.filter(function(x){ return x.name.slice(-suffix.length)===suffix; })[0];
+        if(asset){
+          a.href = asset.browser_download_url;
+          var mb = Math.round(asset.size/1048576*10)/10;
+          a.textContent += ' · ' + mb + ' MB';
+        }
+      });
+    })
+    .catch(function(){ /* fallback hrefs already point at releases/latest */ });
+})();
+</script>
+</body>
+</html>

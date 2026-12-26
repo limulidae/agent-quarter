@@ -13,7 +13,7 @@ workspaces, and no cloud sync. It binds to `127.0.0.1` only — do not
 expose the port to your LAN or the public internet (see
 [SECURITY.md](SECURITY.md)).
 
-[繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[Website](https://limulidae.github.io/agent-quarter/) · [繁體中文](README.zh-TW.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## Get started (no coding needed)
 

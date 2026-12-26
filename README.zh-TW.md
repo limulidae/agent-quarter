@@ -7,7 +7,7 @@ app：你自己用，你的 AI 訂閱和金鑰只留在你的機器上，沒有�
 系統、沒有團隊工作區、沒有雲端同步。它只綁 `127.0.0.1`——不要把
 port 暴露到區網或公開網路（見 [SECURITY.md](SECURITY.md)）。
 
-[English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+[專案首頁](https://limulidae.github.io/agent-quarter/) · [English](README.md) · [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 ## 開始使用（不用寫程式）
 
