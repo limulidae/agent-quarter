@@ -520,6 +520,11 @@ export function SetupWizard({
                       <span className="pill">{statusText(t, info, def)}</span>
                     </label>
                     <p className="hint">{locale === 'zh-TW' ? def.descZh : def.descEn}</p>
+                    {info?.status === 'not-installed' && (
+                      <p className="hint">
+                        <Icon name="alert" size={13} /> {locale === 'zh-TW' ? def.howZh : def.howEn}
+                      </p>
+                    )}
                     {joined && <p className="hint">{t.wizAlreadyAdded}</p>}
                     {on && (def.kind === 'api' || def.id === 'opencode') && (
                       <div className="svc-form">

@@ -10,6 +10,12 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M8 7h2M8 11h2M8 15h2M12 7h0M12 11h0M12 15h0" />
     </>
   ),
+  sparkles: (
+    <>
+      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z" />
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9Z" />
+    </>
+  ),
   clock: (
     <>
       <circle cx="12" cy="12" r="9" />

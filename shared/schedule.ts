@@ -104,6 +104,25 @@ export function isValidCron(expr: string): boolean {
   });
 }
 
+/** All values a cron field can take, via the same matcher the scheduler
+ * uses, so search and firing can never disagree. */
+function fieldValues(field: string, min: number, max: number, isDayOfWeek = false): number[] {
+  const values: number[] = [];
+  for (let v = min; v <= max; v++) {
+    if (cronFieldMatches(field, v, isDayOfWeek, min, isDayOfWeek ? 7 : max)) values.push(v);
+  }
+  return values;
+}
+
+/** Day-level match (month + dom/dow with the standard OR rule). */
+function dayMatches(fields: string[], date: Date): boolean {
+  const [, , dom, month, dow] = fields;
+  if (!cronFieldMatches(month, date.getMonth() + 1, false, 1, 12)) return false;
+  const domMatch = cronFieldMatches(dom, date.getDate(), false, 1, 31);
+  const dowMatch = cronFieldMatches(dow, date.getDay(), true, 0, 7);
+  return !dom.startsWith('*') && !dow.startsWith('*') ? domMatch || dowMatch : domMatch && dowMatch;
+}
+
 const nextRunCache = new Map<string, number | null>();
 
 /** Next time this cron fires after `from` (minute resolution, up to 366 days).
@@ -115,16 +134,26 @@ export function nextRunAt(expr: string, from: Date = new Date()): Date | null {
   const cacheKey = `${expr}|${minuteKey}`;
   const cached = nextRunCache.get(cacheKey);
   if (cached !== undefined) return cached === null ? null : new Date(cached);
-  const next = new Date(from);
-  next.setSeconds(0, 0);
-  next.setMinutes(next.getMinutes() + 1);
+  const fields = expr.trim().split(/\s+/);
+  const minutes = fieldValues(fields[0], 0, 59);
+  const hours = fieldValues(fields[1], 0, 23);
   let found: Date | null = null;
-  for (let i = 0; i < 366 * 24 * 60; i++) {
-    if (cronMatches(expr, next)) {
-      found = new Date(next);
-      break;
+  // Walk days, not minutes: a Feb-29 schedule searched minute by minute
+  // is half a million matcher calls on the render/save path.
+  outer: for (let dayOffset = 0; dayOffset <= 366; dayOffset++) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + dayOffset);
+    if (!dayMatches(fields, day)) continue;
+    for (const hour of hours) {
+      for (const minute of minutes) {
+        const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
+        // > from at minute resolution, and really matches (a DST gap
+        // rolls the constructed time forward to a different wall time).
+        if (candidate.getTime() > from.getTime() && cronMatches(expr, candidate)) {
+          found = candidate;
+          break outer;
+        }
+      }
     }
-    next.setMinutes(next.getMinutes() + 1);
   }
   if (nextRunCache.size > 500) nextRunCache.clear();
   nextRunCache.set(cacheKey, found ? found.getTime() : null);
@@ -143,22 +172,36 @@ export function countOccurrencesBetween(
   to: Date,
 ): { count: number; latest: Date | null; capped: boolean } {
   if (!isValidCron(expr) || to.getTime() <= from.getTime()) return { count: 0, latest: null, capped: false };
-  const probe = new Date(from);
-  probe.setSeconds(0, 0);
-  probe.setMinutes(probe.getMinutes() + 1);
+  const fields = expr.trim().split(/\s+/);
+  const minutes = fieldValues(fields[0], 0, 59);
+  const hours = fieldValues(fields[1], 0, 23);
   let count = 0;
   let latest: Date | null = null;
-  let steps = 0;
-  const maxSteps = 366 * 24 * 60;
-  while (probe.getTime() <= to.getTime() && steps < maxSteps) {
-    if (cronMatches(expr, probe)) {
-      count += 1;
-      latest = new Date(probe);
+  const maxDays = 366;
+  let capped = false;
+  for (let dayOffset = 0; ; dayOffset++) {
+    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + dayOffset);
+    if (day.getTime() > to.getTime()) break;
+    if (dayOffset > maxDays) {
+      capped = true;
+      break;
     }
-    probe.setMinutes(probe.getMinutes() + 1);
-    steps += 1;
+    if (!dayMatches(fields, day)) continue;
+    for (const hour of hours) {
+      for (const minute of minutes) {
+        const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
+        if (
+          candidate.getTime() > from.getTime() &&
+          candidate.getTime() <= to.getTime() &&
+          cronMatches(expr, candidate)
+        ) {
+          count += 1;
+          latest = candidate;
+        }
+      }
+    }
   }
-  return { count, latest, capped: probe.getTime() <= to.getTime() };
+  return { count, latest, capped };
 }
 
 const existenceCache = new Map<string, boolean>();
@@ -171,16 +214,17 @@ export function cronHasNextRun(expr: string, from: Date = new Date()): boolean {
   if (nextRunAt(expr, from) !== null) return true;
   const cached = existenceCache.get(expr);
   if (cached !== undefined) return cached;
-  const probe = new Date(from);
-  probe.setSeconds(0, 0);
-  probe.setMinutes(probe.getMinutes() + 1);
-  let found = false;
-  for (let i = 0; i < 5 * 366 * 24 * 60; i++) {
-    if (cronMatches(expr, probe)) {
-      found = true;
-      break;
+  const fields = expr.trim().split(/\s+/);
+  // No valid hour/minute at all can never fire, whatever the day rule.
+  let found = fieldValues(fields[0], 0, 59).length > 0 && fieldValues(fields[1], 0, 23).length > 0;
+  if (found) {
+    found = false;
+    // ~5 years of DAYS (1830 iterations), not minutes (2.6M matcher
+    // calls, ~26s frozen event loop for "0 0 30 2 *").
+    for (let dayOffset = 0; dayOffset <= 5 * 366 && !found; dayOffset++) {
+      const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + dayOffset);
+      found = dayMatches(fields, day);
     }
-    probe.setMinutes(probe.getMinutes() + 1);
   }
   if (existenceCache.size > 200) existenceCache.clear();
   existenceCache.set(expr, found);

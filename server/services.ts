@@ -532,6 +532,10 @@ async function fetchApiModels(
   try {
     res = await fetchFn(`${baseUrl}/models`, {
       headers,
+      // Never follow redirects: undici strips Authorization cross-origin
+      // but not x-api-key, and a redirected reply would be trusted as
+      // this service's model list.
+      redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
   } catch {

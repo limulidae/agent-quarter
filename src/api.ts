@@ -305,3 +305,23 @@ export async function fetchServices(): Promise<ServicesReport> {
 export async function refreshServiceModels(id: string, force = false): Promise<ServicesReport> {
   return postJson<ServicesReport>('/api/services/refresh-models', { id, force });
 }
+
+export interface ArchitectBrain {
+  id: string;
+  name: string;
+  adapter: string;
+  joined: boolean;
+  usable: boolean;
+  blockedReason: string | null;
+}
+
+export interface ArchitectBrains {
+  demo: boolean;
+  brains: ArchitectBrain[];
+  defaultBrainId: string | null;
+  undo: { request: string; at: string } | null;
+}
+
+export async function fetchArchitectBrains(): Promise<ArchitectBrains> {
+  return requestJson<ArchitectBrains>('/api/architect/brains', { headers: headers() }, 'architect');
+}

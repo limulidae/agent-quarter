@@ -63,6 +63,7 @@ import { groupBrains, useServices } from './servicesLite';
 const SubscriptionsPanel = lazy(() => import('./Services').then((m) => ({ default: m.SubscriptionsPanel })));
 const SetupWizard = lazy(() => import('./Wizard').then((m) => ({ default: m.SetupWizard })));
 const ThemeStudio = lazy(() => import('./Wizard').then((m) => ({ default: m.ThemeStudio })));
+const ArchitectChat = lazy(() => import('./Architect').then((m) => ({ default: m.ArchitectChat })));
 import { SERVICES, filterCatalog, serviceIdFromSentinel, suggestModelAlternatives } from '../shared/services';
 
 type Tab = 'office' | 'org' | 'tasks' | 'routines' | 'approvals' | 'models' | 'settings';
@@ -104,6 +105,7 @@ export default function App() {
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
+  const [archOpen, setArchOpen] = useState(false);
   const [officeReady, setOfficeReady] = useState(false);
   // Prefetch the on-demand chunks once the shell is up, so the first
   // click on AI service / setup / theme opens instantly instead of
@@ -164,6 +166,10 @@ export default function App() {
   }, [locale, t]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setArchOpen(true);
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((open) => !open);
@@ -570,6 +576,9 @@ export default function App() {
               </div>
               <div className="office-tools">
                 <EmployeeSearch state={state} onPick={jumpToEmployee} />
+                <button type="button" className="primary arch-open" onClick={() => setArchOpen(true)}>
+                  <Icon name="sparkles" /> {t.archOpen}
+                </button>
                 <button type="button" className="ghost theme-open" onClick={() => setThemeOpen(true)}>
                   <Icon name="palette" /> {t.themeStudio}
                 </button>
@@ -658,6 +667,33 @@ export default function App() {
             />
           </Suspense>
         )}
+        {!archOpen && (
+          <button
+            type="button"
+            className="arch-fab"
+            onClick={() => setArchOpen(true)}
+            aria-label={t.archOpen}
+          >
+            <Icon name="sparkles" /> <span>{t.archOpen}</span>
+          </button>
+        )}
+        {archOpen && (
+          <Suspense fallback={null}>
+            <ArchitectChat
+              onClose={() => setArchOpen(false)}
+              onChanged={refresh}
+              onOpenServices={() => {
+                setArchOpen(false);
+                setTab('models');
+              }}
+              onManual={(target) => {
+                setArchOpen(false);
+                if (target === 'theme') setThemeOpen(true);
+                else setTab(target);
+              }}
+            />
+          </Suspense>
+        )}
         {tab === 'org' && (
           <main className="panel wide-panel">
             <h2>{t.orgChart}</h2>
@@ -721,6 +757,10 @@ export default function App() {
               setDark(!dark);
               setPaletteOpen(false);
             }}
+            onArchitect={() => {
+              setArchOpen(true);
+              setPaletteOpen(false);
+            }}
             onTheme={() => {
               setThemeOpen(true);
               setPaletteOpen(false);
@@ -747,6 +787,7 @@ function CommandPalette({
   dark,
   onToggleDark,
   onTheme,
+  onArchitect,
   onSwitchLanguage,
 }: {
   state: OfficeState;
@@ -759,6 +800,7 @@ function CommandPalette({
   dark: boolean;
   onToggleDark: () => void;
   onTheme: () => void;
+  onArchitect: () => void;
   onSwitchLanguage: () => void;
 }) {
   const t = useT();
@@ -809,6 +851,7 @@ function CommandPalette({
         [t.newTask.replace(/^[+＋]\s*/, ''), () => onAction('new-task')],
         [t.newRoutine, () => onAction('new-routine')],
         [t.svcAddService.replace(/^[+＋]\s*/, ''), () => onTab('models')],
+        [t.archPalette, onArchitect],
         [t.themeStudio, onTheme],
         [dark ? t.paletteLightMode : t.paletteDarkMode, onToggleDark],
         [t.paletteLanguage, onSwitchLanguage],

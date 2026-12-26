@@ -14,7 +14,7 @@ import {
   SETUP_MODEL_ID,
 } from './config.js';
 import { pruneBackups, Store } from './store.js';
-import { killAllCliChildren } from './adapters.js';
+import { killAllCliChildren, resolveDraftPlan, runBrainPrompt } from './adapters.js';
 import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import { buildTaskHistoryExport, taskHistoryToCsv } from './taskExport.js';
 import {
@@ -48,7 +48,12 @@ import {
   TOGGLE_SPEC,
   parseBody,
 } from './validate.js';
-import { deleteDepartmentCascade, moveEmployeeToDepartment, validateReportingLines } from './org.js';
+import {
+  deleteDepartmentCascade,
+  moveEmployeeToDepartment,
+  pinConfidentialBeforeRelax,
+  validateReportingLines,
+} from './org.js';
 import {
   applyTemplate,
   buildConfigExport,
@@ -76,6 +81,19 @@ import {
   type ConnectInput,
 } from './services.js';
 import { SERVICES, serviceIdFromSentinel, serviceKeySentinel } from '../shared/services.js';
+import {
+  applyPlan,
+  architectSystemPrompt,
+  companyFingerprint,
+  dropPlan,
+  getPlan,
+  parseArchitectReply,
+  readUndo,
+  simulatePlan,
+  storePlan,
+  undoLastPlan,
+  MAX_CHAT_MESSAGE_CHARS,
+} from './architect.js';
 
 /** Employee workspace must sit inside the allowlist — checked when saved,
  *  not first discovered as a failed task at dispatch time. */
@@ -438,10 +456,267 @@ store.onSave = () => {
 app.get('/api/ws', { websocket: true }, (socket, req) => {
   // AQ_TOKEN is enforced by the onRequest hook above (header or ?token=).
   void req;
+  // Bound connection count as the comment above promises: one boss, a
+  // few tabs — 32 is generous, and a looping local client cannot grow
+  // the broadcast set without limit.
+  if (sockets.size >= 32) {
+    socket.close(1013);
+    return;
+  }
   sockets.add(socket);
+  socketAlive.set(socket, true);
+  // The heartbeat marks sockets false and pings; without this pong
+  // handler every healthy connection was terminated ~60s after connect
+  // and the client silently reconnected/resynced forever.
+  socket.on('pong', () => socketAlive.set(socket, true));
   socket.send(JSON.stringify({ type: 'state', state: publicState(store.state, store.archivedTasks()) }));
   socket.on('close', () => sockets.delete(socket));
   socket.on('error', () => sockets.delete(socket));
+});
+
+// ---- AI architect chat -------------------------------------------------
+// The boss talks; the AI proposes a structured plan; nothing changes
+// until the boss approves the preview in chat. Manual editing stays
+// fully available everywhere — this is an additional path, not a
+// replacement. Planning runs with draft-phase tool restrictions.
+const SEED_BRAIN_IDS = new Set([
+  'mock',
+  'claude-sonnet',
+  'claude-opus',
+  'cursor-auto',
+  'antigravity',
+  'gemini-flash',
+  'internal-opencode',
+  'internal-openai',
+]);
+
+function architectBrains() {
+  return store.state.models
+    .filter((model) => model.adapter !== 'mock')
+    .map((model) => {
+      const svc = SERVICES.find((s) => s.modelId === model.id);
+      const joined = svc
+        ? isServiceJoined(config, svc.id)
+        : model.id === SETUP_MODEL_ID
+          ? Boolean(config.setup && config.setup.provider !== 'demo')
+          : !SEED_BRAIN_IDS.has(model.id);
+      const draftPlan = resolveDraftPlan(config, model);
+      return {
+        id: model.id,
+        name: model.name,
+        adapter: model.adapter,
+        joined,
+        usable: joined && draftPlan.kind !== 'blocked',
+        blockedReason: joined && draftPlan.kind === 'blocked' ? draftPlan.error : null,
+      };
+    })
+    .filter((brain) => brain.joined);
+}
+
+function architectBackup(label: string): string {
+  const backupDir = join(config.dataDir, 'backups');
+  mkdirSync(backupDir, { recursive: true, mode: 0o700 });
+  const backupFile = `org-before-${label}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  writeFileSync(join(backupDir, backupFile), JSON.stringify(buildConfigExport(store.state), null, 2), {
+    mode: 0o600,
+  });
+  pruneBackups(backupDir);
+  return backupFile;
+}
+
+app.get('/api/architect/brains', async () => {
+  const brains = architectBrains();
+  const preferred = config.defaultBrainModelId ?? store.state.defaultModelId;
+  const undo = readUndo(config.dataDir);
+  return {
+    demo: isDemoMode(config),
+    brains,
+    defaultBrainId:
+      brains.find((b) => b.id === preferred && b.usable)?.id ?? brains.find((b) => b.usable)?.id ?? null,
+    undo: undo ? { request: undo.request, at: undo.at } : null,
+  };
+});
+
+const architectAttempts: number[] = [];
+app.post('/api/architect/chat', async (req, reply) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const allowed = new Set(['message', 'brainId', 'history', 'pendingPlanId']);
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) return reply.code(400).send({ error: `Unknown field: ${key}` });
+  }
+  const message = body.message;
+  if (typeof message !== 'string' || !message.trim() || message.length > MAX_CHAT_MESSAGE_CHARS) {
+    return reply
+      .code(400)
+      .send({ error: `Write a message first (up to ${MAX_CHAT_MESSAGE_CHARS} characters).` });
+  }
+  const history: { role: 'user' | 'assistant'; content: string }[] = [];
+  if (body.history !== undefined) {
+    if (!Array.isArray(body.history) || body.history.length > 24) {
+      return reply.code(400).send({ error: 'Chat history is too long; start a fresh chat.' });
+    }
+    for (const entry of body.history) {
+      const item = entry as Record<string, unknown>;
+      if (
+        !item ||
+        (item.role !== 'user' && item.role !== 'assistant') ||
+        typeof item.content !== 'string' ||
+        item.content.length > 4000
+      ) {
+        return reply.code(400).send({ error: 'Chat history is not readable; start a fresh chat.' });
+      }
+      history.push({ role: item.role, content: item.content });
+    }
+  }
+  if (isDemoMode(config)) {
+    return { demo: true, reply: null, plan: null };
+  }
+  const brains = architectBrains().filter((b) => b.usable);
+  if (brains.length === 0) return { demo: false, noBrain: true, reply: null, plan: null };
+  const brainId =
+    typeof body.brainId === 'string' && brains.some((b) => b.id === body.brainId)
+      ? body.brainId
+      : (brains.find((b) => b.id === (config.defaultBrainModelId ?? store.state.defaultModelId))?.id ??
+        brains[0].id);
+  const model = store.state.models.find((m) => m.id === brainId);
+  if (!model) return reply.code(400).send({ error: 'That AI brain does not exist.' });
+
+  const now = Date.now();
+  while (architectAttempts.length && now - architectAttempts[0] > 60_000) architectAttempts.shift();
+  if (architectAttempts.length >= 10) {
+    return reply
+      .code(429)
+      .send({ error: 'That is a lot of planning calls in one minute. Wait a moment, then ask again.' });
+  }
+  architectAttempts.push(now);
+
+  const pending = typeof body.pendingPlanId === 'string' ? getPlan(body.pendingPlanId) : undefined;
+  const conversation = history
+    .slice(-12)
+    .map((h) => `${h.role === 'user' ? 'Boss' : 'Architect'}: ${h.content}`)
+    .join('\n');
+  const prompt = [
+    architectSystemPrompt(store.state),
+    pending
+      ? `\nPending plan awaiting approval (revise this whole plan if the boss asks for a change):\n${JSON.stringify({ ops: pending.ops })}`
+      : '',
+    conversation ? `\nConversation so far:\n${conversation}` : '',
+    `\nBoss: ${message.trim()}`,
+  ].join('\n');
+
+  const cwd = join(config.dataDir, 'workspaces', 'architect');
+  mkdirSync(cwd, { recursive: true });
+  const result = await runBrainPrompt(config, model, prompt, cwd);
+  if (!result.ok) {
+    return reply.code(502).send({
+      error: `The planning brain could not answer: ${result.error ?? 'unknown error'} Nothing was changed.`,
+    });
+  }
+  const parsed = parseArchitectReply(result.output);
+  if ('error' in parsed) return reply.code(502).send({ error: parsed.error });
+  if (parsed.ops.length === 0) {
+    return {
+      demo: false,
+      reply: parsed.reply || 'Okay.',
+      plan: null,
+      brainId,
+      brainName: model.name,
+    };
+  }
+  const simulated = simulatePlan(store.state, parsed.ops);
+  if ('error' in simulated) {
+    return {
+      demo: false,
+      reply: parsed.reply,
+      plan: null,
+      planError: simulated.error,
+      brainId,
+      brainName: model.name,
+    };
+  }
+  const plan = {
+    id: newId('plan'),
+    request: message.trim(),
+    brainId,
+    brainName: model.name,
+    ops: simulated.ops,
+    preview: simulated.result.preview,
+    fingerprint: companyFingerprint(store.state),
+    createdAt: new Date().toISOString(),
+  };
+  storePlan(plan);
+  return {
+    demo: false,
+    reply: parsed.reply,
+    brainId,
+    brainName: model.name,
+    plan: { id: plan.id, preview: plan.preview, createdAt: plan.createdAt },
+  };
+});
+
+app.post('/api/architect/apply', async (req, reply) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  for (const key of Object.keys(body)) {
+    if (key !== 'planId' && key !== 'selected') {
+      return reply.code(400).send({ error: `Unknown field: ${key}` });
+    }
+  }
+  if (typeof body.planId !== 'string') return reply.code(400).send({ error: 'planId is required.' });
+  let selected: number[] | undefined;
+  if (body.selected !== undefined) {
+    if (
+      !Array.isArray(body.selected) ||
+      body.selected.length > 40 ||
+      body.selected.some((v) => typeof v !== 'number' || !Number.isInteger(v) || v < 0)
+    ) {
+      return reply.code(400).send({ error: 'selected must be a list of change numbers.' });
+    }
+    selected = [...new Set(body.selected as number[])];
+  }
+  const plan = getPlan(body.planId);
+  if (!plan) {
+    return reply.code(404).send({
+      error: 'That preview is no longer available (the app may have restarted). Ask again for a fresh plan.',
+    });
+  }
+  const result = applyPlan(store, config.dataDir, plan, selected, architectBackup, (sim) => {
+    const notes: string[] = [];
+    for (const taskId of sim.cancels) {
+      try {
+        cancelTask(store, taskId);
+        notes.push('cancelled');
+      } catch (err) {
+        notes.push(`cancel failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    for (const dispatch of sim.dispatches) {
+      try {
+        createTask(store, config, { ...dispatch, source: 'manual' });
+        notes.push('dispatched');
+      } catch (err) {
+        notes.push(`dispatch failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    if (notes.length) store.save();
+    return notes;
+  });
+  if ('error' in result)
+    return reply.code(result.stale ? 409 : 400).send({ error: result.error, stale: result.stale });
+  return result;
+});
+
+app.post('/api/architect/reject', async (req) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  if (typeof body.planId === 'string') dropPlan(body.planId);
+  return { ok: true };
+});
+
+app.post('/api/architect/undo', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, EMPTY_ACTION_SPEC, { what: 'undoing an AI change' });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const result = undoLastPlan(store, config.dataDir, architectBackup);
+  if ('error' in result) return reply.code(400).send({ error: result.error });
+  return result;
 });
 
 app.patch('/api/theme', async (req, reply) => {
@@ -829,6 +1104,11 @@ app.patch('/api/departments/:id', async (req, reply) => {
   const parsed = parseBody(req.body, DEPARTMENT_SPEC, { partial: true, what: 'a department' });
   if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   const body = parsed.value as Partial<Department>;
+  // Relaxing the confidential rule applies to new work only: pin the
+  // internal-only stamp on tasks already in flight before flipping it.
+  if (department.confidentialOnlyInternal && body.confidentialOnlyInternal === false) {
+    pinConfidentialBeforeRelax(store.state, department, (a, d) => store.audit(a, d));
+  }
   for (const key of [
     'name',
     'floor',
@@ -841,7 +1121,9 @@ app.patch('/api/departments/:id', async (req, reply) => {
   }
   // Employees follow their department to the new floor automatically (floor lives on the department).
   for (const task of store.state.tasks) {
-    if (task.departmentId === department.id) task.updatedAt = new Date().toISOString();
+    if (task.departmentId === department.id && isActiveTask(task)) {
+      task.updatedAt = new Date().toISOString();
+    }
   }
   store.audit('department.updated', `${department.name} (${department.floor}F) settings updated`);
   store.save();
@@ -1478,6 +1760,15 @@ if (existsSync(distDir)) {
   });
   app.setNotFoundHandler(async (req, reply) => {
     if (isApiPath(req.url)) return reply.code(404).send({ error: 'not found' });
+    // A missing file (above all a lazy JS chunk from the previous build,
+    // requested by a tab opened before an update) must 404 as itself.
+    // Answering with index.html made the browser report a MIME error
+    // and left a blank page; a real 404 lets the preload-error handler
+    // in main.tsx reload into the new build.
+    const path = decodedPathname(req.url) ?? '';
+    if (path.startsWith('/assets/') || /\.[a-z0-9]+$/i.test(path)) {
+      return reply.code(404).send({ error: 'not found' });
+    }
     return reply.sendFile('index.html');
   });
 }

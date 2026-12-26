@@ -3839,3 +3839,309 @@ html[data-theme='dark'] .org-viewport::after {
     max-width: 62%;
   }
 }
+
+/* AI architect chat */
+.arch-fab {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 90;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 13px 20px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--grad-accent);
+  color: #fff;
+  font-weight: 800;
+  font-size: 15px;
+  box-shadow: 0 18px 40px -14px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.arch-fab:hover {
+  transform: translateY(-2px);
+}
+.arch-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 130;
+  background: rgba(20, 32, 18, 0.45);
+  backdrop-filter: blur(8px);
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.arch-card {
+  width: min(760px, 100%);
+  height: min(860px, calc(100dvh - 36px));
+  display: flex;
+  flex-direction: column;
+  background: var(--glass);
+  backdrop-filter: blur(22px) saturate(1.5);
+  border: 1px solid var(--glass-line);
+  border-radius: 24px;
+  box-shadow: 0 40px 90px -30px rgba(0, 0, 0, 0.55);
+  padding: 20px;
+  box-sizing: border-box;
+}
+.arch-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+}
+.arch-head > div {
+  min-width: 0;
+  flex: 1;
+}
+.arch-head > button {
+  flex: none;
+}
+.arch-head h2 {
+  margin: 0;
+  font-size: 24px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.arch-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  max-width: 560px;
+}
+.arch-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.arch-toolbar label {
+  display: grid;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  font-weight: 700;
+}
+.arch-messages {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 6px 2px;
+  min-height: 0;
+}
+.arch-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 92%;
+}
+.arch-msg.user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.arch-msg.assistant {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.arch-bubble {
+  padding: 11px 15px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  word-break: break-word;
+  line-height: 1.5;
+}
+.arch-msg.user .arch-bubble {
+  background: var(--grad-accent);
+  color: #fff;
+  border-color: transparent;
+}
+.arch-msg.error .arch-bubble {
+  border-color: #c0392b;
+}
+.arch-thinking {
+  color: var(--muted);
+}
+.arch-plan {
+  margin-top: 8px;
+  width: min(640px, 100%);
+  border: 1px solid var(--glass-line);
+  border-radius: 18px;
+  background: var(--card);
+  padding: 14px 16px;
+  box-sizing: border-box;
+}
+.arch-plan.applied {
+  opacity: 0.75;
+}
+.arch-plan.rejected,
+.arch-plan.superseded {
+  opacity: 0.55;
+}
+.arch-plan h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.arch-group h4 {
+  margin: 12px 0 6px;
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.arch-op {
+  display: flex;
+  gap: 10px;
+  align-items: start;
+  padding: 7px 8px;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.arch-op:hover {
+  background: var(--glass);
+}
+.arch-op input {
+  margin-top: 3px;
+  width: 17px;
+  height: 17px;
+  flex: none;
+}
+.arch-warning {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(192, 57, 43, 0.14);
+  color: #c0392b;
+  font-size: 12px;
+  font-weight: 700;
+}
+html[data-theme='dark'] .arch-warning {
+  color: #ff9d8a;
+}
+.arch-consequence {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 2px;
+}
+.arch-plan-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+}
+.arch-manual {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.arch-services-btn {
+  align-self: flex-start;
+}
+.arch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0;
+}
+.arch-input-row {
+  display: flex;
+  gap: 10px;
+  align-items: end;
+}
+.arch-input-row textarea {
+  flex: 1;
+  resize: none;
+  border-radius: 16px;
+  padding: 12px 14px;
+  font: inherit;
+  min-height: 48px;
+  box-sizing: border-box;
+}
+@media (max-width: 760px) {
+  .arch-overlay {
+    padding: 0;
+    place-items: stretch;
+  }
+  .arch-card {
+    width: 100%;
+    height: 100dvh;
+    border-radius: 0;
+    padding: 14px;
+  }
+  .arch-msg {
+    max-width: 100%;
+  }
+  .arch-fab {
+    bottom: 84px;
+    right: 14px;
+    padding: 12px 16px;
+  }
+  .arch-fab span {
+    display: none;
+  }
+  .arch-chips {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+  .arch-chips .chip {
+    flex: none;
+  }
+}
+
+.arch-prompt {
+  display: block;
+  margin-top: 6px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: var(--glass);
+  border: 1px solid var(--line);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+}
+.arch-prompt-label {
+  display: block;
+  font-weight: 700;
+  color: var(--muted);
+  font-size: 12px;
+  margin-bottom: 4px;
+}
+.arch-flags {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.arch-flags .arch-warning {
+  margin-left: 0;
+}
+.arch-card,
+.arch-messages,
+.arch-msg,
+.arch-chips,
+.arch-input-row {
+  min-width: 0;
+  max-width: 100%;
+}
+.arch-input-row textarea {
+  min-width: 0;
+}
+.arch-bubble {
+  max-width: 100%;
+  box-sizing: border-box;
+}

@@ -49,7 +49,9 @@ export function parseBody(
   if (!isRecord(body)) return { error: `${options.what} must be a JSON object.` };
   const out: ParsedBody = {};
   for (const [key, raw] of Object.entries(body)) {
-    const field = spec[key];
+    // Object.hasOwn: spec['__proto__']/'constructor' would otherwise
+    // resolve through the prototype chain and pass as known fields.
+    const field = Object.hasOwn(spec, key) ? spec[key] : undefined;
     if (!field) return { error: `Unknown field for ${options.what}: ${key}` };
     if (raw === undefined) continue;
     switch (field.kind) {

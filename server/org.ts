@@ -52,12 +52,15 @@ export function moveEmployeeToDepartment(
   const now = new Date().toISOString();
   for (const task of state.tasks) {
     if (task.employeeId !== employee.id) continue;
-    if (
-      task.status !== 'queued' &&
-      task.status !== 'awaiting_approval' &&
-      task.status !== 'needs_verification'
-    )
-      continue;
+    // A running DRAFT has not acted yet: its execute phase re-resolves
+    // routing after approval, so it must follow the employee too, or
+    // moving into a confidential department still executes outside.
+    const follows =
+      task.status === 'queued' ||
+      task.status === 'awaiting_approval' ||
+      task.status === 'needs_verification' ||
+      (task.status === 'running' && task.phase === 'draft');
+    if (!follows) continue;
     task.departmentId = newDepartment.id;
     if (oldDepartment.confidentialOnlyInternal) task.confidential = true;
     task.updatedAt = now;
@@ -237,4 +240,40 @@ export function deleteDepartmentCascade(
       (disabledRoutines.length ? `; disabled ${disabledRoutines.length} routine(s)` : ''),
   );
   return { summary };
+}
+
+/**
+ * Turning a department's confidential (internal-only) rule OFF must not
+ * strip protection from work already in flight: those tasks were created
+ * under the rule (usually with task.confidential=false, relying on the
+ * department flag), and routing re-reads the flag at dispatch/execute
+ * time. Pin `confidential` on every active task first — same stamp as
+ * leaving or deleting a confidential department — so only NEW tasks get
+ * the relaxed policy. Returns how many tasks were pinned.
+ */
+export function pinConfidentialBeforeRelax(
+  state: OfficeState,
+  department: { id: string; name: string },
+  audit: (action: string, detail: string) => void,
+): number {
+  const now = new Date().toISOString();
+  let pinned = 0;
+  for (const task of state.tasks) {
+    if (task.departmentId !== department.id || task.confidential) continue;
+    if (
+      task.status !== 'queued' &&
+      task.status !== 'running' &&
+      task.status !== 'awaiting_approval' &&
+      task.status !== 'needs_verification'
+    )
+      continue;
+    task.confidential = true;
+    task.updatedAt = now;
+    pinned += 1;
+    audit(
+      'task.kept_confidential',
+      `"${task.title}" stays internal-only: ${department.name} stopped being a confidential department, but this task started under that rule`,
+    );
+  }
+  return pinned;
 }

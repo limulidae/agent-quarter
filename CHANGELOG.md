@@ -6,6 +6,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **AI architect chat** ("Ask AI to redesign", Cmd/Ctrl+J, floating button):
+  run the company by talking. The chosen brain proposes a structured plan
+  (departments, employees, reporting lines, brains/models, routines, theme,
+  company name, task dispatch/cancel), the preview diff renders in chat with
+  per-change toggles and cascade consequences named, and nothing applies
+  until the boss approves. Apply is transactional with a safety backup,
+  audit entry, stale-plan refusal, and one-tap undo of the last plan.
+  Plans are validated field-by-field server-side: no internal/confidential
+  trust marks, keys, endpoints, service connect/disconnect, or approvals can
+  be expressed; routine safety flags can be raised, never lowered. Planning
+  runs with draft-phase tool restrictions; demo mode honestly refuses to
+  plan. All manual editing pages remain fully functional, with
+  "edit manually instead" links from the preview.
+
 ### Security
 
 - **The approval gate now holds against local programs, not just web

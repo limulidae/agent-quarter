@@ -193,6 +193,27 @@ still works for ordinary tasks.
 - **One task per employee**: dispatches to the same employee (manual, routine, or approval execute phase) queue FIFO with visible `queued` status instead of running concurrently in one workspace. Different employees run in parallel.
 - **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
 
+## Run the company by chatting (AI architect)
+
+Tap **Ask AI to redesign** (or press Cmd/Ctrl+J) and just say what you want:
+
+- "Build a news department: a lead on Claude, two reporters on Cursor, weekday 9am news patrol"
+- "Make the office night-neon and put my name on the roof sign"
+- "Move Kevin to Engineering and switch his brain to Cursor"
+- "Who is in Engineering right now?"
+
+The AI proposes a structured plan and shows a preview diff in the chat — new
+departments, hires, reporting lines, brains/models, routines, office design,
+even dispatching or cancelling tasks. Nothing changes until you approve;
+you can untick individual changes, keep chatting to revise the plan, and undo
+the last applied plan. A backup is saved before every apply. The AI can never
+connect services, touch API keys, mark anything internal/confidential-trusted,
+or approve outward drafts — those stay manual, and every manual editing page
+still works exactly as before for anything the AI cannot express. Demo mode
+cannot make real plans; connect a real AI service first. Planning uses one
+call to the brain you pick, with the same tool restrictions as an outward
+draft, so the architect can only propose.
+
 ## Design your office
 
 Click **🎨 Design my office** on the Office tab to open the scenery studio:

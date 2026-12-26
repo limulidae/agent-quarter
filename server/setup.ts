@@ -451,6 +451,9 @@ export async function testSetupConnection(
   try {
     res = await fetchFn(`${setup.baseUrl}/chat/completions`, {
       method: 'POST',
+      // Never follow redirects: the key must only ever go to the
+      // address the user typed, and only that server may prove itself.
+      redirect: 'error',
       headers,
       body: JSON.stringify({
         model: setup.model,

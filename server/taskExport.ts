@@ -118,6 +118,9 @@ const CSV_COLUMNS: (keyof ExportedTask)[] = [
   'createdAt',
   'updatedAt',
   'archived',
+  // Mock output must stay labeled mock in Excel too, not only JSON.
+  'draftIsMock',
+  'resultIsMock',
   'prompt',
   'draft',
   'result',
@@ -132,8 +135,14 @@ const CSV_COLUMNS: (keyof ExportedTask)[] = [
  */
 function csvCell(value: string | boolean | null | undefined): string {
   let text = value === null || value === undefined ? '' : String(value);
-  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
-  return /[",\n\r]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+  // Spreadsheets trim leading spaces/control chars before deciding a
+  // cell is a formula, so " =2+2" and "\uFEFF=2+2" must be neutralized
+  // too, not only a formula in the very first character.
+  // eslint-disable-next-line no-control-regex
+  if (/^[\s\u000B\uFEFF]*[=+\-@]/.test(text) || /^[\t\r]/.test(text)) text = `'${text}`;
+  // Quote semicolons as well: in ;-separator locales an unquoted cell
+  // would split and the tail could land as a live formula cell.
+  return /[",\n\r;]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
 }
 
 export function taskHistoryToCsv(history: TaskHistoryExport): string {

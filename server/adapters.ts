@@ -86,7 +86,11 @@ export function killProcessTree(child: ChildProcess): void {
   }, 3000).unref();
 }
 
-const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL)/i;
+const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|_DSN$|DATABASE_URL|REDIS_URL)/i;
+// Variables that silently re-point a named service at another host
+// (prompt + subscription auth go there while the UI still says the
+// service's name), or hand the child a live credential agent.
+const REDIRECT_ENV_NAME = /^(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OPENAI_API_BASE|GH_HOST|SSH_AUTH_SOCK)$/;
 const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/;
 
 /**
@@ -106,7 +110,13 @@ const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/;
 export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (key.startsWith('AQ_') || SECRET_ENV_NAME.test(key) || LOADER_ENV_NAME.test(key)) continue;
+    if (
+      key.startsWith('AQ_') ||
+      SECRET_ENV_NAME.test(key) ||
+      LOADER_ENV_NAME.test(key) ||
+      REDIRECT_ENV_NAME.test(key)
+    )
+      continue;
     env[key] = value;
   }
   for (const [key, value] of Object.entries(templateEnv ?? {})) {
@@ -302,6 +312,10 @@ async function runOpenAiCompatible(
   try {
     const res = await fetch(`${endpoint.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
+      // Never follow redirects: a 307 would re-send the full prompt
+      // (possibly confidential, or an approved draft) to another origin
+      // and its reply would be trusted as the completion.
+      redirect: 'error',
       headers,
       body: JSON.stringify({
         model: modelName,
@@ -476,6 +490,31 @@ function claudeDraftArgs(readOnlyTools: string[]): string[] {
     'Read(~/.ssh/**)',
     'Read(~/.aws/**)',
     'Read(~/.gnupg/**)',
+    // Permission rules are tool-scoped: denying Read alone left Grep
+    // free to search the same files and copy secrets into the draft,
+    // and Glob free to enumerate where credentials live. Mirror the
+    // denylist for both. (Path-specifier syntax per Claude Code
+    // permission rules; not live-verified against a real CLI here.)
+    'Grep(**/.env)',
+    'Grep(**/config.local.json)',
+    'Grep(**/.session-token)',
+    'Grep(~/.ssh/**)',
+    'Grep(~/.aws/**)',
+    'Grep(~/.gnupg/**)',
+    'Glob(**/.env)',
+    'Glob(**/config.local.json)',
+    'Glob(**/.session-token)',
+    'Glob(~/.ssh/**)',
+    'Glob(~/.aws/**)',
+    'Glob(~/.gnupg/**)',
+    // The gh allowlist pins the subcommand, not the flags: --repo/-R
+    // would read another repository into the draft, --web opens a
+    // browser (an outward local action) during the draft phase.
+    'Bash(gh * --repo *)',
+    'Bash(gh * --repo=*)',
+    'Bash(gh * -R *)',
+    'Bash(gh * --web*)',
+    'Bash(gh * --hostname *)',
     '--strict-mcp-config',
     // Empty value is deliberate: load no settings sources at all, so user /
     // project / local allow rules, hooks, and plugins cannot widen the
@@ -586,4 +625,28 @@ export async function runAdapter(
     };
   }
   return runCli(template, { prompt, model: model.model, cwd, employee: employee.name });
+}
+
+/**
+ * One planning call for the AI architect: same tool restrictions as an
+ * outward draft, because the architect must only propose — a brain with
+ * unrestricted tools could edit files or act before the boss approves
+ * the preview. Mock never plans (demo honesty is handled by the caller).
+ */
+export async function runBrainPrompt(
+  config: AppConfig,
+  model: ModelConfig,
+  prompt: string,
+  cwd: string,
+): Promise<RunResult> {
+  if (model.adapter === 'mock') {
+    return { ok: false, output: '', error: 'Demo mode cannot make a real plan.' };
+  }
+  if (model.adapter === 'openai-compatible') return runOpenAiCompatible(config, model, prompt);
+  const plan = resolveDraftPlan(config, model);
+  if (plan.kind === 'blocked') return { ok: false, output: '', error: plan.error };
+  if (plan.kind === 'template') {
+    return runCli(plan.template, { prompt, model: model.model, cwd, employee: 'AI architect' });
+  }
+  return { ok: false, output: '', error: `Adapter ${model.adapter} cannot plan safely.` };
 }
