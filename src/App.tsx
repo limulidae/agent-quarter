@@ -366,30 +366,45 @@ export default function App() {
   };
 
   if (!state && auth === 'gate') {
+    localStorage.removeItem('aq-known-authed');
     return <SignInGate t={t} locale={locale} onLocaleChange={switchLocale} />;
   }
 
   if (!state) {
+    // First paint should resemble what replaces it: a returning
+    // signed-in browser gets the office skeleton, a fresh one gets a
+    // centered card like the pairing gate it is about to see.
+    const knownAuthed = localStorage.getItem('aq-known-authed') === '1';
     return (
       <div className="loading" role="status" aria-label={t.loading}>
-        <div className="skeleton-shell" aria-hidden="true">
-          <div className="skeleton-bar wide" />
-          <div className="skeleton-row">
-            <div className="skeleton-card" />
-            <div className="skeleton-card" />
-            <div className="skeleton-card" />
-            <div className="skeleton-card" />
+        {knownAuthed ? (
+          <div className="skeleton-shell" aria-hidden="true">
+            <div className="skeleton-bar wide" />
+            <div className="skeleton-row">
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+              <div className="skeleton-card" />
+            </div>
+            <div className="skeleton-stage">
+              <span className="skeleton-building" />
+            </div>
           </div>
-          <div className="skeleton-stage">
-            <span className="skeleton-building" />
+        ) : (
+          <div className="skeleton-gate" aria-hidden="true">
+            <span className="skeleton-gate-mark" />
+            <span className="skeleton-gate-line wide" />
+            <span className="skeleton-gate-line" />
+            <span className="skeleton-gate-btn" />
           </div>
-        </div>
+        )}
         <p className="loading-text">{t.loading}</p>
         {error && <p className="error">{error}</p>}
       </div>
     );
   }
 
+  if (localStorage.getItem('aq-known-authed') !== '1') localStorage.setItem('aq-known-authed', '1');
   const deptOf = (e: Employee) => state.departments.find((d) => d.id === e.departmentId);
   const modelName = (id: string | null) => state.models.find((m) => m.id === id)?.name ?? id ?? '—';
   const jumpToEmployee = (employee: Employee) => {
@@ -726,6 +741,7 @@ export default function App() {
                   selectedId={selectedId}
                   onSelect={setSelectedId}
                   walk={walk}
+                  dark={dark}
                   locale={locale}
                   floors={floors}
                   onWalkFloor={setFloor}
@@ -1595,6 +1611,17 @@ function OrgChart({
   const [query, setQuery] = useState('');
   const [transform, setTransform] = useState({ x: 0, y: 0, scale: 1 });
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  // Viewport width as state (not a ref read during render) so the
+  // overflow pan cue re-renders when the window resizes.
+  const [viewportWidth, setViewportWidth] = useState(0);
+  useEffect(() => {
+    const vp = viewportRef.current;
+    if (!vp) return;
+    const observer = new ResizeObserver(() => setViewportWidth(vp.clientWidth));
+    observer.observe(vp);
+    setViewportWidth(vp.clientWidth);
+    return () => observer.disconnect();
+  }, []);
   const dragRef = useRef<{
     startX: number;
     startY: number;
@@ -2041,6 +2068,25 @@ function OrgChart({
             );
           })}
         </div>
+        {(() => {
+          // Readable-first framing can leave cards off both edges; say
+          // so in the canvas instead of looking clipped/broken.
+          const vpW = viewportWidth;
+          const overflowLeft = transform.x < -8;
+          const overflowRight = vpW > 0 && transform.x + width * transform.scale > vpW + 8;
+          if (!overflowLeft && !overflowRight) return null;
+          return (
+            <>
+              {overflowLeft && <span className="org-edge-fade left" aria-hidden="true" />}
+              {overflowRight && <span className="org-edge-fade right" aria-hidden="true" />}
+              <span className="org-pan-chip" aria-hidden="true">
+                {overflowLeft ? '‹ ' : ''}
+                {t.orgPanHint}
+                {overflowRight ? ' ›' : ''}
+              </span>
+            </>
+          );
+        })()}
       </div>
     </div>
   );
@@ -2413,18 +2459,28 @@ function TasksPanel({
           ))}
         </select>
         <button
+          className="download-btn"
           onClick={() => void downloadHistory('csv')}
           disabled={downloading !== null || (state.history?.tasksTotal ?? state.tasks.length) === 0}
-          title={t.downloadHistoryHint}
+          title={
+            (state.history?.tasksTotal ?? state.tasks.length) === 0
+              ? t.downloadHistoryEmpty
+              : t.downloadHistoryHint
+          }
         >
-          {t.downloadHistoryCsv}
+          <Icon name="clipboard" /> {t.downloadHistoryCsv}
         </button>
         <button
+          className="download-btn"
           onClick={() => void downloadHistory('json')}
           disabled={downloading !== null || (state.history?.tasksTotal ?? state.tasks.length) === 0}
-          title={t.downloadHistoryHint}
+          title={
+            (state.history?.tasksTotal ?? state.tasks.length) === 0
+              ? t.downloadHistoryEmpty
+              : t.downloadHistoryHint
+          }
         >
-          {t.downloadHistoryJson}
+          <Icon name="clipboard" /> {t.downloadHistoryJson}
         </button>
         <button className="primary" onClick={() => setComposing(true)}>
           {t.newTask}
@@ -3363,8 +3419,9 @@ function ApprovalsPanel({
       </article>
     );
   };
+  const approvalsEmpty = pending.length === 0 && needsCheck.length === 0;
   return (
-    <main className="panel wide-panel">
+    <main className={`panel wide-panel${approvalsEmpty ? ' approvals-empty' : ''}`}>
       <div className="panel-head">
         <div>
           <h2>{t.approvalQueue}</h2>
@@ -3376,7 +3433,7 @@ function ApprovalsPanel({
           )}
         </div>
       </div>
-      {pending.length === 0 && needsCheck.length === 0 ? (
+      {approvalsEmpty ? (
         <EmptyState icon="party" title={t.approvalsEmptyTitle} body={t.approvalsEmptyBody} />
       ) : (
         <>

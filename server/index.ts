@@ -310,6 +310,11 @@ function isMasterOnlyRoute(method: string, pathname: string, deviceId: string): 
       pathname === '/api/services/test')
   )
     return true;
+  // Brains carry endpoint + apiKeyEnv: a paired device that could add
+  // or repoint one could route a stored API key to a server it chose.
+  // Creating/editing/deleting brains is master-only, like connecting a
+  // service; assigning an existing brain to an employee stays everyday.
+  if (pathname === '/api/models' || pathname.startsWith('/api/models/')) return true;
   return false;
 }
 const DEVICE_SCOPE_ERROR =

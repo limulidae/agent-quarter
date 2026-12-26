@@ -33,6 +33,10 @@ interface Props {
   floors?: number[];
   onWalkFloor?: (floor: number) => void;
   onExitWalk?: () => void;
+  /** App chrome is in dark mode: a day-lit office reads as noon
+   *  against it, so the scene renders its night mood instead. An
+   *  explicitly chosen sunset/night theme is left as designed. */
+  dark?: boolean;
 }
 
 const STATUS_COLOR: Record<Employee['status'], string> = {
@@ -2070,6 +2074,7 @@ export default function Office3D({
   floors = [],
   onWalkFloor,
   onExitWalk,
+  dark = false,
 }: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef(onSelect);
@@ -2656,7 +2661,8 @@ export default function Office3D({
   useEffect(() => {
     const refs = sceneRef.current;
     if (!refs) return;
-    THEME = themeFromState(state.theme);
+    const designed = themeFromState(state.theme);
+    THEME = dark && designed.lighting === 'day' ? { ...designed, lighting: 'night' } : designed;
     const mood = LIGHTING[THEME.lighting];
     refs.hemi.intensity = mood.hemi;
     refs.sun.intensity = mood.sun;
@@ -2718,7 +2724,10 @@ export default function Office3D({
     // Skip the rebuild when nothing the office can show has changed
     // (audit entries, finished-task text, routine edits…). Lighting
     // and framing above already ran; the built world is still exact.
-    const signature = officeWorldSignature(state, floor, selectedId, locale);
+    // Effective lighting (dark chrome turns a day theme to night) is
+    // baked into window textures and lamp glows at build time, so it
+    // belongs in the signature or toggling dark leaves day windows.
+    const signature = `${officeWorldSignature(state, floor, selectedId, locale)}|${THEME.lighting}`;
     if (refs.builtSignature === signature) return;
     refs.builtSignature = signature;
     const { world } = refs;
@@ -3830,7 +3839,7 @@ export default function Office3D({
     refs.clouds = clouds;
     applyLabelMode(world, refs.walk.active);
     refs.requestRender();
-  }, [state, floor, selectedId, locale]);
+  }, [state, floor, selectedId, locale, dark]);
 
   const nearEmployee = nearId ? state.employees.find((e) => e.id === nearId) : undefined;
   const joystick = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -3861,7 +3870,9 @@ export default function Office3D({
       aria-label="3D office"
       style={{
         background:
-          themeFromState(state.theme).lighting === 'night'
+          (dark && themeFromState(state.theme).lighting === 'day'
+            ? 'night'
+            : themeFromState(state.theme).lighting) === 'night'
             ? 'linear-gradient(180deg, #101736 0%, #1d2440 45%, #2a3560 75%, #3a4470 100%)'
             : themeFromState(state.theme).lighting === 'sunset'
               ? 'linear-gradient(180deg, #7a6bb5 0%, #e88ca0 40%, #ffb37a 72%, #ffd9a0 100%)'

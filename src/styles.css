@@ -5038,3 +5038,164 @@ html[data-theme='dark'] {
   mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent);
   -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 30px), transparent);
 }
+
+/* ---- Round 25 screenshot pass ---- */
+/* Dark chrome + day-lit office read as noon in a dark room. The scene
+   itself switches to its night mood (Office3D dark prop); the stage
+   behind the transparent canvas matches that sky instead of pale day. */
+html[data-theme='dark'] .office3d {
+  background: linear-gradient(180deg, #141b33 0%, #1d2440 55%, #2a2f47 100%);
+  border-color: rgba(180, 200, 160, 0.18);
+}
+/* The architect FAB floats over page content on every non-office tab;
+   give the page clearance so the last card/line can scroll clear of
+   it instead of hiding underneath at the end of the scroll. */
+.app {
+  padding-bottom: 104px;
+}
+@media (max-width: 760px) {
+  /* Empty-state copy ran under the round FAB ("...and watch" hidden).
+     Keep the text column clear of the FAB's corner. */
+  .empty-state {
+    padding-inline: 30px;
+  }
+  .empty-state p {
+    max-width: 30ch;
+    margin-inline: auto;
+  }
+}
+/* Approvals with nothing pending: the empty card sat at the top of a
+   full-height panel with a blank lower half. Center it in the space
+   between the heading and the recent-activity log. */
+.panel.approvals-empty {
+  display: flex;
+  flex-direction: column;
+}
+.panel.approvals-empty .empty-state {
+  margin-block: auto;
+  width: 100%;
+}
+/* Org chart readable-first framing leaves cards off both edges on a
+   wide drilled team; edge fades + a pan chip say "more this way"
+   instead of looking clipped. */
+.org-edge-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 56px;
+  pointer-events: none;
+  z-index: 3;
+}
+.org-edge-fade.left {
+  left: 0;
+  background: linear-gradient(90deg, rgba(251, 250, 246, 0.92), transparent);
+}
+.org-edge-fade.right {
+  right: 0;
+  background: linear-gradient(270deg, rgba(251, 250, 246, 0.92), transparent);
+}
+html[data-theme='dark'] .org-edge-fade.left {
+  background: linear-gradient(90deg, rgba(24, 34, 22, 0.92), transparent);
+}
+html[data-theme='dark'] .org-edge-fade.right {
+  background: linear-gradient(270deg, rgba(24, 34, 22, 0.92), transparent);
+}
+.org-pan-chip {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: var(--glass-strong, rgba(255, 255, 255, 0.92));
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 700;
+  box-shadow: 0 8px 22px rgba(47, 58, 46, 0.16);
+  white-space: nowrap;
+}
+/* Service picker: the 30px fade still left the next row's title fully
+   readable flush against the footer, reading as a cut-off card.
+   Fade deeper so the partial row clearly reads as "scroll for more". */
+.svc-rows {
+  padding-bottom: 64px;
+  mask-image: linear-gradient(180deg, #000 calc(100% - 64px), transparent);
+  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 64px), transparent);
+}
+/* Download-history buttons looked grey/disabled even when usable
+   next to the filled New task button. Give enabled ones a real
+   border + ink; the disabled state keeps its muted look and its
+   title now explains why. */
+button.download-btn:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--ink);
+  font-weight: 700;
+  background: var(--card);
+}
+button.download-btn:not(:disabled):hover {
+  border-color: var(--accent-dark, var(--accent));
+  transform: translateY(-1px);
+}
+/* Pairing-gate first paint: a centered card skeleton matching the
+   gate layout, instead of the office skeleton morphing into a card. */
+.skeleton-gate {
+  max-width: 420px;
+  margin: 12dvh auto 0;
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  padding: 40px 32px;
+  border-radius: 24px;
+  background: var(--glass, rgba(255, 255, 255, 0.7));
+  border: 1px solid var(--line);
+}
+.skeleton-gate-mark,
+.skeleton-gate-line,
+.skeleton-gate-btn {
+  display: block;
+  border-radius: 999px;
+  background: linear-gradient(
+    100deg,
+    rgba(120, 140, 110, 0.18),
+    rgba(120, 140, 110, 0.32),
+    rgba(120, 140, 110, 0.18)
+  );
+  background-size: 200% 100%;
+  animation: aq-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+.skeleton-gate-mark {
+  width: 56px;
+  height: 56px;
+  border-radius: 16px;
+}
+.skeleton-gate-line {
+  width: 62%;
+  height: 14px;
+}
+.skeleton-gate-line.wide {
+  width: 82%;
+  height: 20px;
+}
+.skeleton-gate-btn {
+  width: 58%;
+  height: 44px;
+  margin-top: 8px;
+}
+@keyframes aq-skeleton-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -80% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skeleton-gate-mark,
+  .skeleton-gate-line,
+  .skeleton-gate-btn {
+    animation: none;
+  }
+}
