@@ -127,6 +127,7 @@ export default function App() {
   // #106: leaving the Office tab unmounts the 3D scene; walk must not
   // stay on, or returning shows walk controls over a dead scene.
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (tab !== 'office' && walk) setWalk(false);
   }, [tab, walk]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
