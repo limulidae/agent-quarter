@@ -163,8 +163,12 @@ export function nextRunAt(expr: string, from: Date = new Date()): Date | null {
 /**
  * How many times this cron fired in (from, to] — used at startup to tell
  * the user which routine firings were missed while the app was closed,
- * instead of silently dropping them. The walk is capped at a year of
- * minutes; `capped` says the real count may be higher.
+ * instead of silently dropping them. Interior days are counted
+ * arithmetically (hours x minutes), never candidate by candidate: an
+ * every-minute routine after two years closed used to freeze startup
+ * for seconds per routine. The day walk is capped (~10 years);
+ * `capped` says the real count may be higher, but `latest` is always
+ * the true latest firing, found by walking back from `to`.
  */
 export function countOccurrencesBetween(
   expr: string,
@@ -175,18 +179,11 @@ export function countOccurrencesBetween(
   const fields = expr.trim().split(/\s+/);
   const minutes = fieldValues(fields[0], 0, 59);
   const hours = fieldValues(fields[1], 0, 23);
-  let count = 0;
-  let latest: Date | null = null;
-  const maxDays = 366;
-  let capped = false;
-  for (let dayOffset = 0; ; dayOffset++) {
-    const day = new Date(from.getFullYear(), from.getMonth(), from.getDate() + dayOffset);
-    if (day.getTime() > to.getTime()) break;
-    if (dayOffset > maxDays) {
-      capped = true;
-      break;
-    }
-    if (!dayMatches(fields, day)) continue;
+  const perDay = hours.length * minutes.length;
+  if (perDay === 0) return { count: 0, latest: null, capped: false };
+  const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  const candidatesOn = (day: Date): Date[] => {
+    const out: Date[] = [];
     for (const hour of hours) {
       for (const minute of minutes) {
         const candidate = new Date(day.getFullYear(), day.getMonth(), day.getDate(), hour, minute);
@@ -195,11 +192,40 @@ export function countOccurrencesBetween(
           candidate.getTime() <= to.getTime() &&
           cronMatches(expr, candidate)
         ) {
-          count += 1;
-          latest = candidate;
+          out.push(candidate);
         }
       }
     }
+    return out;
+  };
+  // True latest: walk back from `to` (a Feb-29 cron needs ~4 years).
+  let latest: Date | null = null;
+  for (let back = 0; back <= 5 * 366 && !latest; back++) {
+    const day = new Date(to.getFullYear(), to.getMonth(), to.getDate() - back);
+    if (day.getTime() + 86_400_000 <= from.getTime()) break;
+    if (!dayMatches(fields, day)) continue;
+    const found = candidatesOn(day);
+    if (found.length) latest = found[found.length - 1];
+  }
+  let count = 0;
+  let capped = false;
+  const maxDays = 3662;
+  const firstDay = dayStart(from);
+  const lastDay = dayStart(to);
+  for (let dayOffset = 0; ; dayOffset++) {
+    const day = new Date(firstDay.getFullYear(), firstDay.getMonth(), firstDay.getDate() + dayOffset);
+    if (day.getTime() > lastDay.getTime()) break;
+    if (dayOffset > maxDays) {
+      capped = true;
+      break;
+    }
+    if (!dayMatches(fields, day)) continue;
+    const isBoundary = day.getTime() === firstDay.getTime() || day.getTime() === lastDay.getTime();
+    // A DST-transition day is not 24h: some wall times do not exist, so
+    // count its candidates for real instead of arithmetically.
+    const nextDay = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1);
+    const isDstDay = nextDay.getTime() - day.getTime() !== 86_400_000;
+    count += isBoundary || isDstDay ? candidatesOn(day).length : perDay;
   }
   return { count, latest, capped };
 }

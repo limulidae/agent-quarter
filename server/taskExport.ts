@@ -27,6 +27,14 @@ export interface ExportedTask {
    */
   confidential: boolean | null;
   modelUsedId: string | null;
+  /** Which brain wrote the draft (outward tasks draft and execute on
+   * possibly different models); null for ordinary tasks. */
+  draftModelUsedId: string | null;
+  modelOverrideId: string | null;
+  phase: Task['phase'];
+  /** True once an execute attempt started: the outward action may
+   * already have happened, even if the status does not prove it. */
+  executeAttempted: boolean;
   draft: string | null;
   draftIsMock: boolean;
   result: string | null;
@@ -68,6 +76,10 @@ function exportTask(
     confidential:
       task.confidential || department?.confidentialOnlyInternal ? true : department ? false : null,
     modelUsedId: task.modelUsedId,
+    draftModelUsedId: task.draftModelUsedId ?? null,
+    modelOverrideId: task.modelOverrideId ?? null,
+    phase: task.phase,
+    executeAttempted: task.executeAttempted === true,
     draft: task.draft,
     draftIsMock: task.draftIsMock,
     result: task.result,
@@ -91,7 +103,14 @@ export function buildTaskHistoryExport(
   // A task can briefly exist in both places (archive append lands
   // before the state write); the live copy wins, like queryTasks.
   const liveIds = new Set(state.tasks.map((t) => t.id));
-  const archivedOnly = archived.filter((t) => !liveIds.has(t.id));
+  // Archive-internal duplicates (append landed, state write failed,
+  // retried) must not double-list or double-count either.
+  const seenArchived = new Set<string>();
+  const archivedOnly = archived.filter((t) => {
+    if (liveIds.has(t.id) || seenArchived.has(t.id)) return false;
+    seenArchived.add(t.id);
+    return true;
+  });
   const tasks = [
     ...state.tasks.map((t) => exportTask(t, false, employeeNames, departments)),
     ...archivedOnly.map((t) => exportTask(t, true, employeeNames, departments)),
@@ -127,6 +146,9 @@ const CSV_COLUMNS: (keyof ExportedTask)[] = [
   'outward',
   'confidential',
   'modelUsedId',
+  'draftModelUsedId',
+  'executeAttempted',
+  'routineId',
   'source',
   'createdAt',
   'updatedAt',
@@ -182,6 +204,9 @@ export function taskHistoryToCsv(history: TaskHistoryExport): string {
         if (col === 'departmentName' && task.departmentName === null) {
           return csvCell(`(deleted) ${task.departmentId}`);
         }
+        // Unknown confidentiality reads "unknown", never a blank a
+        // spreadsheet filter would wave through as not-confidential.
+        if (col === 'confidential' && task.confidential === null) return csvCell('unknown');
         return csvCell(task[col] as string | boolean | null);
       }).join(','),
     );

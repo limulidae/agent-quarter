@@ -140,9 +140,15 @@ export function queryTasks(state: OfficeState, query: TaskQuery, archived: Task[
   const needle = (query.q ?? '').trim().toLowerCase();
   const employeeName = new Map(state.employees.map((e) => [e.id, e.name]));
   const liveIds = new Set(state.tasks.map((task) => task.id));
-  const all = [...state.tasks, ...archived.filter((task) => !liveIds.has(task.id))].sort((a, b) =>
-    b.createdAt.localeCompare(a.createdAt),
-  );
+  const seenArchived = new Set<string>();
+  const all = [
+    ...state.tasks,
+    ...archived.filter((task) => {
+      if (liveIds.has(task.id) || seenArchived.has(task.id)) return false;
+      seenArchived.add(task.id);
+      return true;
+    }),
+  ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const matched = all.filter((task) => {
     if (query.employeeId && task.employeeId !== query.employeeId) return false;
     if (query.statuses?.length && !query.statuses.includes(task.status)) return false;
@@ -159,8 +165,10 @@ export function queryTasks(state: OfficeState, query: TaskQuery, archived: Task[
       .toLowerCase();
     return haystack.includes(needle);
   });
-  const offset = Math.max(0, Math.floor(query.offset ?? 0));
-  const limit = Math.min(100, Math.max(1, Math.floor(query.limit ?? 30)));
+  const offset = Number.isFinite(query.offset) ? Math.max(0, Math.floor(query.offset as number)) : 0;
+  const limit = Number.isFinite(query.limit)
+    ? Math.min(100, Math.max(1, Math.floor(query.limit as number)))
+    : 30;
   return {
     tasks: matched.slice(offset, offset + limit),
     total: matched.length,

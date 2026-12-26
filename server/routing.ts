@@ -118,6 +118,12 @@ export function resolveCandidates(
     // Unconfigured internal entries are blocked for every task, not just
     // confidential ones: an empty model name silently becomes the CLI's own
     // default, which may be an external model.
+    // Flag-shaped model names (hand-edited state, any unchecked path)
+    // must never reach a CLI's --model value; save-time checks are not
+    // the only door. withSpecificModel already cloned the specific
+    // name into model.model, so this covers it too.
+    const nameError = modelNameError(model.model);
+    if (nameError) return `Model "${model.name}": ${nameError}`;
     const configError = internalModelConfigError(model);
     if (configError) return configError;
     if (model.adapter === 'openai-compatible' && (!model.model.trim() || !(model.endpoint ?? '').trim())) {

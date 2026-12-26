@@ -12,7 +12,22 @@ export { cronFieldMatches, cronMatches } from '../shared/schedule.js';
  */
 export function startScheduler(store: Store, config: AppConfig): NodeJS.Timeout {
   reportMissedRoutines(store, new Date());
-  return setInterval(() => routineTick(store, config, new Date()), 20_000);
+  // Tick at once: starting at 09:00:45 must still fire a 09:00 routine
+  // (the missed report excludes the current minute, and the first
+  // interval tick would land in the next one — silently lost).
+  let lastTickAt = new Date();
+  routineTick(store, config, lastTickAt);
+  return setInterval(() => {
+    const now = new Date();
+    // Computer asleep (or process suspended) with the app open: the
+    // gap's firings never matched a tick. Report them as missed —
+    // never auto-run — instead of dropping them silently forever.
+    if (now.getTime() - lastTickAt.getTime() > 90_000) {
+      reportMissedRoutines(store, now, lastTickAt);
+    }
+    lastTickAt = now;
+    routineTick(store, config, now);
+  }, 20_000);
 }
 
 /**
@@ -24,8 +39,8 @@ export function startScheduler(store: Store, config: AppConfig): NodeJS.Timeout 
  * start outward work the boss did not ask for at that moment. The note
  * clears on the routine's next run (scheduled or manual).
  */
-export function reportMissedRoutines(store: Store, now: Date): void {
-  const since = store.previousLastSeenAt ? new Date(store.previousLastSeenAt) : null;
+export function reportMissedRoutines(store: Store, now: Date, sinceOverride?: Date): void {
+  const since = sinceOverride ?? (store.previousLastSeenAt ? new Date(store.previousLastSeenAt) : null);
   if (!since || Number.isNaN(since.getTime())) return;
   const until = new Date(now);
   until.setSeconds(0, 0);
@@ -42,11 +57,16 @@ export function reportMissedRoutines(store: Store, now: Date): void {
         : since;
     const { count, latest, capped } = countOccurrencesBetween(routine.cron, from, until);
     if (count === 0 || !latest) continue;
-    routine.missedCount = count;
-    routine.lastMissedAt = latest.toISOString();
+    // Accumulate: an earlier unhandled note must not be overwritten by
+    // a smaller newer count (the card is what the boss reads; it only
+    // clears on the routine's next run).
+    routine.missedCount = (routine.missedCount ?? 0) + count;
+    if (!routine.lastMissedAt || latest.getTime() > new Date(routine.lastMissedAt).getTime()) {
+      routine.lastMissedAt = latest.toISOString();
+    }
     store.audit(
       'routine.missed',
-      `"${routine.name}" missed ${count}${capped ? '+' : ''} scheduled run${count === 1 ? '' : 's'} while Agent Quarter was closed (latest ${latest.toLocaleString()}); not auto-run — use Run now if you still want it`,
+      `"${routine.name}" missed ${count}${capped ? '+' : ''} scheduled run${count === 1 ? '' : 's'} while Agent Quarter was closed or the computer was asleep (latest ${latest.toLocaleString()}); not auto-run — use Run now if you still want it`,
     );
     changed = true;
   }

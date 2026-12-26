@@ -3213,28 +3213,219 @@ main.panel {
   margin-top: 16px;
   font-weight: 700;
 }
-.token-gate {
-  max-width: 420px;
-  margin: 12vh auto 0;
+/* ---- Front door: first-time setup / sign-in gate ----
+   A stranger's first screen. Poster-grade, mobile-first, plain words. */
+.gate-wrap {
+  min-height: 100dvh;
   display: grid;
-  gap: 12px;
-  text-align: left;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--card);
+  place-items: center;
+  padding: 20px 16px 40px;
 }
-.token-gate-brand {
+.gate-card {
+  width: min(560px, 100%);
+  display: grid;
+  gap: 14px;
+  text-align: left;
+  padding: clamp(22px, 5vw, 36px);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: 0 24px 60px -24px rgba(38, 46, 37, 0.35);
+}
+.gate-brand {
   display: flex;
   align-items: center;
   gap: 10px;
   margin: 0;
   font-weight: 800;
+  font-size: 17px;
   color: var(--ink);
 }
-.token-gate h1 {
-  font-size: 20px;
+.gate-card h1 {
+  font-size: clamp(26px, 6vw, 34px);
+  line-height: 1.15;
+  margin: 2px 0 0;
+}
+.gate-lede {
   margin: 0;
+  font-size: 16px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+.gate-internet {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--gold) 16%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line));
+  font-size: 14px;
+  line-height: 1.55;
+}
+.gate-steps {
+  list-style: none;
+  margin: 4px 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.gate-steps li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  line-height: 1.6;
+  font-size: 15px;
+}
+.gate-step-num {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: #fff;
+  background: linear-gradient(135deg, var(--accent), var(--accent-dark));
+}
+.gate-why {
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+.gate-why h2,
+.gate-path h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.gate-why p,
+.gate-path p {
+  margin: 0;
+  line-height: 1.6;
+  font-size: 15px;
+}
+.gate-path {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+.gate-path-phone {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+}
+.gate-code-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+.gate-code-row input {
+  flex: 1 1 180px;
+  min-height: 48px;
+  font-size: 16px;
+}
+.gate-code {
+  letter-spacing: 0.35em;
+  font-weight: 700;
+  text-align: center;
+}
+.gate-code-row button {
+  min-height: 48px;
+  padding: 0 20px;
+}
+.gate-advanced summary {
+  cursor: pointer;
+  font-weight: 700;
+  padding: 6px 0;
+  color: var(--muted);
+}
+.gate-advanced .hint {
+  margin: 6px 0 0;
+  line-height: 1.6;
+}
+
+/* ---- Devices drawer (pairing QR + connected devices) ---- */
+.devices-drawer {
+  overflow-y: auto;
+  padding-bottom: 24px;
+}
+.devices-drawer > .hint,
+.devices-drawer > .error,
+.devices-drawer > button,
+.devices-drawer > h3,
+.devices-drawer > .device-list,
+.devices-drawer > .pairing-show {
+  margin-left: 20px;
+  margin-right: 20px;
+}
+.devices-drawer > .hint {
+  margin-top: 14px;
+  line-height: 1.6;
+}
+.devices-drawer > button.primary {
+  margin-top: 6px;
+  align-self: flex-start;
+}
+.pairing-show {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  text-align: center;
+}
+.pairing-qr {
+  width: min(260px, 72vw);
+  aspect-ratio: 1;
+  background: #fff;
+  border-radius: 16px;
+  padding: 8px;
+  border: 1px solid var(--line);
+}
+.pairing-qr svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.pairing-code {
+  margin: 2px 0 0;
+  font-size: 34px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+}
+.pairing-address {
+  display: grid;
+  gap: 6px;
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.device-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.device-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.device-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
 }
 
 /* Empty-state illustration */
@@ -4197,4 +4388,103 @@ html[data-theme='dark'] .arch-warning {
 .arch-bubble {
   max-width: 100%;
   box-sizing: border-box;
+}
+
+/* Round 19: dark-mode surfaces that stayed cream/white (screenshot
+   pass on the round-18 build) + drawer stacking over the phone
+   bottom nav. Light theme is untouched. */
+html[data-theme='dark'] .settings-toolbar {
+  background: rgba(24, 34, 22, 0.92);
+}
+html[data-theme='dark'] .emp-table th {
+  background: #141c13;
+}
+html[data-theme='dark'] .emp-table td {
+  border-bottom-color: var(--line);
+}
+html[data-theme='dark'] .emp-table tr.group-row td {
+  background: #222d20;
+}
+html[data-theme='dark'] .emp-table tr.emp-row:hover td {
+  background: #243120;
+}
+html[data-theme='dark'] .floor-badge,
+html[data-theme='dark'] .runtime-badge,
+html[data-theme='dark'] .hidden-reports,
+html[data-theme='dark'] .chain-chip {
+  background: #26331f;
+  color: var(--ink);
+}
+html[data-theme='dark'] .pill {
+  background: #26331f;
+  color: var(--ink);
+}
+html[data-theme='dark'] .pill.done {
+  background: #2c4423;
+}
+html[data-theme='dark'] .pill.rejected {
+  background: #4a2a26;
+}
+html[data-theme='dark'] .pill.needs_verification,
+html[data-theme='dark'] .stat-pill.pending.alert {
+  background: #453a1e;
+}
+html[data-theme='dark'] pre,
+html[data-theme='dark'] code {
+  background: #222d20;
+  color: var(--ink);
+}
+html[data-theme='dark'] .kanban-col {
+  background: rgba(24, 34, 22, 0.55);
+}
+html[data-theme='dark'] .draft-preview {
+  background: #1e2a1c;
+}
+html[data-theme='dark'] .preset-card,
+html[data-theme='dark'] .segment,
+html[data-theme='dark'] .wiz-template,
+html[data-theme='dark'] .wiz-service {
+  background: var(--card);
+  color: var(--ink);
+}
+html[data-theme='dark'] .wiz-template.active,
+html[data-theme='dark'] button.wiz-template.active,
+html[data-theme='dark'] .wiz-service.active {
+  background: #2c4423;
+}
+html[data-theme='dark'] .wiz-actions {
+  background: var(--card);
+}
+html[data-theme='dark'] .wiz-progress span {
+  background: #33402f;
+}
+html[data-theme='dark'] .confirm-danger {
+  background: #3d2422;
+}
+html[data-theme='dark'] .success,
+html[data-theme='dark'] .notice.banner {
+  background: #24381f;
+  color: var(--ink);
+}
+html[data-theme='dark'] nav button:hover,
+html[data-theme='dark'] .search-results button:hover {
+  background: #26331f;
+}
+/* Drawers and the theme studio must cover the phone bottom nav
+   (z-index 110) and the architect FAB (90); the palette (120) and
+   architect window (130) stay above them. */
+.drawer-overlay,
+.theme-studio {
+  z-index: 115;
+}
+@media (max-width: 760px) {
+  /* Icon-only circle on phones so the FAB stops covering card and
+     table content while scrolling. */
+  .arch-fab {
+    width: 52px;
+    height: 52px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
 }
