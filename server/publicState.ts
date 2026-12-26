@@ -37,10 +37,22 @@ function previewTask(task: Task): Task {
   const draft = cap(task.draft);
   const result = cap(task.result);
   const error = cap(task.error);
-  if (prompt === task.prompt && draft === task.draft && result === task.result && error === task.error) {
+  // Chain threads ride on every hop; cap each message in the push the
+  // same way (full text via GET /api/tasks/:id).
+  const thread = task.thread?.map((m) =>
+    m.message.length > HISTORY_TEXT_PREVIEW ? { ...m, message: m.message.slice(0, HISTORY_TEXT_PREVIEW) } : m,
+  );
+  const threadTrimmed = thread?.some((m, i) => m !== task.thread?.[i]);
+  if (
+    prompt === task.prompt &&
+    draft === task.draft &&
+    result === task.result &&
+    error === task.error &&
+    !threadTrimmed
+  ) {
     return task;
   }
-  return { ...task, prompt, draft, result, error, historyTruncated: true };
+  return { ...task, prompt, draft, result, error, thread, historyTruncated: true };
 }
 
 const archivedCountsCache = new WeakMap<Task[], Record<string, number>>();

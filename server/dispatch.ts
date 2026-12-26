@@ -1,7 +1,15 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { isActiveTask, type ModelConfig, type Task, type TaskPhase } from '../shared/types.js';
-import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
+import {
+  isActiveTask,
+  MAX_CHAIN_HOPS,
+  type Employee,
+  type ModelConfig,
+  type Task,
+  type TaskPhase,
+  type ThreadMessage,
+} from '../shared/types.js';
+import { parseExecuteReport, parseHandoff, resolveDraftPlan, runAdapter } from './adapters.js';
 import { markServiceVerified, missingSpecificModels } from './services.js';
 import { isDemoMode, isInsideAllowlist, type AppConfig } from './config.js';
 import { resolveCandidates } from './routing.js';
@@ -45,6 +53,71 @@ export interface CreateTaskInput {
   modelOverrideId?: string | null;
   source?: 'manual' | 'routine';
   routineId?: string | null;
+  /** Boss-specified flow: who gets the work after this employee, in order. */
+  flowEmployeeIds?: string[];
+  /** Chain bookkeeping for hops after the first (set by handoff code). */
+  chainId?: string;
+  hopIndex?: number;
+  thread?: ThreadMessage[];
+  handoffNote?: string;
+}
+
+function threadMessage(
+  kind: ThreadMessage['kind'],
+  from: Employee | null,
+  to: Employee | null,
+  message: string,
+  taskId: string,
+): ThreadMessage {
+  return {
+    id: newId('msg'),
+    at: new Date().toISOString(),
+    kind,
+    fromEmployeeId: from?.id ?? null,
+    fromName: from?.name ?? 'Boss',
+    toEmployeeId: to?.id ?? null,
+    toName: to?.name ?? null,
+    message: message.slice(0, 4000),
+    taskId,
+  };
+}
+
+/**
+ * Why this colleague may not receive the work, or null when they may.
+ * Confidential work only passes to someone whose routing actually
+ * lands on an internal model — checked with the real router, so a
+ * confidential department, an internal brain, and demo mode all count
+ * exactly as they would at dispatch time.
+ */
+export function handoffRefusal(
+  store: Store,
+  confidential: boolean,
+  fromEmployeeId: string,
+  to: Employee,
+): string | null {
+  if (to.id === fromEmployeeId) return `${to.name} already has this work — pass it to a colleague.`;
+  const department = store.state.departments.find((d) => d.id === to.departmentId);
+  if (!department) return `${to.name}'s department no longer exists.`;
+  if (confidential) {
+    const { candidates, error } = resolveCandidates(
+      to,
+      department,
+      { confidential: true, modelOverrideId: null },
+      store.state.models,
+    );
+    if (error || candidates.length === 0) {
+      return `This is confidential work, and ${to.name} cannot run it on an internal model (${error ?? 'no usable model'}), so it was not passed to them.`;
+    }
+  }
+  return null;
+}
+
+/** Colleague names this employee may pass to, for the prompt. */
+function handoffCandidateNames(store: Store, confidential: boolean, employee: Employee): string[] {
+  return store.state.employees
+    .filter((e) => !handoffRefusal(store, confidential, employee.id, e))
+    .map((e) => e.name)
+    .slice(0, 50);
 }
 
 /**
@@ -76,6 +149,27 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
   // it was created in. Routing/export already treat dept-confidential
   // as confidential, so this only makes the saved record honest.
   const homeDepartment = store.state.departments.find((d) => d.id === employee.departmentId);
+  const confidential = (input.confidential ?? false) || homeDepartment?.confidentialOnlyInternal === true;
+  // Boss-specified flow is validated up front, all of it: a chain that
+  // would break at hop 3 (deleted colleague, confidential work headed
+  // outside) is refused now, in plain words, not discovered mid-chain.
+  const flow = input.flowEmployeeIds ?? [];
+  const hopIndex = input.hopIndex ?? 0;
+  if (flow.length > 0) {
+    if (hopIndex + flow.length >= MAX_CHAIN_HOPS) {
+      throw new Error(
+        `That flow is too long: work can pass through at most ${MAX_CHAIN_HOPS} employees in one chain.`,
+      );
+    }
+    let previousId = employee.id;
+    for (const nextId of flow) {
+      const next = store.state.employees.find((e) => e.id === nextId);
+      if (!next) throw new Error('Someone in that flow no longer exists. Pick the flow again.');
+      const refusal = handoffRefusal(store, confidential, previousId, next);
+      if (refusal) throw new Error(refusal);
+      previousId = nextId;
+    }
+  }
   const task: Task = {
     id: newId('task'),
     title: input.title,
@@ -84,7 +178,7 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     departmentId: employee.departmentId,
     status: 'queued',
     outward,
-    confidential: (input.confidential ?? false) || homeDepartment?.confidentialOnlyInternal === true,
+    confidential,
     modelOverrideId: input.modelOverrideId ?? null,
     modelUsedId: null,
     phase: outward ? 'draft' : 'execute',
@@ -100,6 +194,18 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
     createdAt: now,
     updatedAt: now,
   };
+  // Chain fields: a flow, or a hop after the first, makes this a work
+  // chain with a conversation thread the boss can read end to end.
+  if (flow.length > 0 || hopIndex > 0 || input.chainId) {
+    task.chainId = input.chainId ?? task.id;
+    task.hopIndex = hopIndex;
+    task.flowEmployeeIds = flow;
+    task.handoffNote = input.handoffNote;
+    task.thread = input.thread ?? [
+      threadMessage('boss', null, employee, input.prompt || input.title, task.id),
+    ];
+  }
+  task.handoffCandidates = handoffCandidateNames(store, confidential, employee);
   if (outward) {
     // Warn up front when this employee could never execute the outward
     // action (chat-only/mock only, #20) or could never write a real
@@ -132,7 +238,15 @@ export function createTask(store: Store, config: AppConfig, input: CreateTaskInp
   store.state.tasks.unshift(task);
   store.audit(
     'task.created',
-    `${employee.name} ← 「${task.title}」${outward ? ' (outward action, draft first)' : ''}`,
+    `${employee.name} ← 「${task.title}」${outward ? ' (outward action, draft first)' : ''}${
+      flow.length > 0
+        ? ` (flow: ${[employee, ...flow.map((id) => store.state.employees.find((e) => e.id === id))]
+            .map((e) => e?.name ?? '?')
+            .join(' → ')})`
+        : hopIndex > 0
+          ? ` (hop ${hopIndex + 1} of a work chain)`
+          : ''
+    }`,
   );
   store.save();
   void runTask(store, config, task.id);
@@ -565,8 +679,11 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
           return;
         }
       }
+      // A handoff request rides at the end of the result; the marker
+      // line itself is not part of the work product the boss reads.
+      const handoffRequest = parseHandoff(result.output);
       task.status = 'done';
-      task.result = mockNote + result.output;
+      task.result = mockNote + (handoffRequest ? handoffRequest.cleaned : result.output);
       task.resultIsMock = isMock;
       task.error = routingWarning;
       employee.status = store.state.tasks.some(
@@ -584,6 +701,11 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
       // A real task completing is the proof a CLI is signed in / an API
       // key works — only now may the service call itself verified.
       markVerifiedSafely(model.id, isMock);
+      // Work chain: pass to the next colleague in the boss's flow, or
+      // to whoever this employee asked for. Each hop is a real new
+      // dispatch (its own draft/approval if outward — the gate is
+      // never bypassed by a handoff).
+      passOnAfterDone(store, config, task, employee, handoffRequest);
       return;
     }
     const message = `${model.name}: ${result.error ?? 'adapter failed'}`;
@@ -604,6 +726,244 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   }
 
   fail(failures.join('; ') || 'All models failed');
+}
+
+/**
+ * Spawn the next hop of a work chain. The conversation thread gains
+ * the result summary and the handoff note first, then the receiving
+ * employee gets a real new task carrying the original request plus
+ * the thread (buildPrompt renders it), so prior work is context, not
+ * something to redo. Returns the child task.
+ */
+function spawnHop(
+  store: Store,
+  config: AppConfig,
+  fromTask: Task,
+  from: Employee,
+  to: Employee,
+  note: string,
+  restFlow: string[],
+): Task {
+  const thread: ThreadMessage[] = [...(fromTask.thread ?? [])];
+  if (thread.length === 0) {
+    thread.push(threadMessage('boss', null, from, fromTask.prompt || fromTask.title, fromTask.id));
+  }
+  const summary = fromTask.result ?? fromTask.draft;
+  if (summary) {
+    thread.push(threadMessage('result', from, null, summary.slice(0, 1500), fromTask.id));
+  }
+  const handoff = threadMessage(
+    'handoff',
+    from,
+    to,
+    note || `Passing this to you, ${to.name} — please take the next step.`,
+    fromTask.id,
+  );
+  thread.push(handoff);
+  fromTask.thread = thread;
+  fromTask.chainId = fromTask.chainId ?? fromTask.id;
+  fromTask.hopIndex = fromTask.hopIndex ?? 0;
+  const child = createTask(store, config, {
+    title: fromTask.title,
+    prompt: fromTask.prompt,
+    employeeId: to.id,
+    outward: fromTask.outward,
+    confidential: fromTask.confidential,
+    modelOverrideId: null,
+    source: 'manual',
+    routineId: null,
+    flowEmployeeIds: restFlow,
+    chainId: fromTask.chainId,
+    hopIndex: (fromTask.hopIndex ?? 0) + 1,
+    thread: [...thread],
+    handoffNote: handoff.message,
+  });
+  store.audit(
+    'task.handoff',
+    `${from.name} → ${to.name}: 「${fromTask.title}」 (hop ${(child.hopIndex ?? 0) + 1} of ${MAX_CHAIN_HOPS} max) — ${handoff.message.slice(0, 200)}`,
+  );
+  store.save();
+  return child;
+}
+
+/** Record a stopped chain visibly on the task, thread, and audit log. */
+function stopChain(store: Store, task: Task, employee: Employee, reason: string): void {
+  task.thread = [
+    ...(task.thread ?? [threadMessage('boss', null, employee, task.prompt || task.title, task.id)]),
+    threadMessage('note', employee, null, reason, task.id),
+  ];
+  task.chainId = task.chainId ?? task.id;
+  task.hopIndex = task.hopIndex ?? 0;
+  task.flowEmployeeIds = [];
+  task.error = task.error ? `${task.error} ${reason}` : reason;
+  task.updatedAt = new Date().toISOString();
+  store.audit('task.handoff_stopped', `「${task.title}」: ${reason}`);
+  store.save();
+}
+
+/**
+ * After a hop finishes: follow the boss's flow first; otherwise honor
+ * the employee's own AQ_HANDOFF request. Every refusal (unknown
+ * colleague, confidential work headed outside, chain too long,
+ * ping-pong) stops the chain visibly instead of silently dropping it.
+ */
+function passOnAfterDone(
+  store: Store,
+  config: AppConfig,
+  task: Task,
+  employee: Employee,
+  request: { to: string; note: string } | null,
+): void {
+  const flow = task.flowEmployeeIds ?? [];
+  let to: Employee | undefined;
+  let note: string;
+  let restFlow: string[] = [];
+  if (flow.length > 0) {
+    to = store.state.employees.find((e) => e.id === flow[0]);
+    restFlow = flow.slice(1);
+    note = request?.note ?? '';
+    if (!to) {
+      stopChain(
+        store,
+        task,
+        employee,
+        'The next colleague in the flow no longer exists, so the chain stopped here.',
+      );
+      return;
+    }
+  } else if (request) {
+    const wanted = request.to.trim().toLowerCase();
+    const matches = store.state.employees.filter(
+      (e) => e.id === request.to || e.name.toLowerCase() === wanted,
+    );
+    if (matches.length !== 1) {
+      stopChain(
+        store,
+        task,
+        employee,
+        matches.length === 0
+          ? `${employee.name} tried to pass this to "${request.to}", who is not in the office, so the chain stopped here.`
+          : `${employee.name} tried to pass this to "${request.to}", but more than one colleague has that name, so the chain stopped here.`,
+      );
+      return;
+    }
+    to = matches[0];
+    note = request.note;
+  } else {
+    return;
+  }
+  if ((task.hopIndex ?? 0) + 1 >= MAX_CHAIN_HOPS) {
+    stopChain(
+      store,
+      task,
+      employee,
+      `This work has already passed through ${MAX_CHAIN_HOPS} employees, so it stopped here instead of looping. Dispatch it again if it needs more hands.`,
+    );
+    return;
+  }
+  // Ping-pong guard: the same pair handing back and forth four times
+  // is a loop, not progress, even inside the hop cap.
+  const handoffs = (task.thread ?? []).filter((m) => m.kind === 'handoff');
+  const lastFour = handoffs.slice(-3);
+  if (
+    lastFour.length === 3 &&
+    lastFour.every(
+      (m) =>
+        (m.fromEmployeeId === employee.id && m.toEmployeeId === to!.id) ||
+        (m.fromEmployeeId === to!.id && m.toEmployeeId === employee.id),
+    ) &&
+    lastFour[2].fromEmployeeId === to.id
+  ) {
+    stopChain(
+      store,
+      task,
+      employee,
+      `${employee.name} and ${to.name} kept passing this back and forth, so the chain stopped here for the boss to look at.`,
+    );
+    return;
+  }
+  const refusal = handoffRefusal(store, task.confidential, employee.id, to);
+  if (refusal) {
+    stopChain(store, task, employee, refusal);
+    return;
+  }
+  try {
+    spawnHop(store, config, task, employee, to, note, restFlow);
+  } catch (err) {
+    stopChain(
+      store,
+      task,
+      employee,
+      `Could not pass this to ${to.name}: ${String(err instanceof Error ? err.message : err)}`,
+    );
+  }
+}
+
+/**
+ * The boss passes any task to another employee by hand, with a note.
+ * Queued/waiting work is closed on the current employee (nothing has
+ * run yet, or only a draft exists) and re-dispatched to the colleague
+ * with the full thread; finished work passes its result along.
+ * Running work is refused plainly — yanking it mid-run would lie
+ * about what already happened.
+ */
+export function passTask(
+  store: Store,
+  config: AppConfig,
+  taskId: string,
+  toEmployeeId: string,
+  note: string,
+): Task {
+  const task = store.state.tasks.find((t) => t.id === taskId);
+  if (!task) throw new Error(`Task not found: ${taskId}`);
+  const to = store.state.employees.find((e) => e.id === toEmployeeId);
+  if (!to) throw new Error('That colleague no longer exists. Pick someone else.');
+  const from = store.state.employees.find((e) => e.id === task.employeeId);
+  if (!from) throw new Error('The current employee no longer exists, so this cannot be passed.');
+  if (task.status === 'running') {
+    throw new Error(
+      `${from.name} is working on this right now, so it cannot be passed yet. Wait for this step to finish, then pass it.`,
+    );
+  }
+  if (task.status === 'needs_verification') {
+    throw new Error(
+      'This step may already have performed its outward action. Check whether it went through before passing it on.',
+    );
+  }
+  if ((task.hopIndex ?? 0) + 1 >= MAX_CHAIN_HOPS) {
+    throw new Error(
+      `This work has already passed through ${MAX_CHAIN_HOPS} employees. Dispatch it as a new task if it needs more hands.`,
+    );
+  }
+  const refusal = handoffRefusal(store, task.confidential, from.id, to);
+  if (refusal) throw new Error(refusal);
+  const bossNote = note.trim() || `Boss passed this from ${from.name} to you, ${to.name}.`;
+  if (task.status === 'queued' || task.status === 'awaiting_approval') {
+    const now = new Date().toISOString();
+    task.status = 'closed';
+    task.error = task.executeAttempted
+      ? `Passed to ${to.name} by you. An earlier execute attempt may already have performed the outward action, so check before doing it another way.`
+      : `Passed to ${to.name} by you before ${from.name} ran it.`;
+    task.updatedAt = now;
+    for (const approval of store.state.approvals) {
+      if (approval.taskId === task.id && approval.status === 'pending') {
+        approval.status = 'rejected';
+        approval.decidedAt = now;
+      }
+    }
+    if (from.currentTaskId === null) {
+      from.status = store.state.tasks.some(
+        (t) => t.employeeId === from.id && t.id !== task.id && t.status === 'awaiting_approval',
+      )
+        ? 'waiting'
+        : 'idle';
+    }
+    store.audit('task.passed_by_boss', `「${task.title}」: ${from.name} → ${to.name} (before it ran)`);
+    store.save();
+  } else {
+    store.audit('task.passed_by_boss', `「${task.title}」: ${from.name} → ${to.name}`);
+  }
+  return spawnHop(store, config, task, from, to, bossNote, []);
 }
 
 export function decideApproval(
@@ -875,6 +1235,21 @@ export function cancelTask(store: Store, taskId: string): Task {
     )
       ? 'waiting'
       : 'idle';
+  }
+  // Cancelling stops the whole chain: the remaining flow never fires
+  // (only a finished hop passes work on), and the thread says so.
+  if ((task.flowEmployeeIds ?? []).length > 0 || task.thread) {
+    task.thread = [
+      ...(task.thread ?? []),
+      threadMessage(
+        'note',
+        null,
+        employee ?? null,
+        'Boss cancelled this work; the chain stops here.',
+        task.id,
+      ),
+    ];
+    task.flowEmployeeIds = [];
   }
   store.audit(
     'task.cancelled',

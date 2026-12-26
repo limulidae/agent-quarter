@@ -5,6 +5,10 @@ import { Icon } from './Icon';
 import {
   claimPairing,
   fetchDevices,
+  fetchOfficeAddress,
+  removeOfficeAddress,
+  saveOfficeAddress,
+  testOfficeAddress,
   fetchWelcome,
   guessDeviceName,
   revokeDevice,
@@ -269,6 +273,11 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
   const [address, setAddress] = useState(location.origin);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [error, setError] = useState('');
+  const [savedAddress, setSavedAddress] = useState<string | null>(null);
+  const [addressInput, setAddressInput] = useState('');
+  const [addressMessage, setAddressMessage] = useState('');
+  const [addressError, setAddressError] = useState('');
+  const [addressBusy, setAddressBusy] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -282,7 +291,76 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
     // Load the device list when the drawer opens.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh();
+    // The saved office web address drives the QR code: a phone scans
+    // the tunnel/VPN address, not this computer's localhost.
+    void fetchOfficeAddress()
+      .then(({ address: saved }) => {
+        if (saved) {
+          setSavedAddress(saved);
+          setAddressInput(saved);
+          setAddress(saved);
+        }
+      })
+      .catch(() => {
+        /* older server: manual address field still works */
+      });
   }, [refresh]);
+
+  const addressFailure = (err: unknown) => {
+    const e = err as { status?: number; errorCode?: string };
+    if (e?.status === 403) return t.officeAddressMasterOnly;
+    if (e?.errorCode && t.officeAddressErrors[e.errorCode]) return t.officeAddressErrors[e.errorCode];
+    return t.devicesError;
+  };
+
+  const saveAddress = async () => {
+    setAddressBusy(true);
+    setAddressError('');
+    setAddressMessage('');
+    try {
+      const { address: saved } = await saveOfficeAddress(addressInput.trim());
+      setSavedAddress(saved);
+      setAddressInput(saved);
+      setAddress(saved);
+      setAddressMessage(t.officeAddressSaved(saved));
+    } catch (err) {
+      setAddressError(addressFailure(err));
+    } finally {
+      setAddressBusy(false);
+    }
+  };
+
+  const removeAddress = async () => {
+    if (!window.confirm(t.officeAddressRemoveConfirm)) return;
+    setAddressBusy(true);
+    setAddressError('');
+    setAddressMessage('');
+    try {
+      await removeOfficeAddress();
+      setSavedAddress(null);
+      setAddressInput('');
+      setAddress(location.origin);
+      setAddressMessage(t.officeAddressRemoved);
+    } catch (err) {
+      setAddressError(addressFailure(err));
+    } finally {
+      setAddressBusy(false);
+    }
+  };
+
+  const testAddress = async () => {
+    setAddressBusy(true);
+    setAddressError('');
+    setAddressMessage('');
+    try {
+      const result = await testOfficeAddress();
+      setAddressMessage(t.officeAddressProbe[result.kind] ?? result.detail);
+    } catch (err) {
+      setAddressError(addressFailure(err));
+    } finally {
+      setAddressBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!pairing) return;
@@ -376,6 +454,61 @@ export function DevicesDrawer({ t, onClose }: { t: Messages; onClose: () => void
             )}
           </div>
         )}
+
+        <section className="office-address">
+          <h3>{t.officeAddressTitle}</h3>
+          <p className="hint">{t.officeAddressBody}</p>
+          {savedAddress && <p className="hint">{t.officeAddressCurrent(savedAddress)}</p>}
+          <form
+            className="gate-code-row"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (addressInput.trim() && !addressBusy) void saveAddress();
+            }}
+          >
+            <input
+              value={addressInput}
+              onChange={(e) => setAddressInput(e.target.value)}
+              placeholder={t.officeAddressPlaceholder}
+              aria-label={t.officeAddressTitle}
+              inputMode="url"
+              autoComplete="off"
+            />
+            <button type="submit" className="primary" disabled={!addressInput.trim() || addressBusy}>
+              {t.officeAddressSave}
+            </button>
+          </form>
+          {savedAddress && (
+            <p className="office-address-actions">
+              <button
+                type="button"
+                className="ghost small"
+                disabled={addressBusy}
+                onClick={() => void testAddress()}
+              >
+                {addressBusy ? t.officeAddressTesting : t.officeAddressTest}
+              </button>
+              <button
+                type="button"
+                className="ghost small danger"
+                disabled={addressBusy}
+                onClick={() => void removeAddress()}
+              >
+                {t.officeAddressRemove}
+              </button>
+            </p>
+          )}
+          {addressMessage && (
+            <p className="hint" role="status">
+              {addressMessage}
+            </p>
+          )}
+          {addressError && (
+            <p className="error" role="alert">
+              {addressError}
+            </p>
+          )}
+        </section>
 
         <h3>{t.devicesListTitle}</h3>
         {devices === null ? (

@@ -19,6 +19,7 @@ import { publicState, queryTasks, TERMINAL_STATUSES } from './publicState.js';
 import { buildTaskHistoryExport, taskHistoryToCsv } from './taskExport.js';
 import {
   cancelTask,
+  passTask,
   createTask,
   decideApproval,
   newId,
@@ -28,6 +29,13 @@ import {
 } from './dispatch.js';
 import { startScheduler } from './scheduler.js';
 import { DEVICE_SESSION_MAX_AGE_SECONDS, Pairing } from './pairing.js';
+import {
+  OFFICE_ADDRESS_ERRORS,
+  officeAddressGuard,
+  parseOfficeAddress,
+  probeOfficeAddress,
+  writeOfficeAddressToConfigFile,
+} from './officeAddress.js';
 import { isActiveTask } from '../shared/types.js';
 import { decodedPathname, isApiPath, validateOriginHost } from './security.js';
 import { internalModelConfigError, modelNameError, moveEmployeeToBrain } from './routing.js';
@@ -40,6 +48,7 @@ import {
   EMPTY_ACTION_SPEC,
   EMPLOYEE_SPEC,
   MODEL_SPEC,
+  PASS_TASK_SPEC,
   REFRESH_MODELS_SPEC,
   ROUTINE_SPEC,
   SERVICE_ID_SPEC,
@@ -240,9 +249,32 @@ function terminateDeviceSockets(deviceId: string): void {
     }
   }
 }
+/**
+ * End every paired device's live socket. Used when the office web
+ * address is removed/changed: sessions that came in through that
+ * address stop immediately (the Host guard refuses the address from
+ * then on, so they cannot reconnect through it either).
+ */
+function terminateAllDeviceSockets(): void {
+  for (const socket of sockets) {
+    if (socketCredential.get(socket)?.kind === 'device') {
+      sockets.delete(socket);
+      try {
+        socket.terminate();
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+}
+
 /** Routes a paired device must never reach (see AqCredential above). */
 function isMasterOnlyRoute(method: string, pathname: string, deviceId: string): boolean {
   if (method === 'POST' && pathname === '/api/pairing/start') return true;
+  // Changing which web address may reach the office is a sign-in
+  // change: master key on this computer only, never a paired phone.
+  if (pathname === '/api/office-address' && method !== 'GET') return true;
+  if (method === 'POST' && pathname === '/api/office-address/test') return true;
   const revoke = /^\/api\/pairing\/devices\/([^/]+)$/.exec(pathname);
   if (method === 'DELETE' && revoke) {
     let target = revoke[1];
@@ -335,12 +367,14 @@ app.addHook('onRequest', async (req, reply) => {
   const api = isApiPath(req.url);
   // Host/Origin guard covers the static UI too, not just /api/: a
   // DNS-rebound hostname must not even load the office page.
+  const addressGuard = officeAddressGuard(config.officeAddress ?? null);
   const verdict = validateOriginHost(
     { host: req.headers.host, origin: req.headers.origin },
     {
       port: config.port,
       allowedHosts: config.allowedHosts,
-      allowedOrigins: config.allowedOrigins,
+      exactAllowedHosts: addressGuard.exactAllowedHosts,
+      allowedOrigins: [...config.allowedOrigins, ...addressGuard.allowedOrigins],
       devMode: config.devMode,
     },
   );
@@ -473,6 +507,80 @@ app.delete('/api/pairing/devices/:id', async (req, reply) => {
   store.save();
   return { ok: true };
 });
+// "My office web address": the owner pastes the tunnel/VPN domain
+// that already points at this computer, and that exact host/origin
+// is allowed through the guard from then on — no config hand-editing.
+// Saving/removing/testing are master-only (see isMasterOnlyRoute);
+// the address itself is not a secret, so a paired phone may read it.
+// It is stored in config.local.json only, never in company backups.
+app.get('/api/office-address', async () => ({
+  address: config.officeAddress?.origin ?? null,
+}));
+
+app.put('/api/office-address', async (req, reply) => {
+  const body = (req.body ?? {}) as { address?: unknown };
+  const parsed = parseOfficeAddress(body.address);
+  if (!parsed.ok) {
+    return reply.code(400).send({ error: OFFICE_ADDRESS_ERRORS[parsed.error], errorCode: parsed.error });
+  }
+  const previous = config.officeAddress?.origin ?? null;
+  try {
+    writeOfficeAddressToConfigFile(config.configPath ?? 'config.local.json', parsed.address.origin);
+  } catch (err) {
+    return reply.code(500).send({ error: err instanceof Error ? err.message : 'Could not save.' });
+  }
+  config.officeAddress = parsed.address;
+  if (previous && previous !== parsed.address.origin) terminateAllDeviceSockets();
+  store.audit(
+    'office-address.saved',
+    `Office web address set to ${parsed.address.origin}; phones may now connect through it after pairing`,
+  );
+  store.save();
+  return { ok: true, address: parsed.address.origin };
+});
+
+app.delete('/api/office-address', async (_req, reply) => {
+  const previous = config.officeAddress?.origin ?? null;
+  try {
+    writeOfficeAddressToConfigFile(config.configPath ?? 'config.local.json', null);
+  } catch (err) {
+    return reply.code(500).send({ error: err instanceof Error ? err.message : 'Could not save.' });
+  }
+  config.officeAddress = null;
+  // Immediate: the guard refuses that host from the next request,
+  // and live device sockets (which may have come through it) end now.
+  terminateAllDeviceSockets();
+  if (previous) {
+    store.audit(
+      'office-address.removed',
+      `Office web address ${previous} removed; devices can no longer connect through it`,
+    );
+    store.save();
+  }
+  return { ok: true, address: null };
+});
+
+const addressTestAttempts: number[] = [];
+app.post('/api/office-address/test', async (_req, reply) => {
+  const address = config.officeAddress ?? null;
+  if (!address) {
+    return reply.code(400).send({ error: 'Save your office web address first, then test it.' });
+  }
+  const now = Date.now();
+  while (addressTestAttempts.length && now - addressTestAttempts[0] >= 60_000) {
+    addressTestAttempts.shift();
+  }
+  if (addressTestAttempts.length >= 5) {
+    return reply
+      .code(429)
+      .send({ error: 'Too many address tests in a minute. Wait a moment and try again.' });
+  }
+  addressTestAttempts.push(now);
+  // Bounded probe: only the saved address, only /api/welcome, no
+  // redirects followed, no credentials (see probeOfficeAddress).
+  return probeOfficeAddress(address);
+});
+
 // The browser gets active work plus the newest slice of history and
 // honest totals (publicState); the full history stays in the saved
 // file and is reachable through GET /api/tasks search/paging.
@@ -1011,7 +1119,9 @@ app.post('/api/architect/apply', async (req, reply) => {
     return notes;
   });
   if ('error' in result)
-    return reply.code(result.stale ? 409 : 400).send({ error: result.error, stale: result.stale });
+    return reply
+      .code(result.stale ? 409 : 400)
+      .send({ error: result.error, stale: result.stale, preview: result.preview });
   return result;
 });
 
@@ -1204,6 +1314,7 @@ app.post('/api/tasks', async (req, reply) => {
     outward?: boolean;
     confidential?: boolean;
     modelOverrideId?: string | null;
+    flowEmployeeIds?: string[];
   };
   // Bound active work: every mutation rewrites and rebroadcasts state,
   // so an unbounded queue (buggy client, injected agent) is an O(n^2)
@@ -1223,6 +1334,7 @@ app.post('/api/tasks', async (req, reply) => {
       outward: body.outward,
       confidential: body.confidential,
       modelOverrideId: body.modelOverrideId ?? null,
+      flowEmployeeIds: body.flowEmployeeIds,
     });
     return task;
   } catch (err) {
@@ -1304,6 +1416,28 @@ app.post(
   '/api/tasks/:id/redispatch',
   emptyAction('dispatching a task again', (id) => redispatchTask(store, config, id)),
 );
+
+// Boss passes work to another employee by hand, with a note. The
+// chain rules (confidential eligibility, hop cap, running refusal)
+// live in dispatch.passTask and answer in plain words.
+app.post('/api/tasks/:id/pass', async (req, reply) => {
+  const parsed = parseBody(req.body ?? {}, PASS_TASK_SPEC, {
+    required: ['toEmployeeId'],
+    what: 'passing a task',
+  });
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  try {
+    return passTask(
+      store,
+      config,
+      (req.params as { id: string }).id,
+      parsed.value.toEmployeeId as string,
+      (parsed.value.note as string | undefined) ?? '',
+    );
+  } catch (err) {
+    return reply.code(400).send({ error: String(err instanceof Error ? err.message : err) });
+  }
+});
 
 app.patch('/api/employees/:id', async (req, reply) => {
   const employee = store.state.employees.find((e) => e.id === (req.params as { id: string }).id);

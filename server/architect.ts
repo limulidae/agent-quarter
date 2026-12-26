@@ -194,6 +194,7 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
       prompt: str(20000, true),
       outward: bool,
       confidential: bool,
+      flowEmployeeIds: { kind: 'idList' as const },
     },
   },
   cancel_task: { group: 'tasks', required: ['taskId'], spec: { taskId: str(100, true) } },
@@ -341,7 +342,11 @@ export function architectSystemPrompt(state: OfficeState): string {
     '- {"op":"set_theme","presetId":"night-neon"}  (or a saved design id/name) and/or "theme":{...partial theme fields...}',
     '- {"op":"save_theme_preset","name":"My Planet"}  (saves the office design after earlier ops under that name)',
     '- {"op":"set_company_name","name":"..."}',
-    '- {"op":"dispatch_task","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false}',
+    '- {"op":"dispatch_task","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false,"flowEmployeeIds":["<id or ref>", "..."]}',
+    '  flowEmployeeIds (optional) is the passing order after the first employee: each colleague gets the work',
+    '  with the conversation so far when the previous one finishes. Use it when the boss asks for a sequence',
+    '  like "Cody fixes it, then Rhea reviews". At most 7 more people; confidential work only flows to',
+    '  colleagues who can run it on an internal model (the office refuses otherwise, visibly).',
     '- {"op":"cancel_task","taskId":"<active task id>"}',
     '',
     'Rules:',
@@ -429,6 +434,7 @@ interface SimResult {
     prompt: string;
     outward: boolean;
     confidential: boolean;
+    flowEmployeeIds: string[];
   }[];
   cancels: string[];
 }
@@ -1077,12 +1083,21 @@ export function simulatePlan(
             error: 'The AI plan gives a task to an employee who does not exist. Nothing was changed.',
           };
         }
+        const flowEmployeeIds = ((op.flowEmployeeIds as string[] | undefined) ?? []).map(
+          (ref) => resolve(ref) ?? '',
+        );
+        if (flowEmployeeIds.some((id) => !sim.employees.some((e) => e.id === id))) {
+          return {
+            error: 'The AI plan passes work to an employee who does not exist. Nothing was changed.',
+          };
+        }
         dispatches.push({
           employeeId,
           title: (op.title as string).trim(),
           prompt: op.prompt as string,
           outward: (op.outward as boolean | undefined) ?? false,
           confidential: (op.confidential as boolean | undefined) ?? false,
+          flowEmployeeIds,
         });
         push(
           {
@@ -1091,6 +1106,7 @@ export function simulatePlan(
             prompt: op.prompt as string,
             outward: String(op.outward ?? false),
             confidential: String(op.confidential ?? false),
+            flow: [employeeId, ...flowEmployeeIds].map(empName).join(' → '),
           },
           [],
           op.outward ? 'outward' : 'dispatch',
@@ -1261,7 +1277,7 @@ export function applyPlan(
   runTaskOps: (result: SimResult) => string[],
 ):
   | { ok: true; applied: number; backupFile: string; taskNotes: string[] }
-  | { error: string; stale?: boolean } {
+  | { error: string; stale?: boolean; preview?: PreviewOp[] } {
   if (companyFingerprint(store.state) !== plan.fingerprint) {
     return {
       stale: true,
@@ -1272,6 +1288,39 @@ export function applyPlan(
   const simulated = simulatePlan(store.state, plan.ops, selected);
   if ('error' in simulated) return { error: simulated.error };
   const { result } = simulated;
+  // #100: tasks are excluded from the fingerprint (#87), so work that
+  // appeared after the preview would be cancelled/moved by a
+  // department delete without ever being named. Compare the fresh
+  // simulation's consequences with the approved preview: anything
+  // extra applies NOTHING and returns the new preview for a fresh
+  // approval — no new AI call needed.
+  const approvedByIndex = new Map(plan.preview.map((op) => [op.index, op]));
+  const extra: string[] = [];
+  for (const op of result.preview) {
+    const approved = approvedByIndex.get(op.index);
+    for (const cons of op.consequences) {
+      const approvedNames = new Set(
+        approved?.consequences.find((c) => c.code === cons.code)?.names ?? [],
+      );
+      for (const name of cons.names) {
+        if (!approvedNames.has(name)) extra.push(name);
+      }
+    }
+  }
+  if (extra.length > 0) {
+    // The stored plan now carries the preview the boss is about to
+    // see, so approving THAT preview applies exactly what it names.
+    const merged = new Map(plan.preview.map((op) => [op.index, op]));
+    for (const op of result.preview) merged.set(op.index, op);
+    plan.preview = [...merged.values()].sort((a, b) => a.index - b.index);
+    return {
+      stale: true,
+      preview: result.preview,
+      error:
+        `Work appeared since this preview was made, and applying it would now also affect: ${extra.join(', ')}. ` +
+        'Nothing was applied. Review the updated preview and approve again if that is still what you want.',
+    };
+  }
   if (result.preview.length === 0) return { error: 'No changes were selected, so nothing was applied.' };
 
   let backupFile: string;

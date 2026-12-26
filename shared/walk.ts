@@ -179,6 +179,8 @@ export interface SeatPoint {
   id: string;
   x: number;
   z: number;
+  /** Collision radius in world units (scaled by department size). */
+  radius?: number;
 }
 
 /** Nearest employee seat within reach, for the "press E" prompt. */
@@ -202,20 +204,22 @@ export function nearestSeat(
 /** Push the walker out of seat circles so they cannot stand inside a desk. */
 export function resolveSeatCollision(
   pos: { x: number; z: number },
-  seats: Array<{ x: number; z: number }>,
+  seats: Array<{ x: number; z: number; radius?: number }>,
   radius = 0.85,
 ): { x: number; z: number } {
   let { x, z } = pos;
   for (const seat of seats) {
+    // #105: seats are world positions; radius scales with the pod.
+    const r = seat.radius ?? radius;
     const dx = x - seat.x;
     const dz = z - seat.z;
     const dist = Math.hypot(dx, dz);
-    if (dist >= radius) continue;
+    if (dist >= r) continue;
     if (dist < 1e-6) {
-      z = seat.z + radius;
+      z = seat.z + r;
     } else {
-      x = seat.x + (dx / dist) * radius;
-      z = seat.z + (dz / dist) * radius;
+      x = seat.x + (dx / dist) * r;
+      z = seat.z + (dz / dist) * r;
     }
   }
   return clampWalkPosition(x, z);

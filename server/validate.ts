@@ -26,7 +26,8 @@ export type FieldSpec =
   | { kind: 'floor' }
   | { kind: 'adapter' }
   | { kind: 'adapters' }
-  | { kind: 'stringList' };
+  | { kind: 'stringList' }
+  | { kind: 'idList' };
 
 export type BodySpec = Record<string, FieldSpec>;
 
@@ -112,6 +113,19 @@ export function parseBody(
         out[key] = [...new Set(raw as string[])];
         break;
       }
+      case 'idList': {
+        // Ordered ids where repeats are meaningful (a work flow may
+        // legitimately return to an earlier colleague), so no dedupe.
+        if (
+          !Array.isArray(raw) ||
+          raw.length > 16 ||
+          raw.some((v) => typeof v !== 'string' || v.length > 100 || !v.trim())
+        ) {
+          return { error: `${key} must be a list of employee ids.` };
+        }
+        out[key] = [...(raw as string[])];
+        break;
+      }
     }
   }
   if (options.partial && Object.keys(out).length === 0) {
@@ -174,6 +188,12 @@ export const TASK_SPEC: BodySpec = {
   outward: { kind: 'boolean' },
   confidential: { kind: 'boolean' },
   modelOverrideId: { kind: 'nullableString', max: 100 },
+  flowEmployeeIds: { kind: 'idList' },
+};
+
+export const PASS_TASK_SPEC: BodySpec = {
+  toEmployeeId: { kind: 'string', max: 100, nonEmpty: true },
+  note: { kind: 'string', max: 2000 },
 };
 
 /**

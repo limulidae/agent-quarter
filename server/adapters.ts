@@ -195,8 +195,11 @@ export function childEnv(templateEnv?: Record<string, string>, passEnv?: string[
  * strips them from the ambient environment on purpose, but then a CLI
  * that worked in the user's terminal fails here with its own "not
  * signed in" and no hint why. Names only — values are never read into
- * a message. GH_TOKEN/SSH_AUTH_SOCK ride along for every CLI: agents
- * shell out to git/gh inside tasks.
+ * a message. GH_TOKEN/GITHUB_TOKEN/SSH_AUTH_SOCK are NOT on the
+ * general list (#101): macOS/Linux desktops always set SSH_AUTH_SOCK
+ * and no AI program signs in with it, so naming it on every failure
+ * hid the real reason. They are named only when the program's own
+ * error mentions git/SSH/GitHub (see strippedEnvNote).
  */
 const KNOWN_SIGNIN_ENV: Record<string, string[]> = {
   claude: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_BASE_URL'],
@@ -207,20 +210,25 @@ const KNOWN_SIGNIN_ENV: Record<string, string[]> = {
   opencode: ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENAI_BASE_URL', 'ANTHROPIC_BASE_URL'],
   codex: ['OPENAI_API_KEY', 'OPENAI_BASE_URL'],
 };
-const ALWAYS_KNOWN_SIGNIN_ENV = ['GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK'];
+const CONTEXTUAL_SIGNIN_ENV = ['GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK'];
 
 /** Known sign-in vars present in this process but stripped for the child. */
 export function strippedSigninEnvVars(
   command: string,
   templateEnv?: Record<string, string>,
   passEnv?: string[],
+  errorText?: string,
 ): string[] {
   const base =
     command
       .split(/[\\/]/)
       .pop()
       ?.replace(/\.(cmd|bat|exe)$/i, '') ?? command;
-  const known = [...(KNOWN_SIGNIN_ENV[base] ?? []), ...ALWAYS_KNOWN_SIGNIN_ENV];
+  // #101: git/SSH/GitHub variables only when the failure itself
+  // speaks of git, SSH or GitHub — never as a blanket blame.
+  const contextual =
+    errorText && /\b(git|ssh|github|gh)\b/i.test(errorText) ? CONTEXTUAL_SIGNIN_ENV : [];
+  const known = [...(KNOWN_SIGNIN_ENV[base] ?? []), ...contextual];
   return [...new Set(known)].filter(
     (name) =>
       process.env[name] !== undefined &&
@@ -236,8 +244,9 @@ export function strippedEnvNote(
   command: string,
   templateEnv?: Record<string, string>,
   passEnv?: string[],
+  errorText?: string,
 ): string {
-  const stripped = strippedSigninEnvVars(command, templateEnv, passEnv);
+  const stripped = strippedSigninEnvVars(command, templateEnv, passEnv, errorText);
   if (stripped.length === 0) return '';
   return (
     ` Note: ${stripped.join(', ')} ${stripped.length === 1 ? 'is' : 'are'} set on this computer, ` +
@@ -345,8 +354,9 @@ export function runCli(
             // #88: on Windows a helper of an already-exited main program
             // cannot be found and killed; do not claim otherwise.
             `${process.platform === 'win32' ? ' (on Windows, helper programs it started may still be running)' : ''}. ` +
-            `Try again, or give this employee a different brain in Organization.` +
-            strippedEnvNote(command, template.env, template.passEnv),
+            `Try again, or give this employee a different brain in Organization.`,
+            // #101: no sign-in note after a time limit — it is not a
+            // sign-in failure and the note only hides the real reason.
         });
       });
     }, timeoutMs);
@@ -389,7 +399,7 @@ export function runCli(
           output: stdout.trim(),
           error:
             `${friendlyCliName(command)} stopped with an error (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : ''}` +
-            strippedEnvNote(command, template.env, template.passEnv),
+            strippedEnvNote(command, template.env, template.passEnv, stderr),
         });
       }
     });
@@ -560,7 +570,22 @@ export function buildPrompt(employee: Employee, task: Task): string {
     typeof employee.instructions === 'string' && employee.instructions.trim()
       ? `\n\n[Standing instructions from the boss — follow these on every task]\n${employee.instructions.trim()}`
       : '';
-  const base = `You are ${employee.name} (${employee.title}).${standing}\n\nTask: ${task.title}\n\n${task.prompt}`;
+  // Work-chain context: a colleague passed this to you. The thread so
+  // far (boss request, handoff notes, result summaries) rides along so
+  // you do not redo finished work. Capped: the full record lives in
+  // the office UI, the prompt only needs the working context.
+  const thread = Array.isArray(task.thread) ? task.thread : [];
+  const chainContext =
+    (task.hopIndex ?? 0) > 0 && thread.length > 0
+      ? `\n\n[Passed to you by a colleague — conversation so far]\n${thread
+          .slice(-12)
+          .map(
+            (m) =>
+              `${m.fromName}${m.toName ? ` → ${m.toName}` : ''}: ${String(m.message ?? '').slice(0, 1200)}`,
+          )
+          .join('\n')}${task.handoffNote ? `\n\n[Note for you] ${task.handoffNote}` : ''}`
+      : '';
+  const base = `You are ${employee.name} (${employee.title}).${standing}\n\nTask: ${task.title}\n\n${task.prompt}${chainContext}`;
   if (task.phase === 'draft') {
     return `${base}\n\n[Draft phase] This is an outward-action task (send mail / comment / merge / print). Produce only the complete draft or execution plan for approval: the exact content that would be sent/commented/merged/printed. Do NOT actually send, comment, merge, or print, and do not call any tool with outward effects.`;
   }
@@ -590,7 +615,58 @@ export function buildPrompt(employee: Employee, task: Task): string {
       `Never claim performed:true unless the action actually happened.`
     );
   }
-  return base;
+  // Ordinary work may be passed to a colleague when your part is done
+  // (e.g. you fixed it, a reviewer should check it). The marker format
+  // is described inline, never as its own line, so an echoed prompt
+  // cannot manufacture a handoff. The office validates the colleague
+  // (exists, not you, allowed for confidential work, chain not too
+  // long) before anything is dispatched.
+  const candidates = Array.isArray(task.handoffCandidates) ? task.handoffCandidates : [];
+  const handoffHint =
+    candidates.length > 0
+      ? `\n\n[Passing work on] If a colleague should take the next step, end your reply with exactly one final line starting with the marker AQ_HANDOFF: followed by JSON like {"to": "<colleague name>", "note": "<what you did and what they should check or do next>"}. Colleagues you may pass to: ${candidates.join(', ')}. Only pass when there is a real next step for them; otherwise just finish.`
+      : '';
+  return base + handoffHint;
+}
+
+/** A colleague handoff requested at the end of a result. */
+export interface HandoffRequest {
+  /** Colleague name or employee id, exactly as the agent wrote it. */
+  to: string;
+  note: string;
+  /** The output with the marker line removed, for display/storage. */
+  cleaned: string;
+}
+
+export function parseHandoff(output: string): HandoffRequest | null {
+  const lines = output.split(/\r?\n/);
+  const markers = lines.filter((l) => l.trim().startsWith('AQ_HANDOFF:'));
+  if (markers.length !== 1) return null;
+  // The marker must be the last non-empty line, or the line right
+  // before a final AQ_RESULT verdict (outward execute). A marker
+  // quoted mid-output is content, not a request.
+  const nonEmpty = lines.filter((l) => l.trim() !== '');
+  const last = nonEmpty[nonEmpty.length - 1]?.trim() ?? '';
+  const secondLast = nonEmpty[nonEmpty.length - 2]?.trim() ?? '';
+  const marker = markers[0].trim();
+  if (last !== marker && !(last.startsWith('AQ_RESULT:') && secondLast === marker)) return null;
+  try {
+    const parsed = JSON.parse(marker.slice('AQ_HANDOFF:'.length).trim()) as {
+      to?: unknown;
+      note?: unknown;
+    };
+    if (typeof parsed.to !== 'string' || !parsed.to.trim()) return null;
+    return {
+      to: parsed.to.trim().slice(0, 200),
+      note: typeof parsed.note === 'string' ? parsed.note.trim().slice(0, 2000) : '',
+      cleaned: lines
+        .filter((l) => l.trim() !== marker)
+        .join('\n')
+        .trimEnd(),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** Marker the execute phase must emit so `done` is never assumed from exit code 0. */

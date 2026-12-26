@@ -8,6 +8,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Employees pass work to each other**: give a task a passing order
+  (Cody fixes → Rhea reviews → Chad writes the note) under More
+  options, pass any task by hand with a note, let employees request a
+  handoff themselves via a validated `AQ_HANDOFF:` marker, or ask the
+  AI architect to set up the flow. Every hop is a real dispatch on
+  the receiver's own brain with the conversation so far in their
+  prompt; outward hops still draft and wait for approval. The full
+  thread (who → whom, when, note, result summary) shows in task
+  detail, on employee/walk cards, and in the task-history export
+  (confidential message text redacted there). Guards: 8-hop cap,
+  ping-pong stop, confidential work only to internal-model colleagues
+  with a plain refusal otherwise, cancel stops the chain, every hop
+  audit-logged.
+
+- **One-click office web address**: owners who already reach the
+  office through their own domain/tunnel/VPN no longer hand-edit
+  `allowedHosts`/`allowedOrigins`. Paste the address once under
+  **Connect phone → My office web address** and the Host/Origin guard
+  allows exactly that host/origin (no wildcards, subdomains,
+  lookalikes, or other ports), pairing QR codes use it, and
+  **Test my address** probes only `/api/welcome` on the saved origin
+  (no redirects followed, no credentials sent) with a plain-language
+  verdict — including "sign-in protection in front is fine" for
+  Cloudflare-Access-style setups. The address lives in local config
+  only (never company backups), changing it is master-key only and
+  audit-logged, and removing it immediately refuses that host and
+  ends live device connections. Agent Quarter still never publishes
+  itself: without the owner's tunnel/VPN/domain there is nothing for
+  a phone to reach.
+
 - **Standing instructions per employee**: tell each employee how to
   always work ("check email, GitHub issues and the bug system;
   summarize before acting") once, in the employee form or through the

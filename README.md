@@ -94,16 +94,23 @@ computer.
 Pairing alone does not put your office on the internet, and it does
 not make the office reachable from anywhere. The phone must be able
 to reach the office address — the same network, a VPN/Tailscale, or
-your own reverse proxy — **and** that address must be allowed via
-`allowedHosts`/`allowedOrigins` in `config.local.json`, or the
-server refuses it. For access away from home, a VPN or Tailscale is
-the safest route; if you expose the office through a public domain
+your own reverse proxy/domain. If you already have such an address,
+paste it once under **Connect phone → My office web address** and
+tap **Save address**: the office then lets exactly that address in
+(no config editing; subdomains and lookalikes stay refused), the QR
+code uses it, and **Test my address** checks it answers. Removing
+the address cuts that route off immediately, including live phone
+connections. For access away from home, a VPN or Tailscale is the
+safest route; if you expose the office through a public domain
 instead, the key and pairing are what keep everyone else out —
 never share them.
 
 **Your key stays on your computer.** It is saved only in a local file
 (`config.local.json`) that is never uploaded or shared, and it is only ever
-sent to the AI provider you chose. You can remove it any time in setup.
+sent to the AI provider you chose. You can remove it any time in setup;
+disconnecting a service removes its key from that file, and any older
+settings backup kept for a format update has its keys stripped out on
+the next start, so a removed key does not linger in a copy.
 Demo mode needs no key at all — every employee answers with clearly labeled fake replies and nothing is ever sent out, so you
 can explore safely before spending anything. Demo is a separate on/off
 switch: turning it on or off never touches your real services, keys, default
@@ -114,9 +121,12 @@ service, and the banner then offers **Turn demo off** directly.
 > **Windows / Mac warning on first launch?** These builds are not yet
 > signed with paid Microsoft/Apple certificates, so Windows SmartScreen
 > may say "Windows protected your PC" (click **More info → Run anyway**)
-> and macOS may refuse the first open (right-click `Agent Quarter.app` →
-> **Open** → **Open**). That is expected for unsigned open-source builds,
-> and only needed once.
+> macOS may refuse the first open: on macOS 15 and newer open
+> **System Settings → Privacy & Security**, scroll down and click
+> **Open Anyway**, then confirm (right-click → Open no longer works
+> there); on older macOS, right-click `Agent Quarter.app` → **Open**
+> → **Open**. That is expected for unsigned
+> open-source builds, and only needed once.
 
 ### Where your company lives, and how upgrading works
 
@@ -133,6 +143,18 @@ and shows a plain notice that everything carried over; if anything
 goes wrong it stops with your original data untouched. Opening
 newer data with an older app is refused with an explanation instead
 of mangling it.
+
+**Coming from 0.1.0?** That version kept the company in `data/` and
+the settings in `config.local.json`, both *inside its own folder* —
+so do **not** delete that folder before the first start of the new
+version. Keep the old folder next to the new download and start the
+new one once: the old company beside it is found and copied into
+the user data folder (the old folder is left untouched), and the
+start window says so. If several old folders sit beside it, it
+names them instead of guessing; then copy the one you want —
+its `data` folder contents and `config.local.json` — into the user
+data folder yourself. Only delete the old folder once the office
+opens with your company in it.
 
 ## Screenshot
 
@@ -246,6 +268,28 @@ still works for ordinary tasks.
 - **Execute phase must prove it**: exit code 0 is not proof an outward action happened. The execute prompt requires a final `AQ_RESULT: {"performed": true, "evidence": "<link/id>"}` line; without `performed: true` the task ends as `needs_verification` (never `done`, and never auto-retried on a fallback model, which could act twice). This is the agent's self-report, not independent proof — check the evidence, then in the Approvals tab choose **It already happened — mark as done**, **Close without doing it**, or **Approve again** (only if it did not happen) to re-approve the same preserved draft. A pretend demo draft is never executed as written: approving it after connecting a real service writes a real draft first for your approval. A server restart during the execute phase also ends as `needs_verification` (check first); an approved task that was only queued returns to awaiting approval, since nothing had started. If no runtime can execute at all (chat-only API or demo mode), nothing is attempted: tool-less candidates are skipped in favor of a CLI fallback, and otherwise the task returns to awaiting approval with a fresh approval so you can fix the setup and approve again. To let an employee actually perform actions, allow the specific tools in local config, e.g. Claude Code: `"args": ["-p", "{prompt}", "--model", "{model}", "--allowedTools", "Bash(gh pr comment *)"]`.
 - **One task per employee**: dispatches to the same employee (manual, routine, or approval execute phase) queue FIFO with visible `queued` status instead of running concurrently in one workspace. Different employees run in parallel.
 - **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
+
+## Employees pass work to each other
+
+Work does not have to stop with one person. When you give a task, open
+**More options → Then pass to** and pick the order — Cody fixes the
+login bug, then Rhea reviews it, then Chad writes the release note.
+Each colleague gets the work when the previous one finishes, with the
+whole conversation so far (your request, handoff notes, result
+summaries) in their prompt, and every hop is a real run on that
+employee's own brain — outward hops still draft first and wait for
+your approval, so a handoff never bypasses the gate. Employees can
+also pass work on themselves: the prompt tells them they may end with
+an `AQ_HANDOFF:` line naming a colleague and what to check next, and
+the office validates it before dispatching. You can pass any task by
+hand from its detail view (**Pass to a colleague**, with a note), and
+the AI architect can set up a flow too ("Cody fixes it, then Rhea
+reviews"). The full conversation — who passed what to whom, when, and
+the note they left — is in the task detail, on each employee's card,
+and in the task-history export. Chains stop visibly instead of
+looping: at most 8 employees, no ping-pong, confidential work only
+passes to colleagues who can run it on an internal model (refused in
+plain words otherwise), and cancelling a step stops the chain.
 
 ## Walk inside your office
 

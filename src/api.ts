@@ -102,9 +102,9 @@ async function requestJson<T>(path: string, init: RequestInit, label: string): P
   // Read text first: a proxy/server error page is not JSON, and a
   // SyntaxError must never hide the real status from the user.
   const text = await res.text();
-  let data: (T & { error?: string }) | null;
+  let data: (T & { error?: string; errorCode?: string }) | null;
   try {
-    data = text ? (JSON.parse(text) as T & { error?: string }) : null;
+    data = text ? (JSON.parse(text) as T & { error?: string; errorCode?: string }) : null;
   } catch {
     data = null;
   }
@@ -112,8 +112,14 @@ async function requestJson<T>(path: string, init: RequestInit, label: string): P
     // Keep the status machine-readable: the token gate keys off 401,
     // and the server's plain "unauthorized" body alone hid it, leaving
     // signed-out visitors on a "cannot reach server" skeleton.
-    const err = new Error(data?.error ?? `${label} ${res.status}`) as Error & { status?: number };
+    const err = new Error(data?.error ?? `${label} ${res.status}`) as Error & {
+      status?: number;
+      errorCode?: string;
+      data?: unknown;
+    };
     err.status = res.status;
+    err.errorCode = data?.errorCode;
+    err.data = data;
     throw err;
   }
   if (data === null) throw new Error(`${label}: empty or unreadable answer (${res.status})`);
@@ -170,6 +176,31 @@ export async function revokeDevice(id: string): Promise<{ ok: boolean }> {
     `/api/pairing/devices/${encodeURIComponent(id)}`,
     { method: 'DELETE', headers: headers() },
     'devices',
+  );
+}
+
+/** The saved office web address (tunnel/VPN domain), or null. */
+export async function fetchOfficeAddress(): Promise<{ address: string | null }> {
+  return requestJson('/api/office-address', { headers: headers() }, 'office address');
+}
+
+export async function saveOfficeAddress(address: string): Promise<{ address: string }> {
+  return requestJson(
+    '/api/office-address',
+    { method: 'PUT', headers: headers(true), body: JSON.stringify({ address }) },
+    'office address',
+  );
+}
+
+export async function removeOfficeAddress(): Promise<{ address: null }> {
+  return requestJson('/api/office-address', { method: 'DELETE', headers: headers() }, 'office address');
+}
+
+export async function testOfficeAddress(): Promise<{ kind: string; detail: string }> {
+  return requestJson(
+    '/api/office-address/test',
+    { method: 'POST', headers: headers(true), body: '{}' },
+    'office address test',
   );
 }
 

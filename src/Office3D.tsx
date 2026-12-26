@@ -1997,6 +1997,8 @@ interface Orbit {
 interface SceneRefs {
   world: THREE.Group;
   people: THREE.Group[];
+  /** #105: world-space seat circles, computed once per world build. */
+  seats: Array<{ id: string; x: number; z: number; radius: number }>;
   orbit: Orbit;
   placeCamera: () => void;
   framedFloor: number | 'all' | null;
@@ -2079,6 +2081,9 @@ export default function Office3D({
     exitWalkRef.current = onExitWalk;
   }, [onExitWalk]);
   const sceneRef = useRef<SceneRefs | null>(null);
+  // #106: walk effect must re-run once the scene exists (it is declared
+  // before the scene-creation effect).
+  const [sceneReady, setSceneReady] = useState(false);
   const [nearId, setNearId] = useState<string | null>(null);
   const nearIdRef = useRef<string | null>(null);
   const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
@@ -2113,7 +2118,7 @@ export default function Office3D({
     wasWalkRef.current = walk;
     applyLabelMode(refs.world, walk);
     refs.requestRender();
-  }, [walk]);
+  }, [walk, sceneReady]);
 
   // Keyboard walking. Ignored while typing in a form; Esc leaves.
   useEffect(() => {
@@ -2231,6 +2236,7 @@ export default function Office3D({
     const refs: SceneRefs = {
       world,
       people: [],
+      seats: [],
       orbit,
       placeCamera,
       framedFloor: null,
@@ -2263,6 +2269,7 @@ export default function Office3D({
       },
     };
     sceneRef.current = refs;
+    setSceneReady(true);
 
     // Render-loop wake-up, assigned once the loop exists below. Handlers
     // defined earlier (resize, drag, wheel) call through this indirection.
@@ -2548,13 +2555,7 @@ export default function Office3D({
             dt,
             keys.has('shift'),
           );
-          const next = resolveSeatCollision(
-            stepped,
-            refs.people.map((person) => ({
-              x: person.position.x,
-              z: person.position.z,
-            })),
-          );
+          const next = resolveSeatCollision(stepped, refs.seats);
           refs.walk.x = next.x;
           refs.walk.z = next.z;
         }
@@ -2568,12 +2569,7 @@ export default function Office3D({
         camera.lookAt(look);
         if (ts - lastNearTs > 180) {
           lastNearTs = ts;
-          const seats = refs.people.map((person) => {
-            const pos = new THREE.Vector3();
-            person.getWorldPosition(pos);
-            return { id: person.userData.employeeId as string, x: pos.x, z: pos.z };
-          });
-          const near = nearestSeat({ x: refs.walk.x, z: refs.walk.z }, seats);
+          const near = nearestSeat({ x: refs.walk.x, z: refs.walk.z }, refs.seats);
           refs.walk.nearId = near?.id ?? null;
           if (nearIdRef.current !== refs.walk.nearId) {
             nearIdRef.current = refs.walk.nearId;
@@ -3813,6 +3809,21 @@ export default function Office3D({
     }
     refs.walkers = walkers;
     refs.people = people;
+    // #105: person.position is local to its department pod; collision
+    // and the near prompt need world positions, radius scaled by pod.
+    world.updateMatrixWorld(true);
+    refs.seats = people.map((person) => {
+      const pos = new THREE.Vector3();
+      person.getWorldPosition(pos);
+      const scale = new THREE.Vector3();
+      person.getWorldScale(scale);
+      return {
+        id: person.userData.employeeId as string,
+        x: pos.x,
+        z: pos.z,
+        radius: 0.85 * Math.max(scale.x, scale.z),
+      };
+    });
     refs.screens = people
       .map((person) => person.userData.liveScreen as LiveScreen | undefined)
       .filter((screen): screen is LiveScreen => Boolean(screen));

@@ -1,4 +1,4 @@
-import type { OfficeState, Task } from '../shared/types.js';
+import type { OfficeState, Task, ThreadMessage } from '../shared/types.js';
 
 /**
  * Task-history export (round 14): the whole history — live tasks plus
@@ -45,6 +45,17 @@ export interface ExportedTask {
   createdAt: string;
   updatedAt: string;
   archived: boolean;
+  /** Work chain: shared id across hops, 0-based hop, remaining flow. */
+  chainId: string | null;
+  hopIndex: number | null;
+  flowEmployeeIds: string[];
+  /**
+   * The chain conversation up to this hop. For confidential work the
+   * message text is redacted — who passed to whom and when stays, so
+   * the record is still auditable without carrying private content
+   * into a shareable file.
+   */
+  thread: ThreadMessage[];
 }
 
 export interface TaskHistoryExport {
@@ -90,6 +101,14 @@ function exportTask(
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     archived,
+    chainId: task.chainId ?? null,
+    hopIndex: task.hopIndex ?? null,
+    flowEmployeeIds: Array.isArray(task.flowEmployeeIds) ? task.flowEmployeeIds : [],
+    thread: (Array.isArray(task.thread) ? task.thread : []).map((m) =>
+      task.confidential || department?.confidentialOnlyInternal
+        ? { ...m, message: '[redacted: confidential]' }
+        : m,
+    ),
   };
 }
 

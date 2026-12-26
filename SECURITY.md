@@ -55,8 +55,17 @@ computer:
   file, so treat this as a speed bump, not a sandbox.
 - Phone pairing does not expose the office by itself. A paired phone
   must still reach the office address (same network, VPN/Tailscale, or
-  your own reverse proxy) and that address must be allowed via
-  `allowedHosts`/`allowedOrigins` in `config.local.json`. A paired
+  your own reverse proxy/domain). The owner can save that one exact
+  address under **Connect phone → My office web address** (stored as
+  `officeAddress` in `config.local.json`, local only, never in company
+  backups); the Host/Origin guard then allows exactly that host and
+  origin — no wildcards, subdomains, lookalikes, or other ports.
+  Saving/removing/testing the address is master-key only, changes are
+  audit-logged, and removing it immediately refuses that host and ends
+  live device connections. The address test fetches only
+  `/api/welcome` on the saved origin, follows no redirects, and sends
+  no credentials. Hand-edited `allowedHosts`/`allowedOrigins` still
+  work for advanced setups. A paired
   device session is also not the master key: it can view state,
   dispatch and approve work, run routines, and edit the org, but it
   cannot start pairing, revoke other devices, use setup routes,

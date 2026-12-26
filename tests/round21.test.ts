@@ -409,9 +409,15 @@ test('round21: GUI copy and reachability fixes are wired', () => {
 });
 
 test('round21: phone-pairing docs state reachability + allowlist honestly', () => {
+  // Updated when the one-click office web address shipped: the honest
+  // requirement is now "fill in your tunnel/VPN address once", and the
+  // docs must still never promise the office publishes itself.
   for (const path of ['README.md', 'README.zh-TW.md', 'SECURITY.md', 'site/index.html']) {
     const text = read(path);
-    assert.ok(text.includes('allowedHosts'), `${path} must name the allowlist requirement`);
+    assert.ok(
+      text.includes('My office web address') || text.includes('我的辦公室網址'),
+      `${path} must name the office-address setting`,
+    );
     assert.ok(!text.includes('approve work from anywhere'), `${path} must not promise anywhere`);
     assert.ok(!text.includes('隨時隨地都能'), `${path} must not promise anywhere (zh)`);
   }

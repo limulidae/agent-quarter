@@ -53,7 +53,7 @@ const en = {
   gatePairingFromLink: 'Connecting this device…',
   gateAdvanced: 'I have my key (advanced)',
   gateAdvancedBody:
-    'Your key is a long secret code created on your computer when the office first started. Find it in the Agent Quarter folder, in the file data/.session-token (or the AQ_TOKEN you set yourself). Paste it here — this device will remember it.',
+    'Your key is a long secret code created on your computer when the office first started. With the download package it is in your user data folder — Windows %APPDATA%\\AgentQuarter, Mac ~/Library/Application Support/AgentQuarter, Linux ~/.local/share/agent-quarter — in the file .session-token. With the start-file install it is in the Agent Quarter folder, in data/.session-token. (Or it is the AQ_TOKEN you set yourself.) Paste it here — this device will remember it.',
   gateKeyPlaceholder: 'Paste your key',
   gateKeySubmit: 'Open my office',
   gateWrongKey: 'That key did not open the office. Check you copied the whole line, with no extra spaces.',
@@ -68,7 +68,7 @@ const en = {
     'On your computer, download Agent Quarter and unzip it.',
     'Double-click Agent Quarter (Agent Quarter.bat on Windows, Agent Quarter.app on Mac). Your browser opens the setup wizard and signs you in automatically.',
     'Follow the wizard: name your company, connect your AI subscriptions or keys, pick your team’s brain. About a minute.',
-    'Then come back here: in the office, tap “Connect phone” and scan the QR code. This device must be able to reach the office address (same network, VPN, or your reverse proxy, allowed via allowedHosts/allowedOrigins in config) — pairing alone does not put the office on the internet.',
+    'Then come back here: in the office, tap “Connect phone” and scan the QR code. This device must be able to reach the office address (same network, VPN, or your reverse proxy, then fill that address in under “Connect phone” on the computer) — pairing alone does not put the office on the internet.',
   ],
   firstWhyTitle: 'Why a key at all?',
   firstWhyBody:
@@ -78,7 +78,7 @@ const en = {
   devicesButton: 'Connect phone',
   devicesTitle: 'Your devices',
   devicesBody:
-    'Connect a phone or tablet so you can check on the office and approve work. The phone must be able to reach this office address (same network, VPN, or your reverse proxy) and that address must be allowed via allowedHosts/allowedOrigins in config — pairing alone does not put the office on the internet. The code works once and expires in five minutes. A paired phone cannot change sign-in, keys, or replace the company; that needs the master key on this computer.',
+    'Connect a phone or tablet so you can check on the office and approve work. The phone must be able to reach this office address (same network, VPN, or your reverse proxy) Fill that address in below once, and this office will let exactly that address in — pairing alone does not put the office on the internet. The code works once and expires in five minutes. A paired phone cannot change sign-in, keys, or replace the company; that needs the master key on this computer.',
   devicesShowCode: 'Show pairing QR code',
   devicesCodeHint: 'Scan with the phone camera, or open this address on the phone and type the six digits.',
   devicesExpires: (seconds: number) =>
@@ -86,7 +86,7 @@ const en = {
   devicesExpired: 'That code expired. Show a new one.',
   devicesAddressLabel: 'Address the phone will open',
   devicesLocalWarning:
-    'This address only works on this computer. To connect a phone, first open the office through the address your phone can reach (your domain, or your VPN/Tailscale address), then show the code.',
+    'This address only works on this computer. Save your office web address above, and the QR code will use it.',
   devicesListTitle: 'Connected devices',
   devicesNone: 'No phones or tablets connected yet.',
   devicesThis: 'this device',
@@ -95,6 +95,38 @@ const en = {
   devicesRevokeConfirm: (name: string) => `Remove “${name}”? It will no longer be able to open the office.`,
   devicesError: 'Something went wrong. Try again.',
   devicesLoading: 'Loading devices…',
+  officeAddressTitle: 'My office web address',
+  officeAddressBody:
+    'Already have a domain, tunnel, or VPN address that points at this computer? Paste it here once — this office will let exactly that address in, and the QR code will use it. Agent Quarter does not publish itself to the internet; without your tunnel/VPN/domain, there is nothing for a phone to reach.',
+  officeAddressPlaceholder: 'https://office.example.com',
+  officeAddressSave: 'Save address',
+  officeAddressSaved: (address: string) => `Saved. Phones can now connect through ${address} after pairing.`,
+  officeAddressCurrent: (address: string) => `Phones connect through ${address}.`,
+  officeAddressRemove: 'Remove address',
+  officeAddressRemoveConfirm:
+    'Remove this address? Phones will no longer be able to connect through it, and connected phones will be signed out of live updates immediately.',
+  officeAddressRemoved: 'Address removed. That address can no longer reach the office.',
+  officeAddressTest: 'Test my address',
+  officeAddressTesting: 'Testing…',
+  officeAddressMasterOnly:
+    'Changing the office web address needs the master key on the computer where Agent Quarter runs.',
+  officeAddressErrors: {
+    empty: 'Paste your office web address first.',
+    wildcard: 'Wildcards are not allowed. Paste the one exact address your phone will open.',
+    credentials: 'That address contains a username or password. Paste only the address itself.',
+    path: 'Paste only the address itself, without a page path.',
+    scheme: 'The address must start with https:// (or http:// on your own network).',
+    local: 'That address only works on this computer. Paste the address your phone can reach.',
+    invalid: 'That does not look like a web address. Try https://office.example.com.',
+  } as Record<string, string>,
+  officeAddressProbe: {
+    reachable: 'Your office answered at that address. Show the QR code and scan it with your phone.',
+    protected:
+      'Something in front of the office (like Cloudflare Access) asks for sign-in first. That is fine — your phone signs in there, then connects here.',
+    redirect: 'That address sends visitors somewhere else. Paste the final address your phone opens.',
+    unreachable:
+      'That address did not answer as your office. Check the spelling, and that your tunnel/VPN is running and points at this computer.',
+  } as Record<string, string>,
   subtitle: (depts: number, floors: number, employees: number) =>
     `${depts} departments · ${floors} floors · ${employees} employees`,
   tabOffice: 'Office',
@@ -148,6 +180,20 @@ const en = {
   dispatchedApproval: 'Draft phase started. You will approve the exact draft before anything is sent.',
   dispatched: 'On it! Your employee is working.',
   taskTitleRequired: 'Write what you want done first.',
+  flowLabel: 'Then pass to (in order, optional)',
+  flowHint:
+    'Each colleague gets the work — with the conversation so far — when the previous one finishes. Every hop is a real run on their own brain.',
+  flowAdd: 'Add a colleague…',
+  flowRemove: (name: string) => `Remove ${name} from the flow`,
+  threadTitle: 'Conversation',
+  threadBoss: 'Boss',
+  hopOf: (hop: number, total: number) => `Step ${hop} of ${total}`,
+  flowNext: (names: string) => `Next: ${names}`,
+  passTo: 'Pass to a colleague',
+  passNotePlaceholder: 'Note for them, e.g. please review the fix',
+  passButton: 'Pass it on',
+  passedNotice: (name: string) => `Passed to ${name} — opening their step.`,
+  employeeConversations: 'Recent conversations',
   orgChart: 'Org chart',
   owner: 'Owner',
   taskBoard: 'Task board',
@@ -734,6 +780,8 @@ const en = {
   archReject: 'Reject plan',
   archRejected: 'Plan rejected. Nothing was changed.',
   archApplied: (n: number) => `Applied ${n} change(s). A backup was saved first.`,
+  archPreviewUpdated:
+    'New work appeared since that preview, and applying it would affect work the preview did not name — so nothing was applied. The preview above is updated; approve it again only if the extra consequences are okay.',
   archUndo: 'Undo last AI change',
   archUndoConfirm: 'Restore the company to before the last AI plan?',
   archUndone: 'Undone — company restored to before the AI plan.',
@@ -773,7 +821,10 @@ const en = {
       ? `Save this office design as “${p.name}” — replaces the saved design “${p.replaces}”`
       : `Save this office design as “${p.name}”`,
   archOpSetCompanyName: (p: Record<string, string>) => `Company name: ${p.before || '(none)'} → ${p.after}`,
-  archOpDispatchTask: (p: Record<string, string>) => `Give ${p.employee} a task: “${p.name}”`,
+  archOpDispatchTask: (p: Record<string, string>) =>
+    p.flow && p.flow !== p.employee
+      ? `Give a task: “${p.name}” — passing order ${p.flow}`
+      : `Give ${p.employee} a task: “${p.name}”`,
   archOpCancelTask: (p: Record<string, string>) => `Cancel ${p.employee}’s task “${p.name}”`,
   archPalette: 'Ask AI to redesign the company',
   archPromptLabel: 'Full instruction the employee will receive:',
@@ -808,7 +859,7 @@ const zh: Messages = {
   gatePairingFromLink: '正在連接這台裝置…',
   gateAdvanced: '我有我的鑰匙（進階）',
   gateAdvancedBody:
-    '你的鑰匙是辦公室第一次啟動時，在你電腦上產生的一串長密碼。在 Agent Quarter 資料夾裡的 data/.session-token 檔案裡（或你自己設定的 AQ_TOKEN）。貼在這裡，這台裝置會記住它。',
+    '你的鑰匙是辦公室第一次啟動時，在你電腦上產生的一串長密碼。用下載包的話，它在你的使用者資料夾裡——Windows 是 %APPDATA%\\AgentQuarter、Mac 是 ~/Library/Application Support/AgentQuarter、Linux 是 ~/.local/share/agent-quarter——檔案叫 .session-token。用啟動檔安裝的話，在 Agent Quarter 資料夾裡的 data/.session-token。（或你自己設定的 AQ_TOKEN。）貼在這裡，這台裝置會記住它。',
   gateKeyPlaceholder: '貼上你的鑰匙',
   gateKeySubmit: '打開我的辦公室',
   gateWrongKey: '這把鑰匙打不開辦公室。確認整行都複製到了，沒有多餘的空白。',
@@ -823,7 +874,7 @@ const zh: Messages = {
     '在你的電腦下載 Agent Quarter，解壓縮。',
     '點兩下 Agent Quarter（Windows 是 Agent Quarter.bat，Mac 是 Agent Quarter.app）。瀏覽器會打開設定精靈，並自動幫你登入。',
     '跟著精靈走：幫公司取名字、連接你的 AI 訂閱或金鑰、選團隊的大腦。大約一分鐘。',
-    '然後回到這裡：在辦公室點「連接手機」，掃 QR code。這台裝置必須連得到辦公室的網址（同一個網路、VPN 或你的 reverse proxy，並在 config 的 allowedHosts/allowedOrigins 放行）——光配對不會把辦公室放到網路上。',
+    '然後回到這裡：在辦公室點「連接手機」，掃 QR code。這台裝置必須連得到辦公室的網址（同一個網路、VPN 或你的 reverse proxy，然後在電腦的「連接手機」裡填入那個網址）——光配對不會把辦公室放到網路上。',
   ],
   firstWhyTitle: '為什麼需要鑰匙？',
   firstWhyBody:
@@ -832,14 +883,13 @@ const zh: Messages = {
   devicesButton: '連接手機',
   devicesTitle: '你的裝置',
   devicesBody:
-    '連接手機或平板，之後就能看辦公室、核准工作。手機必須連得到這間辦公室的網址（同一個網路、VPN 或你的 reverse proxy），而且該網址要在 config 的 allowedHosts/allowedOrigins 放行——光配對不會把辦公室放到網路上。代碼只能用一次，五分鐘後失效。已配對的手機不能改登入、金鑰或取代整間公司，那些需要這台電腦上的主鑰匙。',
+    '連接手機或平板，之後就能看辦公室、核准工作。手機必須連得到這間辦公室的網址（同一個網路、VPN 或你的 reverse proxy），在下面填入那個網址一次，辦公室就只放行那個網址——光配對不會把辦公室放到網路上。代碼只能用一次，五分鐘後失效。已配對的手機不能改登入、金鑰或取代整間公司，那些需要這台電腦上的主鑰匙。',
   devicesShowCode: '顯示配對 QR code',
   devicesCodeHint: '用手機相機掃，或在手機打開這個網址，輸入六位數字。',
   devicesExpires: (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')} 後失效`,
   devicesExpired: '代碼已失效，顯示一個新的。',
   devicesAddressLabel: '手機要打開的網址',
-  devicesLocalWarning:
-    '這個網址只有這台電腦能開。要連接手機，請先用手機連得到的網址打開辦公室（你的網域，或 VPN/Tailscale 的網址），再顯示代碼。',
+  devicesLocalWarning: '這個網址只有這台電腦能開。在上面儲存你的辦公室網址，QR code 就會用它。',
   devicesListTitle: '已連接的裝置',
   devicesNone: '還沒有連接任何手機或平板。',
   devicesThis: '這台裝置',
@@ -848,6 +898,34 @@ const zh: Messages = {
   devicesRevokeConfirm: (name) => `移除「${name}」？它之後就不能再打開辦公室了。`,
   devicesError: '出了點問題，再試一次。',
   devicesLoading: '裝置載入中…',
+  officeAddressTitle: '我的辦公室網址',
+  officeAddressBody:
+    '已經有指向這台電腦的網域、tunnel 或 VPN 網址？在這裡貼一次就好——辦公室只放行那個網址，QR code 也會用它。Agent Quarter 不會把自己放到網路上；沒有你的 tunnel/VPN/網域，手機就沒有東西可以連。',
+  officeAddressPlaceholder: 'https://office.example.com',
+  officeAddressSave: '儲存網址',
+  officeAddressSaved: (address) => `已儲存。手機配對後就能透過 ${address} 連進來。`,
+  officeAddressCurrent: (address) => `手機透過 ${address} 連進來。`,
+  officeAddressRemove: '移除網址',
+  officeAddressRemoveConfirm: '移除這個網址？手機之後不能再透過它連進來，已連接的手機即時更新會立刻中斷。',
+  officeAddressRemoved: '網址已移除，那個網址再也連不到辦公室。',
+  officeAddressTest: '測試我的網址',
+  officeAddressTesting: '測試中…',
+  officeAddressMasterOnly: '更改辦公室網址需要在 Agent Quarter 所在的電腦上用主鑰匙操作。',
+  officeAddressErrors: {
+    empty: '先貼上你的辦公室網址。',
+    wildcard: '不能用萬用字元，貼手機要打開的那一個確切網址就好。',
+    credentials: '這個網址裡有帳號或密碼，只貼網址本身就好。',
+    path: '只貼網址本身，不要帶頁面路徑。',
+    scheme: '網址要以 https:// 開頭（自己的網路可以用 http://）。',
+    local: '這個網址只有這台電腦能開，貼手機連得到的那個網址。',
+    invalid: '這看起來不像網址，試試 https://office.example.com。',
+  },
+  officeAddressProbe: {
+    reachable: '辦公室有在那個網址回應。顯示 QR code，用手機掃它就好。',
+    protected: '辦公室前面有東西（例如 Cloudflare Access）先要求登入。這沒問題——手機先在那裡登入，再連進來。',
+    redirect: '這個網址會把訪客送去別的地方，貼手機最後打開的那個網址。',
+    unreachable: '那個網址沒有以辦公室的身分回應。確認拼字，以及你的 tunnel/VPN 有在跑、指向這台電腦。',
+  },
   subtitle: (depts, floors, employees) => `${depts} 個部門 · ${floors} 層樓 · ${employees} 位員工`,
   tabOffice: '辦公室',
   tabOrg: '組織圖',
@@ -900,6 +978,19 @@ const zh: Messages = {
   dispatchedApproval: '已開始寫草稿，草稿完成後由你批准才執行。',
   dispatched: '收到，員工開始工作了。',
   taskTitleRequired: '先寫要做什麼事。',
+  flowLabel: '做完再 pass 給（依序，可選）',
+  flowHint: '每位同事在上一位做完後接手，並看得到之前的對話。每一跳都是用他自己的大腦真的跑一次。',
+  flowAdd: '加入一位同事…',
+  flowRemove: (name: string) => `把 ${name} 移出流程`,
+  threadTitle: '對話紀錄',
+  threadBoss: '老闆',
+  hopOf: (hop: number, total: number) => `第 ${hop} 步／共 ${total} 步`,
+  flowNext: (names: string) => `接下來：${names}`,
+  passTo: 'Pass 給同事',
+  passNotePlaceholder: '給他的話，例如：幫我 review 這個修復',
+  passButton: 'Pass 出去',
+  passedNotice: (name: string) => `已 pass 給 ${name}，正在打開他那一步。`,
+  employeeConversations: '最近的對話',
   orgChart: '組織圖',
   owner: '擁有者',
   taskBoard: '任務板',
@@ -1465,6 +1556,8 @@ const zh: Messages = {
   archReject: '拒絕計畫',
   archRejected: '計畫已拒絕，什麼都沒改。',
   archApplied: (n: number) => `已套用 ${n} 項變更，套用前已先備份。`,
+  archPreviewUpdated:
+    '預覽之後出現了新的工作，套用會影響到預覽沒寫到的工作——所以什麼都沒有套用。上面的預覽已更新；確認多出來的影響可以接受，再核准一次。',
   archUndo: '復原上次 AI 變更',
   archUndoConfirm: '要把公司還原到上次 AI 計畫之前嗎？',
   archUndone: '已復原——公司回到 AI 計畫之前的樣子。',
@@ -1504,7 +1597,10 @@ const zh: Messages = {
       ? `把這個辦公室設計存成「${p.name}」——會取代已儲存的設計「${p.replaces}」`
       : `把這個辦公室設計存成「${p.name}」`,
   archOpSetCompanyName: (p: Record<string, string>) => `公司名稱：${p.before || '（無）'} → ${p.after}`,
-  archOpDispatchTask: (p: Record<string, string>) => `派工作給 ${p.employee}：「${p.name}」`,
+  archOpDispatchTask: (p: Record<string, string>) =>
+    p.flow && p.flow !== p.employee
+      ? `派工作：「${p.name}」——傳遞順序 ${p.flow}`
+      : `派工作給 ${p.employee}：「${p.name}」`,
   archOpCancelTask: (p: Record<string, string>) => `取消 ${p.employee} 的任務「${p.name}」`,
   archPalette: '用 AI 改公司',
   archPromptLabel: '員工會收到的完整指令：',

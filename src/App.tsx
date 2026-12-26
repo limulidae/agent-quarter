@@ -124,6 +124,11 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('office');
   const [floor, setFloor] = useState<number | 'all'>('all');
   const [walk, setWalk] = useState(false);
+  // #106: leaving the Office tab unmounts the 3D scene; walk must not
+  // stay on, or returning shows walk controls over a dead scene.
+  useEffect(() => {
+    if (tab !== 'office' && walk) setWalk(false);
+  }, [tab, walk]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -639,6 +644,8 @@ export default function App() {
                 <button
                   type="button"
                   className="primary walk-open"
+                  disabled={!officeReady}
+                  title={officeReady ? undefined : t.loadingOffice}
                   onClick={() => {
                     if (floor === 'all') setFloor(floors[0] ?? 1);
                     setWalk(true);
@@ -1224,6 +1231,39 @@ function EmployeeCard({
             <div className="employee-preview">{preview.slice(0, 1200)}</div>
           </>
         ) : null}
+        {(() => {
+          // Latest chain conversations this employee took part in —
+          // the walk-mode card shows the same snippet, so the boss
+          // sees who they last passed work to/from while walking the floor.
+          const seen = new Set<string>();
+          const lines = state.tasks
+            .flatMap((task) => (task.thread ?? []).map((m) => ({ m, confidential: task.confidential })))
+            .filter(
+              ({ m }) =>
+                (m.fromEmployeeId === employee.id || m.toEmployeeId === employee.id) &&
+                !seen.has(m.id) &&
+                seen.add(m.id),
+            )
+            .sort((a, b) => b.m.at.localeCompare(a.m.at))
+            .slice(0, 3);
+          if (lines.length === 0) return null;
+          return (
+            <div className="employee-conversations">
+              <p>
+                <small>{t.employeeConversations}</small>
+              </p>
+              {lines.map(({ m, confidential: secret }) => (
+                <p key={m.id} className="conversation-line">
+                  <strong>
+                    {m.kind === 'boss' ? t.threadBoss : m.fromName}
+                    {m.toName ? ` → ${m.toName}` : ''}
+                  </strong>{' '}
+                  {secret || dept?.confidentialOnlyInternal ? t.confidentialHidden : m.message.slice(0, 160)}
+                </p>
+              ))}
+            </div>
+          );
+        })()}
         {routines.length > 0 && (
           <p>
             <small>
@@ -1306,6 +1346,7 @@ function TaskForm({
   );
   const [modelOverrideId, setModelOverrideId] = useState('');
   const [outward, setOutward] = useState(false);
+  const [flow, setFlow] = useState<string[]>([]);
   const [confidential, setConfidential] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -1341,8 +1382,10 @@ function TaskForm({
         outward,
         confidential,
         modelOverrideId: effectiveModelOverrideId || null,
+        flowEmployeeIds: flow.filter((id) => state.employees.some((e) => e.id === id)),
       });
       setText('');
+      setFlow([]);
       setMessage(outward ? t.dispatchedApproval : t.dispatched);
       await onChanged();
     } catch (err) {
@@ -1377,7 +1420,9 @@ function TaskForm({
       <details className="more-options">
         <summary>
           {t.moreOptions}
-          {(outward || confidential || modelOverrideId) && <span className="badge">•</span>}
+          {(outward || confidential || modelOverrideId || flow.length > 0) && (
+            <span className="badge">•</span>
+          )}
         </summary>
         <label>
           {t.modelOverride}
@@ -1408,6 +1453,47 @@ function TaskForm({
           >
             <Icon name="lock" /> {t.confidential}
           </button>
+        </div>
+        <div className="flow-picker">
+          <span className="flow-label">{t.flowLabel}</span>
+          {flow.length > 0 && (
+            <ol className="flow-chips">
+              {flow.map((id, i) => {
+                const person = state.employees.find((e) => e.id === id);
+                if (!person) return null;
+                return (
+                  <li key={`${id}-${i}`} className="flow-chip">
+                    {i + 2}. {person.name}
+                    <button
+                      type="button"
+                      className="link"
+                      aria-label={t.flowRemove(person.name)}
+                      onClick={() => setFlow(flow.filter((_, j) => j !== i))}
+                    >
+                      ×
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          <select
+            value=""
+            aria-label={t.flowLabel}
+            onChange={(e) => {
+              if (e.target.value) setFlow([...flow, e.target.value].slice(0, 7));
+            }}
+          >
+            <option value="">{t.flowAdd}</option>
+            {state.employees
+              .filter((e) => e.id !== effectiveEmployeeId)
+              .map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name} · {e.title}
+                </option>
+              ))}
+          </select>
+          <p className="hint">{t.flowHint}</p>
         </div>
       </details>
       {(() => {
@@ -2082,6 +2168,7 @@ function TasksPanel({
   const t = useT();
   const [query, setQuery] = useState('');
   const [employeeId, setEmployeeId] = useState('all');
+  const [departmentId, setDepartmentId] = useState('all');
   const [composing, setComposing] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   // The pushed state carries active work plus the newest finished
@@ -2112,7 +2199,7 @@ function TasksPanel({
       setDownloading(null);
     }
   };
-  const filtering = query.trim() !== '' || employeeId !== 'all';
+  const filtering = query.trim() !== '' || employeeId !== 'all' || departmentId !== 'all';
   useEffect(() => {
     // Stale search counts are ignored while not filtering (see
     // columnTotal and the board note), so nothing to reset here.
@@ -2193,12 +2280,18 @@ function TasksPanel({
     const needle = query.trim().toLowerCase();
     return allTasks.filter((task) => {
       if (employeeId !== 'all' && task.employeeId !== employeeId) return false;
+      if (departmentId !== 'all' && task.departmentId !== departmentId) return false;
       if (!needle) return true;
       if (searchIds.has(task.id)) return true;
       return `${task.title} ${employeeById.get(task.employeeId)?.name ?? ''}`.toLowerCase().includes(needle);
     });
-  }, [allTasks, employeeId, query, employeeById, searchIds]);
+  }, [allTasks, employeeId, departmentId, query, employeeById, searchIds]);
   const columnTotal = (col: (typeof TASK_COLUMNS)[number]): number => {
+    // Department filtering is local (loaded tasks only), so its
+    // counts must come from the filtered list, not server totals.
+    if (departmentId !== 'all') {
+      return filtered.filter((x) => col.statuses.includes(x.status)).length;
+    }
     const counts = filtering ? searchCounts : state.history?.taskCounts;
     if (counts) return col.statuses.reduce((sum, s) => sum + (counts[s] ?? 0), 0);
     return filtered.filter((x) => col.statuses.includes(x.status)).length;
@@ -2268,6 +2361,18 @@ function TasksPanel({
           {state.employees.map((e) => (
             <option key={e.id} value={e.id}>
               {e.name}
+            </option>
+          ))}
+        </select>
+        <select
+          value={departmentId}
+          onChange={(e) => setDepartmentId(e.target.value)}
+          aria-label={t.allDepartments}
+        >
+          <option value="all">{t.allDepartments}</option>
+          {state.departments.map((d) => (
+            <option key={d.id} value={d.id}>
+              {d.name}
             </option>
           ))}
         </select>
@@ -2358,6 +2463,9 @@ function TasksPanel({
                             ) : (
                               ''
                             )}
+                            {task.hopIndex !== undefined
+                              ? ` · ${t.hopOf(task.hopIndex + 1, task.hopIndex + 1 + (task.flowEmployeeIds ?? []).length)}`
+                              : ''}
                           </span>
                           <span className="task-card-meta dim">
                             {modelName(task.modelUsedId ?? task.modelOverrideId)} ·{' '}
@@ -2366,7 +2474,8 @@ function TasksPanel({
                         </button>
                       );
                     })}
-                    {total > tasks.length && !pageState[pageKey(col)]?.exhausted && (
+                    {(inColumn.length > tasks.length ||
+                      (total > tasks.length && !pageState[pageKey(col)]?.exhausted)) && (
                       <button
                         className="show-more"
                         disabled={loadingMore === col.key}
@@ -2412,6 +2521,30 @@ function TasksPanel({
         </Drawer>
       )}
     </main>
+  );
+}
+
+/** Chat-like conversation for a work chain: who passed what to whom. */
+function ThreadView({ task }: { task: Task }) {
+  const t = useT();
+  const thread = task.thread ?? [];
+  if (thread.length === 0) return null;
+  return (
+    <div className="thread">
+      <h4>{t.threadTitle}</h4>
+      <ol className="thread-list">
+        {thread.map((m) => (
+          <li key={m.id} className={`thread-msg kind-${m.kind}`}>
+            <div className="thread-head">
+              <strong>{m.kind === 'boss' ? t.threadBoss : m.fromName}</strong>
+              {m.toName && <span className="thread-to"> → {m.toName}</span>}
+              <time>{new Date(m.at).toLocaleString()}</time>
+            </div>
+            <p>{m.message}</p>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -2466,6 +2599,29 @@ function TaskDetail({
       setBusy(false);
     }
   };
+  const [passToId, setPassToId] = useState('');
+  const [passNote, setPassNote] = useState('');
+  const [passNotice, setPassNotice] = useState('');
+  const canPass = task.status !== 'running' && task.status !== 'needs_verification';
+  const pass = async () => {
+    if (busy || !passToId) return;
+    setBusy(true);
+    setActionError('');
+    try {
+      const created = await postJson<Task>(`/api/tasks/${task.id}/pass`, {
+        toEmployeeId: passToId,
+        note: passNote,
+      });
+      const name = state.employees.find((e) => e.id === passToId)?.name ?? '';
+      setPassNotice(t.passedNotice(name));
+      await onChanged();
+      if (created?.id) onOpenTask?.(created.id);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : t.wizErrorGeneric);
+    } finally {
+      setBusy(false);
+    }
+  };
   const canCancel = task.status === 'queued' || task.status === 'awaiting_approval';
   const canRedispatch =
     ['failed', 'interrupted', 'rejected', 'closed'].includes(task.status) && !task.executeAttempted;
@@ -2483,6 +2639,17 @@ function TaskDetail({
         {task.confidential ? ` · ${t.confidentialTag}` : ''}
         {task.resultIsMock || task.draftIsMock ? ` · ${t.mockTag}` : ''}
       </p>
+      {(task.hopIndex !== undefined || (task.flowEmployeeIds ?? []).length > 0) && (
+        <p className="task-card-meta">
+          {t.hopOf((task.hopIndex ?? 0) + 1, (task.hopIndex ?? 0) + 1 + (task.flowEmployeeIds ?? []).length)}
+          {(task.flowEmployeeIds ?? []).length > 0 &&
+            ` · ${t.flowNext(
+              (task.flowEmployeeIds ?? [])
+                .map((id) => state.employees.find((e) => e.id === id)?.name ?? '?')
+                .join(' → '),
+            )}`}
+        </p>
+      )}
       <p className="hint">{task.prompt}</p>
       {task.draft && (
         <>
@@ -2523,6 +2690,36 @@ function TaskDetail({
         <p className="error" role="alert">
           {actionError}
         </p>
+      )}
+      <ThreadView task={task} />
+      {canPass && (
+        <div className="pass-box">
+          <h4>{t.passTo}</h4>
+          <select value={passToId} onChange={(e) => setPassToId(e.target.value)} aria-label={t.passTo}>
+            <option value="">{t.flowAdd}</option>
+            {state.employees
+              .filter((e) => e.id !== task.employeeId)
+              .map((e) => (
+                <option key={e.id} value={e.id}>
+                  {e.name} · {e.title}
+                </option>
+              ))}
+          </select>
+          <input
+            value={passNote}
+            onChange={(e) => setPassNote(e.target.value)}
+            placeholder={t.passNotePlaceholder}
+            maxLength={2000}
+          />
+          <button className="primary" disabled={busy || !passToId} onClick={() => void pass()}>
+            {t.passButton}
+          </button>
+          {passNotice && (
+            <p className="hint" role="status">
+              {passNotice}
+            </p>
+          )}
+        </div>
       )}
       {task.status === 'needs_verification' && task.outward && task.draft && (
         <div className="actions">

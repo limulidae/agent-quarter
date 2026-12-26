@@ -88,6 +88,31 @@ export const isActiveTask = (task: { status: TaskStatus }): boolean =>
 /** Outward tasks run in two phases: draft (no outward action), then execute after approval. */
 export type TaskPhase = 'draft' | 'execute';
 
+/**
+ * One line in a work chain's conversation: the boss handing work to
+ * the first employee, an employee passing it to a colleague with a
+ * note, a result summary, or a system note (chain stopped, cancelled).
+ * Names are snapshotted so the record still reads after an employee
+ * is renamed or deleted. The thread rides on every task in the chain
+ * (bounded: at most MAX_CHAIN_HOPS hops), so whichever hop the boss
+ * opens, the whole conversation is there.
+ */
+export interface ThreadMessage {
+  id: string;
+  at: string;
+  kind: 'boss' | 'handoff' | 'result' | 'note';
+  fromEmployeeId: string | null;
+  fromName: string;
+  toEmployeeId: string | null;
+  toName: string | null;
+  message: string;
+  /** The hop task this line belongs to. */
+  taskId: string;
+}
+
+/** Hard cap on employee-to-employee hops in one work chain. */
+export const MAX_CHAIN_HOPS = 8;
+
 export interface Task {
   id: string;
   title: string;
@@ -120,6 +145,21 @@ export interface Task {
   error: string | null;
   source: 'manual' | 'routine';
   routineId: string | null;
+  /**
+   * Work chain (employee-to-employee passing): every hop is its own
+   * real task sharing chainId (the first hop's id). hopIndex is
+   * 0-based; flowEmployeeIds lists who still gets the work after this
+   * hop, in order (boss-specified flow); thread is the conversation
+   * so far. Absent on ordinary single tasks.
+   */
+  chainId?: string;
+  hopIndex?: number;
+  flowEmployeeIds?: string[];
+  thread?: ThreadMessage[];
+  /** The note the previous colleague passed with this hop, if any. */
+  handoffNote?: string;
+  /** Colleague names this employee may pass to (stamped at creation). */
+  handoffCandidates?: string[];
   /**
    * Present only in the pushed state: a finished task's long text was
    * trimmed to a preview so one huge result cannot bloat every push.
