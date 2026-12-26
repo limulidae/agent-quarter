@@ -7,9 +7,10 @@ import {
   THEME_PRESETS,
   themeFromState,
   validateTheme,
+  type BuildingShape,
   type OfficeTheme,
 } from '../shared/theme';
-import { patchJson, postJson, type SetupStatus } from './api';
+import { deleteJson, patchJson, postJson, type SetupStatus } from './api';
 import { MESSAGES, type Locale } from './i18n';
 import { Icon } from './Icon';
 import { useT } from './locale';
@@ -860,6 +861,7 @@ export function ThemeStudio({
   // instead of rewriting state + audit + broadcast on every drag step.
   const [theme, setTheme] = useState<OfficeTheme>(serverTheme);
   const [pasteText, setPasteText] = useState('');
+  const [designName, setDesignName] = useState('');
   const [signText, setSignText] = useState(serverTheme.roofSignText);
   const { queueSave, pendingTheme, flushSave } = useThemeSaver(onError);
   const save = useCallback(
@@ -876,6 +878,37 @@ export function ThemeStudio({
       queueSave(next, continuous);
     },
     [pendingTheme, queueSave, theme],
+  );
+  const shapePatch = useCallback(
+    (partial: Partial<BuildingShape>, continuous = false) => {
+      const current = pendingTheme() ?? theme;
+      patch({ shape: { ...current.shape, ...partial } }, continuous);
+    },
+    [patch, pendingTheme, theme],
+  );
+  const sliderRow = (
+    label: string,
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    apply: (next: number) => void,
+  ) => (
+    <div className="theme-row">
+      <span>{label}</span>
+      <span className="theme-slider">
+        <input
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          aria-label={label}
+          onChange={(event) => apply(Number(event.target.value))}
+        />
+        <strong>{step < 1 ? value.toFixed(2).replace(/0$/, '') : value}</strong>
+      </span>
+    </div>
   );
   const colorRow = (
     label: string,
@@ -937,7 +970,9 @@ export function ThemeStudio({
             key={preset.id}
             type="button"
             className={theme.presetId === preset.id ? 'preset-card active' : 'preset-card'}
-            onClick={() => void save({ ...preset.theme, roofSignText: theme.roofSignText })}
+            onClick={() =>
+              void save({ ...preset.theme, roofSignText: theme.roofSignText, shape: theme.shape })
+            }
           >
             <span className="preset-swatches">
               {[
@@ -952,6 +987,156 @@ export function ThemeStudio({
             <strong>{locale === 'zh-TW' ? preset.nameZh : preset.nameEn}</strong>
           </button>
         ))}
+      </div>
+      <h4>{t.themeShape}</h4>
+      <p className="muted">{t.themeShapeHint}</p>
+      {segment(
+        t.shapeBase,
+        theme.shape.base,
+        [
+          { value: 'plinth', label: t.basePlinth },
+          { value: 'planet', label: t.basePlanet },
+          { value: 'island', label: t.baseIsland },
+          { value: 'hull', label: t.baseHull },
+          { value: 'platform', label: t.basePlatform },
+        ],
+        (base) => shapePatch({ base }),
+      )}
+      {segment(
+        t.shapeRoof,
+        theme.shape.roof,
+        [
+          { value: 'pergola', label: t.roofPergola },
+          { value: 'dome', label: t.roofDome },
+          { value: 'castle', label: t.roofCastle },
+          { value: 'spire', label: t.roofSpire },
+          { value: 'sail', label: t.roofSail },
+          { value: 'antenna', label: t.roofAntenna },
+          { value: 'none', label: t.roofNone },
+        ],
+        (roof) => shapePatch({ roof }),
+      )}
+      {segment(
+        t.shapePillars,
+        theme.shape.pillars,
+        [
+          { value: 'wood', label: t.pillarsWood },
+          { value: 'stone', label: t.pillarsStone },
+          { value: 'metal', label: t.pillarsMetal },
+          { value: 'none', label: t.pillarsNone },
+        ],
+        (pillars) => shapePatch({ pillars }),
+      )}
+      {sliderRow(t.shapeTowers, theme.shape.towers, 0, 4, 1, (towers) => shapePatch({ towers }))}
+      {theme.shape.towers > 0 &&
+        sliderRow(t.shapeTowerHeight, theme.shape.towerHeight, 0.6, 1.8, 0.05, (towerHeight) =>
+          shapePatch({ towerHeight }, true),
+        )}
+      {sliderRow(t.shapeSpires, theme.shape.spires, 0, 6, 1, (spires) => shapePatch({ spires }))}
+      <div className="theme-row">
+        <span>{t.shapeRing}</span>
+        <span className="segmented">
+          <button
+            type="button"
+            className={theme.shape.ring ? 'segment active' : 'segment'}
+            onClick={() => shapePatch({ ring: true })}
+          >
+            {t.ringOn}
+          </button>
+          <button
+            type="button"
+            className={!theme.shape.ring ? 'segment active' : 'segment'}
+            onClick={() => shapePatch({ ring: false })}
+          >
+            {t.ringOff}
+          </button>
+        </span>
+      </div>
+      {theme.shape.ring &&
+        sliderRow(t.shapeRingTilt, theme.shape.ringTilt, -40, 40, 1, (ringTilt) =>
+          shapePatch({ ringTilt }, true),
+        )}
+      {colorRow(
+        t.shapeBaseColor,
+        theme.shape.baseColor,
+        ['#2e6f9e', '#b9cfa4', '#7d6a55', '#6b4a2f', '#5a6472', '#c96f2e', '#e8a0b4'],
+        (baseColor, continuous) => shapePatch({ baseColor }, continuous),
+      )}
+      {colorRow(
+        t.shapeRoofColor,
+        theme.shape.roofColor,
+        ['#a8d8ea', '#9a958c', '#f2ead8', '#c8d2dc', '#a8763e', '#7c5cff', '#b5654d'],
+        (roofColor, continuous) => shapePatch({ roofColor }, continuous),
+      )}
+      {theme.shape.ring &&
+        colorRow(
+          t.shapeRingColor,
+          theme.shape.ringColor,
+          ['#e8d9b0', '#ffd9ec', '#b8e6ff', '#c9b8ff', '#ffe5b4'],
+          (ringColor, continuous) => shapePatch({ ringColor }, continuous),
+        )}
+      <h4>{t.themeMyDesigns}</h4>
+      {(state.themePresets ?? []).length === 0 && <p className="muted">{t.themeNoDesigns}</p>}
+      <div className="preset-grid">
+        {(state.themePresets ?? []).map((preset) => (
+          <span key={preset.id} className="preset-card saved-design">
+            <button
+              type="button"
+              className="saved-design-apply"
+              onClick={() => void save({ ...preset.theme })}
+            >
+              <span className="preset-swatches">
+                {[
+                  preset.theme.shape.baseColor,
+                  preset.theme.shape.roofColor,
+                  preset.theme.frameColor,
+                  preset.theme.groundColor,
+                ].map((color, i) => (
+                  <i key={i} style={{ background: color }} />
+                ))}
+              </span>
+              <strong>{preset.name}</strong>
+            </button>
+            <button
+              type="button"
+              className="ghost saved-design-delete"
+              aria-label={`${t.themeDesignDeleted(preset.name)}`}
+              onClick={() => {
+                void deleteJson(`/api/theme/presets/${preset.id}`)
+                  .then(() => onNotice(t.themeDesignDeleted(preset.name)))
+                  .catch((error: Error) => onError(error.message));
+              }}
+            >
+              ✕
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="theme-row">
+        <input
+          value={designName}
+          maxLength={60}
+          placeholder={t.themeDesignName}
+          aria-label={t.themeDesignName}
+          onChange={(event) => setDesignName(event.target.value)}
+        />
+        <button
+          type="button"
+          className="ghost"
+          disabled={!designName.trim()}
+          onClick={() => {
+            const name = designName.trim();
+            void flushSave()
+              .then(() => postJson('/api/theme/presets', { name }))
+              .then(() => {
+                setDesignName('');
+                onNotice(t.themeDesignSaved(name));
+              })
+              .catch((error: Error) => onError(error.message));
+          }}
+        >
+          {t.themeSaveDesign}
+        </button>
       </div>
       <h4>{t.themeCustom}</h4>
       {segment(

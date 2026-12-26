@@ -50,6 +50,12 @@ export function moveEmployeeToBrain(employee: Employee, defaultModelId: string):
 function withSpecificModel(employee: Employee, model: ModelConfig): ModelConfig {
   const specific = employee.modelName?.trim();
   if (!specific || model.id !== employee.defaultModelId) return model;
+  // An internal mark was earned by this brain's exact configured model
+  // (e.g. a local OpenCode model). Substituting the employee's arbitrary
+  // modelName would keep internal:true while dispatching to whatever
+  // provider that name points at — confidential work leaving the
+  // building. Internal brains always run their configured model.
+  if (model.internal && specific !== model.model.trim()) return model;
   return { ...model, model: specific, name: `${model.name} · ${specific}` };
 }
 

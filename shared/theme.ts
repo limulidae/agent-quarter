@@ -9,6 +9,146 @@ export type LightingMood = 'day' | 'sunset' | 'night';
 export type FurnitureStyle = 'modern' | 'cozy' | 'minimal';
 export type FloorMaterial = 'wood' | 'concrete' | 'carpet';
 
+/**
+ * Parametric building shape: the "blocks" the boss (or the AI
+ * architect) composes a building from. The functional dollhouse —
+ * floors, department pods, seats, nameplates — never changes; the
+ * shape is the shell around it, so employees stay seated and floors
+ * stay clickable in every form. A planet is not a preset someone had
+ * to ship: it is base=planet + a tilted ring + a glass dome + night
+ * lighting, composed from the same primitives as a castle
+ * (base=plinth + roof=castle + 4 towers) or a pirate ship
+ * (base=hull + roof=sail). Every field is range-checked server-side;
+ * unknown fields and out-of-range values are refused, never coerced.
+ */
+export type BuildingBase = 'plinth' | 'planet' | 'island' | 'hull' | 'platform';
+export type RoofForm = 'pergola' | 'dome' | 'castle' | 'spire' | 'sail' | 'antenna' | 'none';
+export type PillarStyle = 'wood' | 'stone' | 'metal' | 'none';
+
+export interface BuildingShape {
+  /** What the building stands on. */
+  base: BuildingBase;
+  /** Planet surface / island rock / hull / platform color. */
+  baseColor: string;
+  /** What crowns the building. */
+  roof: RoofForm;
+  /** Dome tint / castle stone / sail cloth / spire color. */
+  roofColor: string;
+  /** Corner towers, 0-4 (filled back-left, back-right, front-left, front-right). */
+  towers: number;
+  /** Tower height multiplier, 0.6-1.8 of the building height. */
+  towerHeight: number;
+  /** Saturn-style ring around the whole building. */
+  ring: boolean;
+  /** Ring tilt in degrees, -40..40. */
+  ringTilt: number;
+  /** Ring radius multiplier, 0.85-1.5. */
+  ringSize: number;
+  ringColor: string;
+  /** Small spires/flags along the roofline, 0-6. */
+  spires: number;
+  /** Corner pillar material. */
+  pillars: PillarStyle;
+  /** Overall shell scale, 0.9-1.15 (proportions of base/roof/towers). */
+  scale: number;
+}
+
+export const DEFAULT_SHAPE: BuildingShape = {
+  base: 'plinth',
+  baseColor: '#b9cfa4',
+  roof: 'pergola',
+  roofColor: '#c9a86a',
+  towers: 0,
+  towerHeight: 1,
+  ring: false,
+  ringTilt: 18,
+  ringSize: 1,
+  ringColor: '#e8d9b0',
+  spires: 0,
+  pillars: 'wood',
+  scale: 1,
+};
+
+const SHAPE_FIELDS = new Set([
+  'base',
+  'baseColor',
+  'roof',
+  'roofColor',
+  'towers',
+  'towerHeight',
+  'ring',
+  'ringTilt',
+  'ringSize',
+  'ringColor',
+  'spires',
+  'pillars',
+  'scale',
+]);
+
+/**
+ * Validate a shape patch against a base shape. Strict: unknown
+ * fields, wrong types, non-integers where counts belong, and
+ * out-of-range numbers are all refused with the field named.
+ */
+export function validateShape(
+  input: unknown,
+  base: BuildingShape = DEFAULT_SHAPE,
+): { shape: BuildingShape } | { error: string } {
+  if (typeof input !== 'object' || input === null || Array.isArray(input))
+    return { error: 'Theme shape must be an object.' };
+  const raw = input as Record<string, unknown>;
+  const unknown = Object.keys(raw).filter((k) => !SHAPE_FIELDS.has(k));
+  if (unknown.length > 0) return { error: `Unknown shape field: ${unknown[0]}` };
+  const shape: BuildingShape = { ...base };
+  const oneOf = <T extends string>(field: string, allowed: readonly T[]) => {
+    if (raw[field] === undefined) return null;
+    if (!allowed.includes(raw[field] as T)) return `Shape ${field} must be one of: ${allowed.join(', ')}.`;
+    (shape as unknown as Record<string, unknown>)[field] = raw[field];
+    return null;
+  };
+  const color = (field: 'baseColor' | 'roofColor' | 'ringColor') => {
+    if (raw[field] === undefined) return null;
+    if (!isHex(raw[field])) return `Shape ${field} must be a #rrggbb color.`;
+    shape[field] = raw[field] as string;
+    return null;
+  };
+  const intIn = (field: 'towers' | 'spires', min: number, max: number) => {
+    if (raw[field] === undefined) return null;
+    const v = raw[field];
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min || v > max)
+      return `Shape ${field} must be a whole number from ${min} to ${max}.`;
+    shape[field] = v;
+    return null;
+  };
+  const numIn = (field: 'towerHeight' | 'ringTilt' | 'ringSize' | 'scale', min: number, max: number) => {
+    if (raw[field] === undefined) return null;
+    const v = raw[field];
+    if (typeof v !== 'number' || !Number.isFinite(v) || v < min || v > max)
+      return `Shape ${field} must be a number from ${min} to ${max}.`;
+    shape[field] = v;
+    return null;
+  };
+  const error =
+    oneOf('base', ['plinth', 'planet', 'island', 'hull', 'platform'] as const) ??
+    oneOf('roof', ['pergola', 'dome', 'castle', 'spire', 'sail', 'antenna', 'none'] as const) ??
+    oneOf('pillars', ['wood', 'stone', 'metal', 'none'] as const) ??
+    color('baseColor') ??
+    color('roofColor') ??
+    color('ringColor') ??
+    intIn('towers', 0, 4) ??
+    intIn('spires', 0, 6) ??
+    numIn('towerHeight', 0.6, 1.8) ??
+    numIn('ringTilt', -40, 40) ??
+    numIn('ringSize', 0.85, 1.5) ??
+    numIn('scale', 0.9, 1.15);
+  if (error) return { error };
+  if (raw.ring !== undefined) {
+    if (typeof raw.ring !== 'boolean') return { error: 'Shape ring must be true or false.' };
+    shape.ring = raw.ring;
+  }
+  return { shape };
+}
+
 export interface OfficeTheme {
   presetId: string;
   frameColor: string;
@@ -27,6 +167,8 @@ export interface OfficeTheme {
   treeColor: string;
   /** Optional per-floor floor-color overrides, keyed by floor number. */
   floorOverrides: Record<string, string>;
+  /** Parametric building shell; absent in older themes = classic. */
+  shape: BuildingShape;
 }
 
 export const DEFAULT_THEME: OfficeTheme = {
@@ -44,6 +186,7 @@ export const DEFAULT_THEME: OfficeTheme = {
   groundColor: '#b9cfa4',
   treeColor: '#4f772d',
   floorOverrides: {},
+  shape: { ...DEFAULT_SHAPE },
 };
 
 export interface ThemePreset {
@@ -151,6 +294,7 @@ const THEME_FIELDS = new Set([
   'groundColor',
   'treeColor',
   'floorOverrides',
+  'shape',
 ]);
 
 export function validateTheme(
@@ -172,6 +316,8 @@ export function validateTheme(
     ...base,
     floorOverrides: { ...base.floorOverrides },
     accentPalette: [...base.accentPalette],
+    // Older themes have no shape; they load as the classic building.
+    shape: { ...DEFAULT_SHAPE, ...(base.shape ?? {}) },
   };
   const colorFields = [
     'frameColor',
@@ -240,7 +386,51 @@ export function validateTheme(
     }
     theme.floorOverrides = next;
   }
+  if (raw.shape !== undefined) {
+    const validated = validateShape(raw.shape, theme.shape);
+    if ('error' in validated) return { error: validated.error };
+    theme.shape = validated.shape;
+  }
   return { theme };
+}
+
+/** A design the boss (or the AI architect) composed and saved by name. */
+export interface SavedThemePreset {
+  id: string;
+  name: string;
+  theme: OfficeTheme;
+}
+
+export const MAX_SAVED_PRESETS = 24;
+
+/**
+ * Validate a saved-preset list from state/import. Every preset theme
+ * goes through the same strict theme validation; ids must be unique
+ * and names bounded, so a poisoned backup cannot smuggle junk in.
+ */
+export function validateSavedPresets(input: unknown): { presets: SavedThemePreset[] } | { error: string } {
+  if (!Array.isArray(input)) return { error: 'Saved office designs must be a list.' };
+  if (input.length > MAX_SAVED_PRESETS)
+    return { error: `At most ${MAX_SAVED_PRESETS} saved office designs are kept.` };
+  const seen = new Set<string>();
+  const presets: SavedThemePreset[] = [];
+  for (const entry of input) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry))
+      return { error: 'A saved office design was not readable.' };
+    const raw = entry as Record<string, unknown>;
+    const unknown = Object.keys(raw).filter((k) => !['id', 'name', 'theme'].includes(k));
+    if (unknown.length > 0) return { error: `Unknown saved-design field: ${unknown[0]}` };
+    if (typeof raw.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(raw.id))
+      return { error: 'A saved office design has an invalid id.' };
+    if (seen.has(raw.id)) return { error: 'Saved office designs must not repeat an id.' };
+    seen.add(raw.id);
+    if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 60)
+      return { error: 'A saved office design needs a name of at most 60 characters.' };
+    const validated = validateTheme(raw.theme ?? {});
+    if ('error' in validated) return { error: `Saved design "${raw.name}": ${validated.error}` };
+    presets.push({ id: raw.id, name: raw.name.trim(), theme: validated.theme });
+  }
+  return { presets };
 }
 
 /** Theme from persisted state, falling back to the default when absent/invalid. */

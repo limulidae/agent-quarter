@@ -199,6 +199,7 @@ Tap **Ask AI to redesign** (or press Cmd/Ctrl+J) and just say what you want:
 
 - "Build a news department: a lead on Claude, two reporters on Cursor, weekday 9am news patrol"
 - "Make the office night-neon and put my name on the roof sign"
+- "Turn the office into a planet" / "Make it a castle" / "Pirate ship office, please"
 - "Move Kevin to Engineering and switch his brain to Cursor"
 - "Who is in Engineering right now?"
 
@@ -224,6 +225,22 @@ day (day/sunset/night), roof sign text/color, ground and tree colors —
 all previewed live in 3D. The theme is saved locally, included in
 config export/import, and can be copied as JSON to share. It contains no
 secrets; invalid themes are rejected.
+
+The building itself is parametric **blocks** you (or the AI architect)
+compose, not a fixed preset list: what it stands on (garden plinth,
+planet surface, floating island, ship hull, station deck), the roof
+(pergola, glass dome, castle parapet, grand spire, sails, antenna +
+dish, open), corner towers (0–4, adjustable height), a Saturn ring
+(tilt/size/color), roofline spires, pillar material, and shell colors.
+So "make it a planet" is planet surface + tilted ring + glass dome +
+night; a castle is parapet + four stone towers; a pirate ship is hull
+
+- sails. The floors, seats and nameplates never move, so every form
+  stays fully usable. Compose one you love and save it under **My saved
+  designs** (the architect can save its own creations too); saved designs
+  travel with config export/import. Shapes beyond the blocks — a real
+  animal, a moving machine — cannot be built, and the architect says so
+  instead of pretending.
 
 The org chart is a focused view (boss or anyone you click, two levels
 below, breadcrumb + up-one-level) so it stays readable at any company

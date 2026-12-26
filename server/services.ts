@@ -1378,11 +1378,30 @@ export async function testService(
     model: input.model?.trim() || existing?.model || legacy?.model || def.defaultModel,
   };
   const result = await testSetupConnection(setupInput, null, fetchFn);
+  // The test took time; the boss may have disconnected (deleting the
+  // saved key) or reconnected with a different key meanwhile. Writing
+  // the pre-test snapshot back would resurrect the deleted key or
+  // clobber the new connection, so only record the outcome when the
+  // stored connection is still the one that was tested.
+  const current = config.services?.[def.id];
+  const unchanged =
+    (current?.connectedAt ?? null) === (existing?.connectedAt ?? null) &&
+    (current?.apiKey ?? null) === (existing?.apiKey ?? null) &&
+    (current?.baseUrl ?? null) === (existing?.baseUrl ?? null) &&
+    (current?.model ?? null) === (existing?.model ?? null);
+  if (!unchanged) {
+    return {
+      ok: result.ok,
+      message: result.ok
+        ? `${def.name} answered the test, but its connection changed while testing, so nothing was saved. Test again to verify the current connection.`
+        : (result.error ?? 'The test did not work. Check the key and try again.'),
+    };
+  }
   // Record the outcome against the exact credentials tested, so status can
   // say "verified" / "test failed" truthfully. Testing alone does not join
   // the service and never saves the key (only its hash).
   const fp = credentialFingerprint(setupInput.apiKey ?? '', setupInput.baseUrl ?? '', setupInput.model ?? '');
-  const record: ServiceConnection = { ...existing };
+  const record: ServiceConnection = { ...current };
   if (result.ok) {
     record.verifiedAt = new Date().toISOString();
     record.verifiedFingerprint = fp;

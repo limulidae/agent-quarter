@@ -91,6 +91,18 @@ function bool(value: unknown, field: string, fallback = false): { value: boolean
   return { value };
 }
 
+/**
+ * A reference to another entity (departmentId, managerId, ...). Unlike
+ * display text, a reference must never be truncated to fit: a 103-char
+ * departmentId truncated to 100 could alias a real department the
+ * backup never named. Over-long references refuse the import.
+ */
+function refId(value: unknown, field: string): { value: string } | { error: string } {
+  if (typeof value !== 'string') return { error: `${field} must be text` };
+  if (value.length > 100) return { error: `${field} is too long to be a valid id` };
+  return { value };
+}
+
 function idOf(value: unknown, kind: string): { value: string } | { error: string } {
   if (typeof value !== 'string' || !ID_PATTERN.test(value)) {
     return { error: `${kind} has an invalid id: ${JSON.stringify(value)}` };
@@ -249,27 +261,17 @@ export function sanitizeImport(
     if (!name.value.trim()) return { error: `employee ${id.value} needs a name` };
     const title = clampStr(raw.title, `employee "${name.value}" title`, 200, adjustments, 'Specialist');
     if ('error' in title) return title;
-    const departmentId = clampStr(
-      raw.departmentId,
-      `employee "${name.value}" departmentId`,
-      100,
-      adjustments,
-    );
+    const departmentId = refId(raw.departmentId, `employee "${name.value}" departmentId`);
     if ('error' in departmentId) return departmentId;
     let managerId: string | null = null;
     if (raw.managerId !== undefined && raw.managerId !== null) {
-      const manager = clampStr(raw.managerId, `employee "${name.value}" managerId`, 100, adjustments);
+      const manager = refId(raw.managerId, `employee "${name.value}" managerId`);
       if ('error' in manager) return manager;
       managerId = manager.value;
     }
     const isLead = bool(raw.isLead, `employee "${name.value}" isLead`);
     if ('error' in isLead) return isLead;
-    const defaultModelId = clampStr(
-      raw.defaultModelId,
-      `employee "${name.value}" defaultModelId`,
-      100,
-      adjustments,
-    );
+    const defaultModelId = refId(raw.defaultModelId, `employee "${name.value}" defaultModelId`);
     if ('error' in defaultModelId) return defaultModelId;
     let modelName: string | undefined;
     if (raw.modelName !== undefined && raw.modelName !== null && raw.modelName !== '') {
@@ -326,7 +328,7 @@ export function sanitizeImport(
       if (!name.value.trim()) return { error: `routine ${id.value} needs a name` };
       const cron = clampStr(raw.cron, `routine "${name.value}" cron`, 100, adjustments);
       if ('error' in cron) return cron;
-      const employeeId = clampStr(raw.employeeId, `routine "${name.value}" employeeId`, 100, adjustments);
+      const employeeId = refId(raw.employeeId, `routine "${name.value}" employeeId`);
       if ('error' in employeeId) return employeeId;
       const title = clampStr(raw.title, `routine "${name.value}" title`, 500, adjustments, name.value);
       if ('error' in title) return title;

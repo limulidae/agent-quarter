@@ -3,7 +3,13 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from 'node:path';
 import type { Department, Employee, OfficeState, Routine } from '../shared/types.js';
 import { isActiveTask } from '../shared/types.js';
-import { THEME_PRESETS, themeFromState, validateTheme, type OfficeTheme } from '../shared/theme.js';
+import {
+  MAX_SAVED_PRESETS,
+  THEME_PRESETS,
+  themeFromState,
+  validateTheme,
+  type OfficeTheme,
+} from '../shared/theme.js';
 import { cronHasNextRun, isValidCron } from '../shared/schedule.js';
 import { deleteDepartmentCascade, moveEmployeeToDepartment, validateReportingLines } from './org.js';
 import { modelNameError, moveEmployeeToBrain } from './routing.js';
@@ -169,6 +175,7 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
   },
   delete_routine: { group: 'routines', required: ['id'], spec: { id: str(100, true) } },
   set_theme: { group: 'office', required: [], spec: { presetId: str(40, true) } },
+  save_theme_preset: { group: 'office', required: ['name'], spec: { name: str(60, true) } },
   set_company_name: { group: 'office', required: ['name'], spec: { name: str(200, true) } },
   dispatch_task: {
     group: 'tasks',
@@ -187,16 +194,17 @@ const OP_SPECS: Record<string, { spec: BodySpec; required: string[]; group: Plan
 export const PLAN_OP_KINDS = Object.keys(OP_SPECS);
 
 /** Fingerprint of everything a plan can touch (not task history/audit). */
-export function companyFingerprint(state: OfficeState): string {
+export function companyFingerprint(state: OfficeState, orgOnly = false): string {
   const slice = {
     companyName: state.companyName ?? '',
     defaultModelId: state.defaultModelId ?? '',
     theme: themeFromState(state.theme),
+    themePresets: state.themePresets ?? [],
     departments: state.departments,
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
     routines: state.routines.map(({ lastRunAt, lastRunMinute, missedCount, lastMissedAt, ...rest }) => rest),
     models: state.models.map((m) => ({ id: m.id, name: m.name, adapter: m.adapter, model: m.model })),
-    activeTasks: state.tasks.filter(isActiveTask).map((t) => `${t.id}:${t.status}`),
+    activeTasks: orgOnly ? [] : state.tasks.filter(isActiveTask).map((t) => `${t.id}:${t.status}`),
   };
   return createHash('sha256').update(JSON.stringify(slice)).digest('hex');
 }
@@ -265,6 +273,7 @@ export function companySummary(state: OfficeState): string {
       })),
     theme: themeFromState(state.theme),
     themePresets: THEME_PRESETS.map((p) => ({ id: p.id, name: p.nameEn })),
+    savedDesigns: (state.themePresets ?? []).map((p) => p.name),
   };
   return JSON.stringify(summary);
 }
@@ -292,6 +301,7 @@ export function architectSystemPrompt(state: OfficeState): string {
     '- {"op":"update_routine","id":"<existing id>", ...optional routine fields...}',
     '- {"op":"delete_routine","id":"<existing id>"}',
     '- {"op":"set_theme","presetId":"night-neon"}  and/or "theme":{...partial theme fields...}',
+    '- {"op":"save_theme_preset","name":"My Planet"}  (saves the office design after earlier ops under that name)',
     '- {"op":"set_company_name","name":"..."}',
     '- {"op":"dispatch_task","employeeId":"<id or ref>","title":"...","prompt":"...","outward":false,"confidential":false}',
     '- {"op":"cancel_task","taskId":"<active task id>"}',
@@ -304,6 +314,25 @@ export function architectSystemPrompt(state: OfficeState): string {
     '  approve outward drafts, or change permissions. If asked, say so plainly in "reply" and propose what you can.',
     '- Cron is 5 fields: minute hour day-of-month month day-of-week. "Every weekday 9am" = "0 9 * * 1-5".',
     '- Keep the plan minimal: only what the boss asked for. At most 40 ops.',
+    '',
+    'Office design: theme fields are presetId, frameColor, floorMaterial (wood|concrete|carpet), floorColor,',
+    'glassTint, accentPalette (up to 12 #rrggbb), furniture (cozy|modern|minimal), plantDensity (0|1|2),',
+    'lighting (day|sunset|night), roofSignText (<=40 chars), roofSignColor, groundColor, treeColor,',
+    'floorOverrides ({"1":"#rrggbb"}), and "shape" — the parametric building blocks:',
+    '  shape.base: plinth|planet|island|hull|platform   (what the building stands on)',
+    '  shape.roof: pergola|dome|castle|spire|sail|antenna|none',
+    '  shape.pillars: wood|stone|metal|none',
+    '  shape.towers: 0-4 corner towers; shape.towerHeight: 0.6-1.8; shape.spires: 0-6 roofline spires',
+    '  shape.ring: true/false Saturn ring; shape.ringTilt: -40..40; shape.ringSize: 0.85-1.5',
+    '  shape.baseColor / roofColor / ringColor: #rrggbb; shape.scale: 0.9-1.15',
+    'Compose novel buildings from these blocks — there is no fixed shape list to pick from. Examples:',
+    '  planet: {"theme":{"lighting":"night","shape":{"base":"planet","baseColor":"#2e6f9e","roof":"dome","roofColor":"#a8d8ea","ring":true,"ringTilt":18,"ringColor":"#e8d9b0","pillars":"metal"}}}',
+    '  castle: {"theme":{"shape":{"base":"plinth","roof":"castle","roofColor":"#9a958c","towers":4,"towerHeight":1.25,"spires":4,"pillars":"stone"}}}',
+    '  space station: {"theme":{"lighting":"night","shape":{"base":"platform","baseColor":"#5a6472","roof":"antenna","roofColor":"#c8d2dc","ring":true,"ringTilt":0,"pillars":"metal","towers":2}}}',
+    '  pirate ship: {"theme":{"shape":{"base":"hull","baseColor":"#6b4a2f","roof":"sail","roofColor":"#f2ead8","pillars":"wood"}}}',
+    '  treehouse: {"theme":{"plantDensity":2,"shape":{"base":"island","baseColor":"#7d6a55","roof":"spire","roofColor":"#a8763e","pillars":"wood"}}}',
+    'Shapes beyond these blocks (a real animal, a moving machine, freeform sculpture) cannot be built:',
+    'say so honestly in "reply" and propose the closest composition instead of pretending.',
     '- Answer questions about the company from the summary below; do not invent people or numbers.',
     '',
     'Current company (JSON):',
@@ -400,7 +429,9 @@ export function simulatePlan(
     }
     const parsed = parseBody(fields, spec, {
       required,
-      partial: kind === 'set_theme',
+      // A set_theme carrying only a theme object (no preset) is a
+      // complete step; partial's at-least-one-field rule would refuse it.
+      partial: kind === 'set_theme' && themePatch === undefined,
       what: `a ${kind.replace(/_/g, ' ')} step`,
     });
     if ('error' in parsed) return { error: `The AI plan was refused: ${parsed.error} Nothing was changed.` };
@@ -767,7 +798,9 @@ export function simulatePlan(
             return {
               error: `The AI plan names an office style that does not exist (${String(op.presetId)}). Nothing was changed.`,
             };
-          base = { ...preset.theme, roofSignText: base.roofSignText };
+          // A colour preset must not demolish a composed building:
+          // keep the boss's shape and roof sign, like the studio does.
+          base = { ...preset.theme, roofSignText: base.roofSignText, shape: base.shape };
           label = preset.nameEn;
         }
         if (op.theme !== undefined) {
@@ -778,7 +811,36 @@ export function simulatePlan(
           label = label || 'Custom';
         }
         sim.theme = base;
-        push({ name: label, roofSign: base.roofSignText, lighting: base.lighting });
+        push({
+          name: label,
+          roofSign: base.roofSignText,
+          lighting: base.lighting,
+          shapeBase: base.shape.base,
+          shapeRoof: base.shape.roof,
+          shapeTowers: String(base.shape.towers),
+          shapeRing: base.shape.ring ? '1' : '',
+          shapeSpires: String(base.shape.spires),
+        });
+        break;
+      }
+      case 'save_theme_preset': {
+        const name = (op.name as string).trim();
+        const presets = sim.themePresets ?? [];
+        const existing = presets.find((p) => p.name.toLowerCase() === name.toLowerCase());
+        if (!existing && presets.length >= MAX_SAVED_PRESETS) {
+          return {
+            error: `The AI plan was refused: at most ${MAX_SAVED_PRESETS} saved designs are kept. Delete one first. Nothing was changed.`,
+          };
+        }
+        const preset = {
+          id: existing?.id ?? newId('design'),
+          name,
+          theme: themeFromState(sim.theme),
+        };
+        sim.themePresets = existing
+          ? presets.map((p) => (p.id === existing.id ? preset : p))
+          : [...presets, preset];
+        push({ name });
         break;
       }
       case 'set_company_name': {
@@ -874,9 +936,13 @@ export function dropPlan(id: string): void {
 interface UndoSnapshot {
   at: string;
   request: string;
+  /** Org fingerprint right after the plan applied; undo refuses if the
+   *  company changed since (manual edits must not be silently wiped). */
+  appliedFingerprint?: string;
   companyName?: string;
   defaultModelId?: string;
   theme?: OfficeTheme;
+  themePresets?: OfficeState['themePresets'];
   departments: Department[];
   employees: Employee[];
   routines: Routine[];
@@ -909,6 +975,7 @@ function snapshotOf(state: OfficeState, request: string): UndoSnapshot {
     companyName: clone.companyName,
     defaultModelId: clone.defaultModelId,
     theme: clone.theme,
+    themePresets: clone.themePresets,
     departments: clone.departments,
     employees: clone.employees,
     routines: clone.routines,
@@ -996,6 +1063,7 @@ export function applyPlan(
   store.state.companyName = result.state.companyName;
   store.state.defaultModelId = result.state.defaultModelId;
   store.state.theme = result.state.theme;
+  store.state.themePresets = result.state.themePresets;
   store.state.departments = result.state.departments;
   store.state.employees = reconcileEmployees(store.state.employees, result.state.employees);
   store.state.routines = reconcileRoutines(store.state.routines, result.state.routines);
@@ -1020,6 +1088,14 @@ export function applyPlan(
       approval.decidedAt = simApproval.decidedAt;
     }
   }
+  undo.appliedFingerprint = companyFingerprint(store.state, true);
+  try {
+    const tmp = `${undoFile(dataDir)}.tmp`;
+    writeFileSync(tmp, JSON.stringify(undo), { mode: 0o600 });
+    renameSync(tmp, undoFile(dataDir));
+  } catch {
+    /* undo stays best-effort beside the backup file */
+  }
   store.audit(
     'architect.applied',
     `AI plan approved by the boss (${result.preview.length} change(s), brain ${plan.brainName}): "${plan.request.slice(0, 200)}" (backup data/backups/${backupFile})`,
@@ -1038,6 +1114,12 @@ export function undoLastPlan(
 ): { ok: true; request: string; at: string } | { error: string } {
   const undo = readUndo(dataDir);
   if (!undo) return { error: 'There is no AI change to undo.' };
+  if (undo.appliedFingerprint && companyFingerprint(store.state, true) !== undo.appliedFingerprint) {
+    return {
+      error:
+        'The company has changed since that AI plan was applied, so undoing would also wipe those later changes. Nothing was undone — edit manually, or restore the safety backup from before the plan.',
+    };
+  }
   const employeeIds = new Set(undo.employees.map((e) => e.id));
   const departmentIds = new Set(undo.departments.map((d) => d.id));
   const stranded = store.state.tasks.filter(
@@ -1058,6 +1140,7 @@ export function undoLastPlan(
   store.state.companyName = undo.companyName;
   store.state.defaultModelId = undo.defaultModelId;
   store.state.theme = undo.theme;
+  store.state.themePresets = undo.themePresets;
   store.state.departments = undo.departments;
   store.state.employees = reconcileEmployees(store.state.employees, undo.employees);
   store.state.routines = reconcileRoutines(store.state.routines, undo.routines);

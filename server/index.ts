@@ -65,7 +65,7 @@ import {
 } from './setup.js';
 import type { Department, Employee, ModelConfig, OfficeState, Routine } from '../shared/types.js';
 import { cronHasNextRun, isValidCron, nextRunAt } from '../shared/schedule.js';
-import { validateTheme } from '../shared/theme.js';
+import { MAX_SAVED_PRESETS, themeFromState, validateSavedPresets, validateTheme } from '../shared/theme.js';
 import {
   connectService,
   disconnectService,
@@ -730,6 +730,49 @@ app.patch('/api/theme', async (req, reply) => {
   return result.theme;
 });
 
+// Saved office designs: compositions the boss (or the AI architect)
+// made from the shape/color blocks, kept by name. Saving snapshots
+// the current theme; applying one is a normal theme PATCH from the
+// client, so it goes through the same validation as any edit.
+app.post('/api/theme/presets', async (req, reply) => {
+  const parsed = parseBody(
+    req.body ?? {},
+    { name: { kind: 'string', max: 60, nonEmpty: true } },
+    { required: ['name'], what: 'saving an office design' },
+  );
+  if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
+  const name = (parsed.value.name as string).trim();
+  const presets = store.state.themePresets ?? [];
+  const existing = presets.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  if (!existing && presets.length >= MAX_SAVED_PRESETS) {
+    return reply.code(400).send({
+      error: `You already have ${MAX_SAVED_PRESETS} saved designs. Delete one before saving another.`,
+    });
+  }
+  const preset = {
+    id: existing?.id ?? newId('design'),
+    name,
+    theme: themeFromState(store.state.theme),
+  };
+  store.state.themePresets = existing
+    ? presets.map((p) => (p.id === existing.id ? preset : p))
+    : [...presets, preset];
+  store.audit('theme.preset_saved', `Office design saved as "${name}"`);
+  store.save();
+  return preset;
+});
+
+app.delete('/api/theme/presets/:id', async (req, reply) => {
+  const { id } = req.params as { id: string };
+  const presets = store.state.themePresets ?? [];
+  const target = presets.find((p) => p.id === id);
+  if (!target) return reply.code(404).send({ error: 'That saved design does not exist.' });
+  store.state.themePresets = presets.filter((p) => p.id !== id);
+  store.audit('theme.preset_deleted', `Saved office design "${target.name}" deleted`);
+  store.save();
+  return { ok: true };
+});
+
 // Search/page the full task history (the state push only carries
 // active work plus the newest finished slice). Query values are
 // validated strictly: unknown parameters and malformed numbers are
@@ -1308,6 +1351,14 @@ app.post('/api/config/import', async (req, reply) => {
       return reply.code(400).send({ error: `Invalid import: ${themeResult.error}` });
     importedTheme = themeResult.theme;
   }
+  let importedPresets: OfficeState['themePresets'];
+  const rawPresets = (req.body as Record<string, unknown> | null)?.themePresets;
+  if (rawPresets !== undefined) {
+    const presetsResult = validateSavedPresets(rawPresets);
+    if ('error' in presetsResult)
+      return reply.code(400).send({ error: `Invalid import: ${presetsResult.error}` });
+    importedPresets = presetsResult.presets;
+  }
   if (
     body.defaultModelId !== undefined &&
     body.defaultModelId !== null &&
@@ -1359,8 +1410,20 @@ app.post('/api/config/import', async (req, reply) => {
     for (const id of (e.fallbackModelIds ?? []).map(remapModelId)) {
       if (effectiveModelIds.has(id) && !allowedModelIds.includes(id)) allowedModelIds.push(id);
     }
+    // A backup must not plant a workspace outside this machine's
+    // allowlist: it would silently fail every task, block later edits,
+    // and go live unconfirmed if the allowlist is ever broadened.
+    // Clear it (built-in workspace) and name the adjustment.
+    let workspace = e.workspace;
+    if (workspaceError(workspace)) {
+      clean.adjustments.push(
+        `employee "${e.name}" workspace "${workspace}" is not in this computer's allowed list, so it was cleared`,
+      );
+      workspace = '';
+    }
     return {
       ...e,
+      workspace,
       // The specific model belonged to the old brain (#58): a remapped
       // employee must not carry it onto a different service.
       modelName: defaultModelId === e.defaultModelId ? e.modelName : undefined,
@@ -1472,6 +1535,7 @@ app.post('/api/config/import', async (req, reply) => {
   store.state.models = scratch.models;
   store.state.defaultModelId = nextDefault;
   if (importedTheme !== undefined) store.state.theme = importedTheme;
+  if (importedPresets !== undefined) store.state.themePresets = importedPresets;
   store.state.routines = nextRoutines;
   store.audit(
     'config.imported',
@@ -1789,9 +1853,16 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, () => {
     if (shuttingDown) process.exit(1);
     shuttingDown = true;
-    const stopped = killAllCliChildren();
-    if (stopped > 0) console.log(`Stopping ${stopped} running agent task(s)...`);
-    setTimeout(() => process.exit(0), 5000).unref();
-    void app.close().finally(() => process.exit(0));
+    // Wait for the CLIs to actually die (bounded inside
+    // killProcessTree) before exiting: exiting first kills the
+    // SIGKILL escalation timer and orphans a SIGTERM-ignoring
+    // execute CLI, which then acts after the server is gone.
+    setTimeout(() => process.exit(0), 8000).unref();
+    void (async () => {
+      const stopped = await killAllCliChildren();
+      if (stopped > 0) console.log(`Stopped ${stopped} running agent task(s).`);
+      await app.close().catch(() => undefined);
+      process.exit(0);
+    })();
   });
 }

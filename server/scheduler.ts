@@ -55,7 +55,11 @@ export function reportMissedRoutines(store: Store, now: Date): void {
 
 /** One scheduler pass; exported so tests can drive it with a fixed clock. */
 export function routineTick(store: Store, config: AppConfig, now: Date): void {
-  const minuteKey = now.toISOString().slice(0, 16);
+  // Dedupe by LOCAL wall-clock minute, matching cronMatches: on the DST
+  // fall-back day 01:30 occurs twice with different UTC minutes, and a
+  // UTC key would fire the routine twice (duplicate outward draft).
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const minuteKey = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
   for (const routine of store.state.routines) {
     if (!routine.enabled) continue;
     if (routine.lastRunMinute === minuteKey) continue;

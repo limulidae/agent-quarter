@@ -668,7 +668,7 @@ export default function App() {
             />
           </Suspense>
         )}
-        {!archOpen && (
+        {!archOpen && tab !== 'office' && (
           <button
             type="button"
             className="arch-fab"

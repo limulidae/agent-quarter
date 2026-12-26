@@ -60,31 +60,46 @@ export function buildCommand(
   return { command: template.command, args };
 }
 
-/** Kill a child and its whole process tree (CLIs often spawn grandchildren). */
-export function killProcessTree(child: ChildProcess): void {
-  if (!child.pid) return;
+/**
+ * Kill a child and its whole process tree (CLIs often spawn
+ * grandchildren). Resolves only once the child has actually exited
+ * (SIGTERM, then SIGKILL after 3s, hard cap ~4s): callers freeing the
+ * employee slot or exiting the server must not do so while an
+ * execute-phase CLI that ignored SIGTERM is still acting.
+ */
+export function killProcessTree(child: ChildProcess): Promise<void> {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  const exited = new Promise<void>((resolvePromise) => {
+    child.once('close', () => resolvePromise());
+    child.once('error', () => resolvePromise());
+  });
   if (process.platform === 'win32') {
-    nodeSpawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-    return;
-  }
-  // Child was spawned detached, so it leads its own process group.
-  try {
-    process.kill(-child.pid, 'SIGTERM');
-  } catch {
+    const killer = nodeSpawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+    killer.on('error', () => undefined);
+  } else {
+    // Child was spawned detached, so it leads its own process group.
     try {
-      child.kill('SIGTERM');
+      process.kill(-child.pid, 'SIGTERM');
     } catch {
-      /* already gone */
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        /* already gone */
+      }
     }
+    const pid = child.pid;
+    setTimeout(() => {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        /* already gone */
+      }
+    }, 3000).unref();
   }
-  const pid = child.pid;
-  setTimeout(() => {
-    try {
-      process.kill(-pid, 'SIGKILL');
-    } catch {
-      /* already gone */
-    }
-  }, 3000).unref();
+  return Promise.race([
+    exited,
+    new Promise<void>((resolvePromise) => setTimeout(resolvePromise, 4500).unref()),
+  ]);
 }
 
 const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|_DSN$|DATABASE_URL|REDIS_URL)/i;
@@ -135,13 +150,10 @@ const liveChildren = new Set<ChildProcess>();
  * mail/merging after the server exited, and a restart marked the task
  * needs_verification while the orphan was still acting.
  */
-export function killAllCliChildren(): number {
-  let killed = 0;
-  for (const child of liveChildren) {
-    killProcessTree(child);
-    killed += 1;
-  }
-  return killed;
+export async function killAllCliChildren(): Promise<number> {
+  const children = [...liveChildren];
+  await Promise.all(children.map((child) => killProcessTree(child)));
+  return children.length;
 }
 
 /** Cap accumulated CLI output so a runaway agent cannot OOM the server. */
@@ -209,12 +221,18 @@ export function runCli(
       child.stdin.end(vars.prompt);
     }
     const timeoutMs = template.timeoutMs > 0 ? template.timeoutMs : 300_000;
+    let timedOut = false;
     const timer = setTimeout(() => {
-      killProcessTree(child);
-      finish({
-        ok: false,
-        output: stdout.trim(),
-        error: `${friendlyCliName(command)} took too long (over ${Math.max(1, Math.round(timeoutMs / 60_000))} min) and was stopped. Try again, or give this employee a different brain in Organization.`,
+      timedOut = true;
+      // Wait until the process is really dead before reporting: freeing
+      // the employee while a SIGTERM-ignoring execute CLI still acts
+      // would let the next task (or a re-approval) overlap it.
+      void killProcessTree(child).then(() => {
+        finish({
+          ok: false,
+          output: stdout.trim(),
+          error: `${friendlyCliName(command)} took too long (over ${Math.max(1, Math.round(timeoutMs / 60_000))} min) and was stopped. Try again, or give this employee a different brain in Organization.`,
+        });
       });
     }, timeoutMs);
     child.stdout?.on('data', (d: Buffer) => {
@@ -237,7 +255,7 @@ export function runCli(
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (settled) return;
+      if (settled || timedOut) return;
       if (code === 0 && stdout.trim()) {
         finish({ ok: true, output: stdout.trim(), error: null });
       } else if (code === 0) {

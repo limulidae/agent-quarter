@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Parametric building shapes**: the office shell is now composable
+  blocks — base (garden plinth / planet surface / floating island /
+  ship hull / station deck), roof (pergola / glass dome / castle
+  parapet / grand spire / sails / antenna + dish / open), 0–4 corner
+  towers with adjustable height, a Saturn ring (tilt/size/color),
+  roofline spires, pillar material, shell colors and proportions —
+  validated server-side field by field, unknown/out-of-range refused.
+  Floors, seats and nameplates never move, so every form stays usable.
+  The AI architect composes novel buildings from the blocks ("make it
+  a planet" = planet + tilted ring + dome + night; castle, space
+  station, pirate ship, treehouse likewise), previews the shape in
+  plain language, and can save its creation by name; the scenery
+  studio gets the same controls plus **My saved designs** (save /
+  apply / delete). Saved designs travel with config export/import;
+  older themes load as the classic building. Also fixed: an architect
+  `set_theme` op carrying only theme fields (no preset) was refused.
+
 - **AI architect chat** ("Ask AI to redesign", Cmd/Ctrl+J, floating button):
   run the company by talking. The chosen brain proposes a structured plan
   (departments, employees, reporting lines, brains/models, routines, theme,

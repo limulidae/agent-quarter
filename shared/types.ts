@@ -162,11 +162,13 @@ export interface AuditEntry {
   detail: string;
 }
 
-import type { OfficeTheme } from './theme.js';
+import type { OfficeTheme, SavedThemePreset } from './theme.js';
 
 export interface OfficeState {
   /** Scenery theme chosen in the Theme studio; absent = Warm Wood default. */
   theme?: OfficeTheme;
+  /** Office designs the boss/AI composed and saved by name. */
+  themePresets?: SavedThemePreset[];
   /** Company display name, set by the setup wizard (older state files may lack it). */
   companyName?: string;
   /** Brain new employees start with; absent = demo (mock). */

@@ -306,8 +306,9 @@ export function normalizeLoadedState(state: OfficeState): boolean {
         // Approved but only queued: nothing had started yet (#27), so
         // the approved draft simply waits for a fresh approval.
         task.status = 'awaiting_approval';
-        task.error =
-          'Server restarted before the approved draft started executing, so nothing was sent yet. Approve again when ready.';
+        task.error = task.executeAttempted
+          ? 'Server restarted before this approved draft started executing again, but an earlier attempt may already have acted. Check whether it went through before approving again.'
+          : 'Server restarted before the approved draft started executing, so nothing was sent yet. Approve again when ready.';
         if (!state.approvals.some((a) => a.taskId === task.id && a.status === 'pending')) {
           state.approvals.unshift({
             id: `approval-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
@@ -319,7 +320,7 @@ export function normalizeLoadedState(state: OfficeState): boolean {
         }
         audit(
           'task.awaiting_approval',
-          `"${task.title}" was approved but had not started when the server restarted; awaiting a fresh approval, nothing sent`,
+          `"${task.title}" was approved but had not started when the server restarted; awaiting a fresh approval${task.executeAttempted ? ' (earlier attempt may already have acted)' : ', nothing sent'}`,
         );
       } else {
         task.status = 'interrupted';

@@ -84,6 +84,8 @@ function opLabel(t: Messages, op: PreviewOp): string {
       return t.archOpDeleteRoutine(p);
     case 'set_theme':
       return t.archOpSetTheme(p);
+    case 'save_theme_preset':
+      return t.archOpSaveThemePreset(p);
     case 'set_company_name':
       return t.archOpSetCompanyName(p);
     case 'dispatch_task':
@@ -183,6 +185,10 @@ export function ArchitectChat({
 
   const pendingPlan = [...messages].reverse().find((m) => m.plan?.status === 'pending')?.plan;
   const usableBrains = brains?.brains.filter((b) => b.usable) ?? [];
+  // Known dead-end: no usable planning brain (or demo). Chips/input would
+  // only earn the same no-brain reply, so disable them and let the
+  // "Open AI service" call to action be the one clear next step.
+  const noBrain = brains !== null && (brains.demo || usableBrains.length === 0);
   const blockedBrains = brains?.brains.filter((b) => !b.usable) ?? [];
 
   async function send(text: string) {
@@ -469,7 +475,7 @@ export function ArchitectChat({
               <div className="arch-bubble arch-thinking">{t.archThinking}</div>
             </div>
           )}
-          {brains && (brains.demo || usableBrains.length === 0) && (
+          {noBrain && (
             <button type="button" className="primary arch-services-btn" onClick={onOpenServices}>
               {t.archOpenServices}
             </button>
@@ -482,7 +488,8 @@ export function ArchitectChat({
               key={example}
               type="button"
               className="chip"
-              disabled={busy}
+              disabled={busy || noBrain}
+              title={noBrain ? t.archNoBrain : undefined}
               onClick={() => void send(example)}
             >
               {example}
@@ -502,7 +509,8 @@ export function ArchitectChat({
             value={input}
             rows={2}
             maxLength={2000}
-            placeholder={t.archPlaceholder}
+            disabled={noBrain}
+            placeholder={noBrain ? t.archNoBrain : t.archPlaceholder}
             onChange={(event) => setInput(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -511,7 +519,7 @@ export function ArchitectChat({
               }
             }}
           />
-          <button type="submit" className="primary" disabled={busy || !input.trim()}>
+          <button type="submit" className="primary" disabled={busy || noBrain || !input.trim()}>
             <Icon name="send" /> {t.archSend}
           </button>
         </form>

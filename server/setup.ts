@@ -1041,6 +1041,7 @@ export function buildConfigExport(state: OfficeState) {
     companyName: state.companyName,
     defaultModelId: state.defaultModelId,
     theme: state.theme,
+    themePresets: state.themePresets ?? [],
     departments: state.departments,
     employees: state.employees.map(({ status, currentTaskId, ...rest }) => rest),
     models: state.models.map((m) => ({

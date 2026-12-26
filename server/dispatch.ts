@@ -443,8 +443,24 @@ async function runTaskNow(store: Store, config: AppConfig, taskId: string): Prom
   };
   for (const model of candidates) {
     task.modelUsedId = model.id;
-    if (outwardExecute) task.executeAttempted = true;
-    store.save();
+    if (outwardExecute) {
+      task.executeAttempted = true;
+      // The attempt marker must be on disk before the action runs: if
+      // saving is failing (full disk, read-only folder) and the server
+      // restarts, the approval would resurrect as pending and the boss
+      // could approve the same outward action twice. Nothing has been
+      // attempted yet, so park it back in the approval queue instead.
+      if (!store.save()) {
+        task.executeAttempted = false;
+        returnToApproval(
+          'Nothing was sent: Agent Quarter could not save its data just now (see the save warning), so executing could not be recorded safely. Free up disk space or fix the folder, then approve again.',
+          `"${task.title}" not executed: state could not be saved first; draft preserved, awaiting a fresh approval`,
+        );
+        return;
+      }
+    } else {
+      store.save();
+    }
     const result = await runAdapter(config, model, employee, task, cwd);
     if (result.ok) {
       const isMock = model.adapter === 'mock';

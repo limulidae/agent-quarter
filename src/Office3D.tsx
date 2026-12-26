@@ -2180,12 +2180,36 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       const floorCount = Math.max(1, floors.length);
       const narrowBoost = refs.aspect < 1.9 ? Math.min(1.5, 1.9 / Math.max(0.6, refs.aspect)) : 1;
       const firstFrame = wasFirstFrame;
+      // Shell extras (ring, towers, spire, sails) widen/tall-en the
+      // building; frame the whole composition, not just the floors.
+      const shapeNow = THEME.shape;
+      const shapeBoost =
+        floor === 'all'
+          ? 1 +
+            (shapeNow.ring ? 0.22 * shapeNow.ringSize : 0) +
+            (shapeNow.towers > 0 ? 0.16 : 0) +
+            (shapeNow.roof === 'sail'
+              ? 0.34
+              : shapeNow.roof === 'spire'
+                ? 0.22
+                : shapeNow.roof === 'antenna'
+                  ? 0.14
+                  : 0) +
+            (shapeNow.base === 'planet' || shapeNow.base === 'island' || shapeNow.base === 'hull'
+              ? 0.14
+              : shapeNow.base === 'platform'
+                ? 0.06
+                : 0)
+          : 1;
       const goal =
         floor === 'all'
           ? {
-              distance: (floorCount <= 1 ? 14 : floorCount === 2 ? 17.2 : 20.2) * narrowBoost,
+              distance: (floorCount <= 1 ? 14 : floorCount === 2 ? 17.2 : 20.2) * narrowBoost * shapeBoost,
               polar: 1.09,
-              targetY: ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 + 0.1,
+              targetY:
+                ((floorCount - 1) * FLOOR_HEIGHT + 3.6) / 2 +
+                0.1 +
+                (shapeNow.roof === 'sail' ? 1.6 : shapeNow.roof === 'spire' ? 1.0 : 0),
             }
           : { distance: 10.6 * Math.min(narrowBoost, 1.08), polar: 0.94, targetY: 1.05 };
       if (firstFrame || refs.reducedMotion) {
@@ -2480,13 +2504,172 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     /* Building shell: plinth island, pillars, elevator, roof */
     const buildingHeight = floor === 'all' ? (shownFloors.length - 1) * FLOOR_HEIGHT + 3.62 : 3.62;
 
+    /* Parametric shell: base / pillars / roof / towers / ring are
+       composable blocks around the functional floors. The floors,
+       pods and seats above never move, so every form stays usable. */
+    const SHAPE = THEME.shape;
+    const shellScale = SHAPE.scale;
     const plinth = new THREE.Group();
-    plinth.add(box(22.4, 0.55, 14.2, mixColor(THEME.groundColor, '#8a7648', 0.35), 0, -0.62, 0.4));
-    plinth.add(box(22.0, 0.12, 13.8, THEME.groundColor, 0, -0.3, 0.4, { cast: false }));
-    // garden path to the front door
-    plinth.add(box(1.7, 0.05, 2.6, '#e8dcc2', 0, -0.22, 6.1, { cast: false }));
-    for (let i = 0; i < 3; i++) {
-      plinth.add(box(1.5, 0.04, 0.5, '#dcc9a4', 0, -0.2, 5.35 + i * 0.78, { cast: false }));
+    if (SHAPE.base === 'planet') {
+      // Flattened planet surface the office sits on, with continent
+      // blobs and craters; a small moon hangs off the back corner.
+      const planet = sphere(11.6 * shellScale, SHAPE.baseColor, 0, -3.55, 0.4, {
+        sy: 0.36,
+        sz: 0.72,
+        roughness: 0.95,
+      });
+      plinth.add(planet);
+      const continent = mixColor(SHAPE.baseColor, '#3e7d4e', 0.55);
+      for (const [cx, cz, cr] of [
+        [-6.8, 4.6, 1.7],
+        [6.4, 5.2, 1.35],
+        [-8.6, -1.5, 1.15],
+        [8.8, -2.2, 1.5],
+        [2.8, 6.6, 0.95],
+      ] as [number, number, number][]) {
+        plinth.add(
+          sphere(cr, continent, cx, -0.38 - Math.abs(cx) * 0.045, cz, {
+            sy: 0.22,
+            cast: false,
+            roughness: 1,
+          }),
+        );
+      }
+      for (const [cx, cz, cr] of [
+        [-4.2, 6.3, 0.55],
+        [5.1, 6.9, 0.42],
+        [9.4, 2.4, 0.5],
+      ] as [number, number, number][]) {
+        plinth.add(
+          cylinder(cr, cr * 0.8, 0.1, mixColor(SHAPE.baseColor, '#4a4a55', 0.4), cx, -0.55, cz, {
+            cast: false,
+            roughness: 1,
+          }),
+        );
+      }
+      const moon = sphere(0.85, '#e8e4d8', -10.6, buildingHeight + 1.9, -7.5, {
+        cast: false,
+        roughness: 1,
+      });
+      plinth.add(moon);
+      plinth.add(sphere(0.18, '#c9c2b2', -10.95, buildingHeight + 2.15, -6.85, { cast: false }));
+      plinth.add(sphere(0.12, '#c9c2b2', -10.3, buildingHeight + 1.6, -6.8, { cast: false }));
+    } else if (SHAPE.base === 'island') {
+      // Floating island: grassy top, tapered rock underneath.
+      plinth.add(box(22.4, 0.55, 14.2, mixColor(THEME.groundColor, '#8a7648', 0.35), 0, -0.62, 0.4));
+      plinth.add(box(22.0, 0.12, 13.8, THEME.groundColor, 0, -0.3, 0.4, { cast: false }));
+      const rock = new THREE.Mesh(
+        sharedGeo('island-rock', () => new THREE.CylinderGeometry(1, 0.12, 1, 9)),
+        mat(SHAPE.baseColor, { roughness: 1, flat: true }),
+      );
+      rock.scale.set(10.6 * shellScale, 5.4, 6.6 * shellScale);
+      rock.position.set(0, -3.55, 0.4);
+      rock.castShadow = true;
+      plinth.add(rock);
+      for (const [rx, rz, rs] of [
+        [-6.5, 3.4, 1.1],
+        [5.8, -3.2, 0.85],
+        [2.5, 4.6, 0.65],
+      ] as [number, number, number][]) {
+        const shard = cone(rs, rs * 2.6, mixColor(SHAPE.baseColor, '#5a4a3a', 0.35), rx, -2.6, rz, {
+          rx: Math.PI,
+          flat: true,
+          roughness: 1,
+        });
+        plinth.add(shard);
+      }
+    } else if (SHAPE.base === 'hull') {
+      // Ship hull: tapered bow/stern boxes under a deck.
+      plinth.add(box(21.6, 0.35, 13.6, mixColor(SHAPE.baseColor, '#c9a86a', 0.45), 0, -0.42, 0.4));
+      const hullColor = SHAPE.baseColor;
+      plinth.add(box(19.5, 1.7, 11.4, hullColor, 0, -1.45, 0.4, { roughness: 0.8 }));
+      plinth.add(box(19.9, 0.34, 11.8, mixColor(hullColor, '#2e2622', 0.35), 0, -0.72, 0.4));
+      for (const side of [-1, 1]) {
+        const bow = box(3.4, 1.55, 8.6, hullColor, side * 10.9, -1.38, 0.4, { ry: side * 0.62 });
+        plinth.add(bow);
+        plinth.add(cylinder(0.09, 0.09, 3.6, '#8a6f4d', side * 11.6, 0.35, 0.4, { rz: side * -0.5 }));
+      }
+      // portholes along the front
+      for (let i = 0; i < 9; i++) {
+        plinth.add(
+          cylinder(0.21, 0.21, 0.08, '#ffe2a8', -7.6 + i * 1.9, -1.35, 6.14, {
+            rx: Math.PI / 2,
+            cast: false,
+            emissive: '#c98f2e',
+            emissiveIntensity: 0.8,
+          }),
+        );
+      }
+      // gentle waves
+      for (let i = 0; i < 7; i++) {
+        plinth.add(
+          sphere(0.6, '#7fb8cc', -9 + i * 3, -2.35, 6.6, {
+            sy: 0.32,
+            cast: false,
+            opacity: 0.75,
+            roughness: 0.3,
+          }),
+        );
+      }
+    } else if (SHAPE.base === 'platform') {
+      // Space-station deck: metal disc, struts, edge lights.
+      const deck = cylinder(11.8 * shellScale, 10.9 * shellScale, 0.5, SHAPE.baseColor, 0, -0.62, 0.4, {
+        roughness: 0.45,
+        metalness: 0.55,
+      });
+      deck.scale.z = 0.68;
+      plinth.add(deck);
+      const deckTop = cylinder(
+        11.3 * shellScale,
+        11.3 * shellScale,
+        0.1,
+        mixColor(SHAPE.baseColor, '#ffffff', 0.18),
+        0,
+        -0.34,
+        0.4,
+        {
+          cast: false,
+          roughness: 0.5,
+          metalness: 0.4,
+        },
+      );
+      deckTop.scale.z = 0.68;
+      plinth.add(deckTop);
+      for (const [sx, sz] of [
+        [-7.5, 3.6],
+        [7.5, 3.6],
+        [-7.5, -2.8],
+        [7.5, -2.8],
+        [0, 4.6],
+      ] as [number, number][]) {
+        plinth.add(
+          cylinder(0.16, 0.3, 2.6, mixColor(SHAPE.baseColor, '#2e3440', 0.45), sx, -2.1, sz, {
+            metalness: 0.6,
+            roughness: 0.4,
+          }),
+        );
+      }
+      for (let i = 0; i < 14; i++) {
+        const angle = (i / 14) * Math.PI * 2;
+        plinth.add(
+          sphere(
+            0.11,
+            i % 2 ? '#5cff8a' : '#ff5c5c',
+            Math.cos(angle) * 11.5 * shellScale,
+            -0.42,
+            0.4 + Math.sin(angle) * 7.8 * shellScale,
+            { cast: false, emissive: i % 2 ? '#1d7a3a' : '#8a1d1d', emissiveIntensity: 1.6 },
+          ),
+        );
+      }
+    } else {
+      plinth.add(box(22.4, 0.55, 14.2, mixColor(THEME.groundColor, '#8a7648', 0.35), 0, -0.62, 0.4));
+      plinth.add(box(22.0, 0.12, 13.8, THEME.groundColor, 0, -0.3, 0.4, { cast: false }));
+      // garden path to the front door
+      plinth.add(box(1.7, 0.05, 2.6, '#e8dcc2', 0, -0.22, 6.1, { cast: false }));
+      for (let i = 0; i < 3; i++) {
+        plinth.add(box(1.5, 0.04, 0.5, '#dcc9a4', 0, -0.2, 5.35 + i * 0.78, { cast: false }));
+      }
     }
     world.add(plinth);
 
@@ -2523,26 +2706,163 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       world.add(cloud);
     });
 
-    // corner pillars with capitals
-    for (const [px, pz] of [
-      [-8.25, -5.2],
-      [8.25, -5.2],
-      [-8.25, 5.2],
-      [8.25, 5.2],
-    ] as [number, number][]) {
-      world.add(
-        box(
-          0.3,
-          buildingHeight,
-          0.3,
-          mixColor(THEME.frameColor, '#9a7648', 0.35),
-          px,
-          buildingHeight / 2 - 0.3,
-          pz,
-        ),
+    // corner pillars with capitals (material from the shape blocks)
+    if (SHAPE.pillars !== 'none') {
+      const pillarColor =
+        SHAPE.pillars === 'stone'
+          ? '#9a958c'
+          : SHAPE.pillars === 'metal'
+            ? '#6b7684'
+            : mixColor(THEME.frameColor, '#9a7648', 0.35);
+      const capitalColor =
+        SHAPE.pillars === 'stone' ? '#7d786e' : SHAPE.pillars === 'metal' ? '#4a5568' : '#7d5f38';
+      for (const [px, pz] of [
+        [-8.25, -5.2],
+        [8.25, -5.2],
+        [-8.25, 5.2],
+        [8.25, 5.2],
+      ] as [number, number][]) {
+        world.add(
+          box(0.3, buildingHeight, 0.3, pillarColor, px, buildingHeight / 2 - 0.3, pz, {
+            metalness: SHAPE.pillars === 'metal' ? 0.65 : 0,
+            roughness: SHAPE.pillars === 'stone' ? 1 : 0.7,
+          }),
+        );
+        world.add(box(0.46, 0.18, 0.46, capitalColor, px, buildingHeight - 0.36, pz));
+        world.add(box(0.46, 0.22, 0.46, capitalColor, px, -0.2, pz));
+      }
+    }
+
+    /* Corner towers: castle turrets, station pylons, lighthouse… */
+    const towerSpots: [number, number][] = [
+      [-9.7, -6.3],
+      [9.7, -6.3],
+      [-9.7, 6.3],
+      [9.7, 6.3],
+    ];
+    towerSpots.slice(0, SHAPE.towers).forEach(([tx, tz], ti) => {
+      // Front towers stay shorter so they frame the office instead of hiding it.
+      const towerH = buildingHeight * SHAPE.towerHeight * shellScale * (tz > 0 ? 0.78 : 1);
+      const tower = new THREE.Group();
+      tower.position.set(tx, 0, tz);
+      const bodyColor =
+        SHAPE.pillars === 'metal' ? mixColor(SHAPE.roofColor, '#8a94a4', 0.4) : SHAPE.roofColor;
+      tower.add(
+        cylinder(0.72, 0.86, towerH, bodyColor, 0, towerH / 2 - 0.3, 0, {
+          roughness: SHAPE.pillars === 'metal' ? 0.4 : 0.95,
+          metalness: SHAPE.pillars === 'metal' ? 0.55 : 0,
+        }),
       );
-      world.add(box(0.46, 0.18, 0.46, '#7d5f38', px, buildingHeight - 0.36, pz));
-      world.add(box(0.46, 0.22, 0.46, '#7d5f38', px, -0.2, pz));
+      // lit windows spiralling up
+      const windowRows = Math.max(2, Math.round(towerH / 2.4));
+      for (let w = 0; w < windowRows; w++) {
+        const angle = w * 1.15 + ti * 0.7;
+        tower.add(
+          box(
+            0.3,
+            0.44,
+            0.08,
+            '#ffe2a8',
+            Math.sin(angle) * 0.78,
+            0.9 + w * ((towerH - 1.6) / Math.max(1, windowRows - 1 || 1)),
+            Math.cos(angle) * 0.78,
+            {
+              ry: angle,
+              cast: false,
+              emissive: '#c98f2e',
+              emissiveIntensity: THEME.lighting === 'day' ? 0.35 : 1.1,
+            },
+          ),
+        );
+      }
+      if (SHAPE.roof === 'castle' || SHAPE.base === 'planet') {
+        // crenellated crown
+        tower.add(cylinder(0.92, 0.82, 0.42, mixColor(bodyColor, '#4a4038', 0.25), 0, towerH - 0.1, 0));
+        for (let c = 0; c < 8; c++) {
+          const angle = (c / 8) * Math.PI * 2;
+          tower.add(
+            box(
+              0.34,
+              0.4,
+              0.2,
+              mixColor(bodyColor, '#4a4038', 0.25),
+              Math.sin(angle) * 0.84,
+              towerH + 0.28,
+              Math.cos(angle) * 0.84,
+              { ry: angle },
+            ),
+          );
+        }
+      } else {
+        tower.add(
+          cone(1.02, 1.5, mixColor(SHAPE.roofColor, '#7a3b2e', 0.45), 0, towerH + 0.55, 0, {
+            roughness: 0.9,
+          }),
+        );
+        tower.add(
+          sphere(0.13, '#e8c26a', 0, towerH + 1.48, 0, {
+            cast: false,
+            emissive: '#8a6414',
+            emissiveIntensity: 0.9,
+          }),
+        );
+      }
+      world.add(tower);
+    });
+
+    /* Saturn ring around the whole building */
+    if (SHAPE.ring) {
+      const ringGroup = new THREE.Group();
+      ringGroup.position.set(0, buildingHeight * 0.42, 0);
+      ringGroup.rotation.z = (SHAPE.ringTilt * Math.PI) / 180;
+      ringGroup.rotation.x = 0.32;
+      const ringRadius = 11.6 * SHAPE.ringSize * shellScale;
+      const ringMesh = new THREE.Mesh(
+        sharedGeo('saturn-ring', () => new THREE.RingGeometry(0.76, 1, 72)),
+        new THREE.MeshStandardMaterial({
+          color: SHAPE.ringColor,
+          transparent: true,
+          opacity: 0.72,
+          roughness: 0.6,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      ringMesh.scale.set(ringRadius, ringRadius * 0.78, 1);
+      ringMesh.rotation.x = -Math.PI / 2;
+      ringMesh.renderOrder = 4;
+      ringGroup.add(ringMesh);
+      const ringBand = new THREE.Mesh(
+        sharedGeo('saturn-band', () => new THREE.RingGeometry(0.9, 0.94, 72)),
+        new THREE.MeshStandardMaterial({
+          color: mixColor(SHAPE.ringColor, '#ffffff', 0.45),
+          transparent: true,
+          opacity: 0.8,
+          roughness: 0.5,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      ringBand.scale.copy(ringMesh.scale);
+      ringBand.rotation.x = -Math.PI / 2;
+      ringBand.position.y = 0.015;
+      ringBand.renderOrder = 4;
+      ringGroup.add(ringBand);
+      // a few rocks riding the ring
+      for (let i = 0; i < 7; i++) {
+        const angle = i * 0.94 + 0.4;
+        ringGroup.add(
+          sphere(
+            0.13 + (i % 3) * 0.06,
+            mixColor(SHAPE.ringColor, '#8a7a5c', 0.4),
+            Math.cos(angle) * ringRadius * 0.91,
+            0.05,
+            Math.sin(angle) * ringRadius * 0.71,
+            { cast: false, flat: true, roughness: 1 },
+          ),
+        );
+      }
+      world.add(ringGroup);
     }
 
     /* Glass elevator tower with animated cabin */
@@ -2621,8 +2941,167 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       world.add(box(16.9, 0.24, 0.32, THEME.frameColor, 0, beamY, 5.2));
       world.add(box(0.32, 0.24, 10.7, THEME.frameColor, -8.25, beamY, 0));
       world.add(box(0.32, 0.24, 10.7, THEME.frameColor, 8.25, beamY, 0));
-      for (let i = 0; i < 7; i++) {
-        world.add(box(0.18, 0.12, 3.4, '#9a7648', -6.6 + i * 2.2, beamY + 0.16, -3.6));
+      if (SHAPE.roof === 'pergola') {
+        for (let i = 0; i < 7; i++) {
+          world.add(box(0.18, 0.12, 3.4, '#9a7648', -6.6 + i * 2.2, beamY + 0.16, -3.6));
+        }
+      }
+      /* Roof form blocks */
+      if (SHAPE.roof === 'dome') {
+        // Glass dome over the whole building; transparent + no depth
+        // write so employees and nameplates stay perfectly readable.
+        const dome = new THREE.Mesh(
+          sharedGeo('glass-dome', () => new THREE.SphereGeometry(1, 36, 18, 0, Math.PI * 2, 0, Math.PI / 2)),
+          new THREE.MeshStandardMaterial({
+            color: SHAPE.roofColor,
+            transparent: true,
+            opacity: 0.22,
+            roughness: 0.08,
+            metalness: 0.1,
+            depthWrite: false,
+            side: THREE.DoubleSide,
+          }),
+        );
+        dome.scale.set(10.4 * shellScale, buildingHeight * 0.62 + 2.6, 7.6 * shellScale);
+        dome.position.set(0, -0.3, 0);
+        dome.renderOrder = 7;
+        world.add(dome);
+        for (let i = 0; i < 6; i++) {
+          const angle = (i / 6) * Math.PI * 2;
+          const rib = box(
+            0.09,
+            buildingHeight * 0.62 + 2.2,
+            0.09,
+            mixColor(SHAPE.roofColor, '#ffffff', 0.35),
+            Math.cos(angle) * 9.6 * shellScale,
+            (buildingHeight * 0.62 + 2.2) / 2 - 0.3,
+            Math.sin(angle) * 7.0 * shellScale,
+            { cast: false, opacity: 0.85 },
+          );
+          rib.rotation.z = Math.cos(angle) * 0.42;
+          rib.rotation.x = -Math.sin(angle) * 0.42;
+          world.add(rib);
+        }
+        world.add(
+          sphere(0.22, '#e8c26a', 0, buildingHeight * 0.62 + 2.45, 0, {
+            cast: false,
+            emissive: '#8a6414',
+            emissiveIntensity: 1.1,
+          }),
+        );
+      } else if (SHAPE.roof === 'castle') {
+        // Crenellated parapet + banners along the front beam.
+        for (const bz of [-5.2, 5.2]) {
+          for (let i = 0; i < 13; i++) {
+            world.add(
+              box(0.62, 0.55, 0.34, SHAPE.roofColor, -7.8 + i * 1.3, beamY + 0.38, bz, {
+                roughness: 1,
+              }),
+            );
+          }
+        }
+        for (const bx of [-8.25, 8.25]) {
+          for (let i = 0; i < 8; i++) {
+            world.add(
+              box(0.34, 0.55, 0.62, SHAPE.roofColor, bx, beamY + 0.38, -4.55 + i * 1.3, {
+                roughness: 1,
+              }),
+            );
+          }
+        }
+        for (const bx of [-4.6, 0, 4.6]) {
+          world.add(box(0.85, 1.5, 0.06, THEME.roofSignColor, bx, beamY - 0.85, 5.42, { cast: false }));
+          world.add(
+            cone(0.42, 0.7, THEME.roofSignColor, bx, beamY - 1.95, 5.42, { rx: Math.PI, cast: false }),
+          );
+        }
+      } else if (SHAPE.roof === 'spire') {
+        // One grand spire rising from the back-center roof.
+        world.add(cylinder(1.5, 1.9, 1.1, SHAPE.roofColor, 0, beamY + 0.55, -3.4, { roughness: 0.9 }));
+        world.add(
+          cone(1.75, 4.6 * shellScale, mixColor(SHAPE.roofColor, '#7a3b2e', 0.4), 0, beamY + 3.35, -3.4),
+        );
+        world.add(cylinder(0.035, 0.035, 1.3, '#4a5568', 0, beamY + 4.85, -3.4, { cast: false }));
+        world.add(box(0.95, 0.55, 0.05, THEME.roofSignColor, 0.5, beamY + 6.55, -3.4, { cast: false }));
+        world.add(
+          sphere(0.14, '#e8c26a', 0, beamY + 4.45, -3.4, {
+            cast: false,
+            emissive: '#8a6414',
+            emissiveIntensity: 1,
+          }),
+        );
+      } else if (SHAPE.roof === 'sail') {
+        // Pirate-ship masts and sails above the roof.
+        for (const [mx, mh] of [
+          [-3.6, 6.6],
+          [2.8, 7.8],
+        ] as [number, number][]) {
+          world.add(cylinder(0.09, 0.13, mh, '#8a6f4d', mx, beamY + mh / 2, -1.6));
+          world.add(cylinder(0.05, 0.05, 3.4, '#8a6f4d', mx, beamY + mh - 0.7, -1.6, { rz: Math.PI / 2 }));
+          world.add(cylinder(0.05, 0.05, 2.7, '#8a6f4d', mx, beamY + mh - 2.3, -1.6, { rz: Math.PI / 2 }));
+          const sail = box(3.7, 1.85, 0.05, SHAPE.roofColor, mx, beamY + mh - 1.5, -1.52, {
+            cast: false,
+            roughness: 1,
+          });
+          sail.rotation.y = 0.06;
+          world.add(sail);
+          world.add(box(3.7, 0.5, 0.06, THEME.roofSignColor, mx, beamY + mh - 1.5, -1.5, { cast: false }));
+          world.add(
+            box(2.9, 1.55, 0.05, mixColor(SHAPE.roofColor, '#d9c9a4', 0.4), mx, beamY + mh - 3.05, -1.52, {
+              cast: false,
+              roughness: 1,
+            }),
+          );
+          world.add(box(1.15, 0.65, 0.05, '#2e2622', mx + 0.6, beamY + mh + 0.18, -1.6, { cast: false }));
+        }
+        world.add(cylinder(0.07, 0.07, 2.6, '#8a6f4d', 7.6, beamY + 1.3, 2.6, { rz: 0.35 }));
+        world.add(box(1.1, 0.62, 0.05, THEME.roofSignColor, 7.95, beamY + 2.35, 2.6, { cast: false }));
+      } else if (SHAPE.roof === 'antenna') {
+        // Station mast, dish and blinking beacon.
+        world.add(
+          cylinder(0.09, 0.2, 4.4, '#6b7684', -5.4, beamY + 2.2, -3.6, { metalness: 0.65, roughness: 0.4 }),
+        );
+        world.add(
+          cylinder(0.04, 0.04, 2.2, '#6b7684', -5.4, beamY + 3.4, -3.6, { rz: Math.PI / 2, cast: false }),
+        );
+        world.add(
+          sphere(0.17, '#ff5c5c', -5.4, beamY + 4.55, -3.6, {
+            cast: false,
+            emissive: '#a81d1d',
+            emissiveIntensity: 2,
+          }),
+        );
+        const dish = new THREE.Mesh(
+          sharedGeo('dish', () => new THREE.SphereGeometry(1, 24, 12, 0, Math.PI * 2, 0, Math.PI / 3.2)),
+          mat(SHAPE.roofColor, { roughness: 0.35, metalness: 0.5 }),
+        );
+        dish.scale.setScalar(1.55 * shellScale);
+        dish.position.set(5.2, beamY + 0.5, -3.4);
+        dish.rotation.x = Math.PI + 0.7;
+        dish.castShadow = true;
+        world.add(dish);
+        world.add(cylinder(0.12, 0.2, 1.3, '#6b7684', 5.2, beamY + 0.4, -3.4, { metalness: 0.6 }));
+        for (const px of [-1.8, 1.8]) {
+          const panel = box(2.6, 0.08, 1.5, '#2a4a7a', px * 2.2, beamY + 1.15, -4.3, {
+            rx: -0.5,
+            metalness: 0.4,
+            roughness: 0.3,
+          });
+          world.add(panel);
+          world.add(cylinder(0.06, 0.06, 1.15, '#6b7684', px * 2.2, beamY + 0.55, -4.3));
+        }
+      }
+      /* Roofline spires/flags */
+      for (let i = 0; i < SHAPE.spires; i++) {
+        const sx = SHAPE.spires === 1 ? 0 : -7.2 + (i / (SHAPE.spires - 1)) * 14.4;
+        world.add(cone(0.34, 1.5, mixColor(SHAPE.roofColor, '#7a3b2e', 0.35), sx, beamY + 0.85, -5.2));
+        world.add(
+          sphere(0.09, '#e8c26a', sx, beamY + 1.68, -5.2, {
+            cast: false,
+            emissive: '#8a6414',
+            emissiveIntensity: 0.9,
+          }),
+        );
       }
       // string lights along the front beam
       for (let i = 0; i <= 14; i++) {
@@ -2660,58 +3139,60 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       }
     }
 
-    /* Garden: trees, bushes, flowers on the plinth */
-    const treeSpots: [number, number, number, number][] = [
-      [-9.9, 4.9, 1.15, 1],
-      [-10.1, -4.4, 1.3, 4],
-      [10.2, 5.1, 1.05, 7],
-      [-6.4, 6.35, 0.8, 2],
-      [6.6, 6.4, 0.85, 5],
-      [10.3, -4.8, 1.2, 9],
-    ];
-    for (const [tx, tz, ts, tSeed] of treeSpots.slice(
-      0,
-      THEME.plantDensity === 0 ? 2 : THEME.plantDensity === 2 ? 6 : 4,
-    )) {
-      const tree = makeTree(ts, tSeed);
-      tree.position.set(tx, -0.24, tz);
-      world.add(tree);
+    /* Garden: trees, bushes, flowers (land bases only — a planet
+       gets craters, a hull gets waves, a deck gets edge lights) */
+    if (SHAPE.base === 'plinth' || SHAPE.base === 'island') {
+      const treeSpots: [number, number, number, number][] = [
+        [-9.9, 4.9, 1.15, 1],
+        [-10.1, -4.4, 1.3, 4],
+        [10.2, 5.1, 1.05, 7],
+        [-6.4, 6.35, 0.8, 2],
+        [6.6, 6.4, 0.85, 5],
+        [10.3, -4.8, 1.2, 9],
+      ];
+      for (const [tx, tz, ts, tSeed] of treeSpots.slice(
+        0,
+        THEME.plantDensity === 0 ? 2 : THEME.plantDensity === 2 ? 6 : 4,
+      )) {
+        const tree = makeTree(ts, tSeed);
+        tree.position.set(tx, -0.24, tz);
+        world.add(tree);
+      }
+      const bushSpots: [number, number, number][] = [
+        [-8.6, 6.2, 1],
+        [-3.4, 6.45, 3],
+        [3.6, 6.45, 5],
+        [8.7, 6.15, 2],
+        [-10.2, 0.6, 6],
+        [10.45, 2.6, 8],
+        [-10.2, -1.8, 4],
+      ];
+      for (const [bx, bz, bSeed] of bushSpots.slice(
+        0,
+        THEME.plantDensity === 0 ? 0 : THEME.plantDensity === 2 ? 7 : 4,
+      )) {
+        const bush = makeBush(1, bSeed);
+        bush.position.set(bx, -0.24, bz);
+        world.add(bush);
+      }
+      // flower dots along the path
+      for (let i = 0; i < 16; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        world.add(
+          sphere(
+            0.055,
+            ['#f2b8c6', '#ffe29a', '#d08c9e', '#ffffff'][i % 4],
+            side * (1.25 + ((i * 37) % 40) / 100),
+            -0.12,
+            4.9 + ((i * 53) % 190) / 100,
+            { cast: false },
+          ),
+        );
+      }
     }
-    const bushSpots: [number, number, number][] = [
-      [-8.6, 6.2, 1],
-      [-3.4, 6.45, 3],
-      [3.6, 6.45, 5],
-      [8.7, 6.15, 2],
-      [-10.2, 0.6, 6],
-      [10.45, 2.6, 8],
-      [-10.2, -1.8, 4],
-    ];
-    for (const [bx, bz, bSeed] of bushSpots.slice(
-      0,
-      THEME.plantDensity === 0 ? 0 : THEME.plantDensity === 2 ? 7 : 4,
-    )) {
-      const bush = makeBush(1, bSeed);
-      bush.position.set(bx, -0.24, bz);
-      world.add(bush);
-    }
-    // flower dots along the path
-    for (let i = 0; i < 16; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      world.add(
-        sphere(
-          0.055,
-          ['#f2b8c6', '#ffe29a', '#d08c9e', '#ffffff'][i % 4],
-          side * (1.25 + ((i * 37) % 40) / 100),
-          -0.12,
-          4.9 + ((i * 53) % 190) / 100,
-          { cast: false },
-        ),
-      );
-    }
-
     /* Plaza: paving rings, lamps, benches, fountain, strolling people */
     const walkers: THREE.Group[] = [];
-    if (floor === 'all') {
+    if (floor === 'all' && (SHAPE.base === 'plinth' || SHAPE.base === 'island')) {
       for (const [rx, rz, rr, rc] of [
         [0, 6.35, 1.55, THEME.lighting === 'night' ? '#39406b' : '#e3d3ae'],
         [0, 6.35, 1.18, THEME.lighting === 'night' ? '#454d7d' : '#d8c49a'],
