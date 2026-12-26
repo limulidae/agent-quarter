@@ -1,14 +1,38 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { Department, Employee, OfficeState } from '../shared/types';
 import { themeFromState, type OfficeTheme } from '../shared/theme';
 import { officeWorldSignature } from '../shared/officeSignature';
+import {
+  deriveScreenContent,
+  nearestSeat,
+  resolveSeatCollision,
+  walkStep,
+  WALK_EYE_HEIGHT,
+  type ScreenContent,
+  type WalkLocale,
+} from '../shared/walk';
+
+export interface WalkLabels {
+  exit: string;
+  hint: string;
+  hintTouch: string;
+  near: (name: string) => string;
+  nearTouch: (name: string) => string;
+}
 
 interface Props {
   state: OfficeState;
   floor: number | 'all';
   selectedId: string | null;
   onSelect: (employeeId: string) => void;
+  /** First-person walk-inside mode (single floor, eye height). */
+  walk?: boolean;
+  locale?: WalkLocale;
+  walkLabels?: WalkLabels;
+  floors?: number[];
+  onWalkFloor?: (floor: number) => void;
+  onExitWalk?: () => void;
 }
 
 const STATUS_COLOR: Record<Employee['status'], string> = {
@@ -600,6 +624,158 @@ function screenTexture(variant: number, status: Employee['status']): THREE.Canva
   });
 }
 
+/**
+ * Live desk-monitor face. Drawn per employee on its own canvas and
+ * refreshed at most twice a second (typing lines / shimmer) — the
+ * content itself comes from shared/walk.ts, which masks confidential
+ * work and never includes prompt text.
+ */
+export interface LiveScreen {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  texture: THREE.CanvasTexture;
+  content: ScreenContent;
+  employeeName: string;
+}
+
+function wrapScreenText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let line = '';
+  const push = () => {
+    if (line) lines.push(line);
+    line = '';
+  };
+  for (const word of words.length ? words : [text]) {
+    // CJK titles have no spaces: break long words by character.
+    const chunks = ctx.measureText(word).width > maxWidth ? [...word] : [word];
+    for (const chunk of chunks) {
+      const next = line ? (chunks.length > 1 ? line + chunk : `${line} ${chunk}`) : chunk;
+      if (ctx.measureText(next).width > maxWidth && line) {
+        push();
+        line = chunk;
+        if (lines.length >= maxLines) break;
+      } else {
+        line = next;
+      }
+    }
+    if (lines.length >= maxLines) break;
+  }
+  push();
+  if (lines.length > maxLines) lines.length = maxLines;
+  if (lines.length === maxLines && ctx.measureText(lines[maxLines - 1]).width > maxWidth - 18) {
+    lines[maxLines - 1] = `${lines[maxLines - 1].slice(0, -1)}…`;
+  }
+  return lines;
+}
+
+function drawLiveScreen(screen: LiveScreen, tick: number): void {
+  const { ctx, content } = screen;
+  const w = screen.canvas.width;
+  const h = screen.canvas.height;
+  const palette = {
+    idle: { bg: '#22303c', bar: '#31485a', head: '#d7e6ee', sub: '#93a9b8', accent: '#7fb069' },
+    working: { bg: '#1d2b26', bar: '#2c463a', head: '#eaf6ec', sub: '#a8c8ae', accent: '#58a05c' },
+    waiting: { bg: '#3a2f18', bar: '#57451f', head: '#fff3d6', sub: '#e8cf96', accent: '#e0a526' },
+    error: { bg: '#3d2124', bar: '#5a2d31', head: '#ffe3df', sub: '#e0a49c', accent: '#d64541' },
+    confidential: { bg: '#262636', bar: '#383850', head: '#e6e6f4', sub: '#a9a9c4', accent: '#8a8ac0' },
+  }[content.kind];
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = palette.bar;
+  ctx.fillRect(0, 0, w, 44);
+  ['#e07a6b', '#e8c26a', '#7fb069'].forEach((c, i) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(24 + i * 26, 22, 7, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.fillStyle = palette.sub;
+  ctx.font = '600 21px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(screen.employeeName, 112, 30, w - 130);
+  // status dot, pulsing while animated
+  const pulse = content.animated ? 0.65 + 0.35 * Math.sin(tick * 1.7) : 1;
+  ctx.globalAlpha = pulse;
+  ctx.fillStyle = palette.accent;
+  ctx.beginPath();
+  ctx.arc(w - 28, 22, 9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  ctx.fillStyle = palette.head;
+  ctx.font = '700 37px sans-serif';
+  const lines = wrapScreenText(ctx, content.headline, w - 52, 3);
+  lines.forEach((line, i) => ctx.fillText(line, 26, 102 + i * 44, w - 52));
+  const subY = 102 + lines.length * 44 + 8;
+  ctx.fillStyle = palette.sub;
+  ctx.font = '500 24px sans-serif';
+  wrapScreenText(ctx, content.subline, w - 52, 2).forEach((line, i) =>
+    ctx.fillText(line, 26, subY + i * 32, w - 52),
+  );
+
+  if (content.kind === 'confidential') {
+    // padlock glyph, drawn (no emoji): shackle + body
+    ctx.strokeStyle = palette.accent;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(w - 62, h - 74, 20, Math.PI, 0);
+    ctx.stroke();
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.roundRect(w - 92, h - 74, 60, 46, 8);
+    ctx.fill();
+  }
+  if (content.animated) {
+    // typing lines appearing in a loop + caret
+    const shown = 1 + (tick % 4);
+    for (let i = 0; i < shown; i++) {
+      const lineW = 120 + ((i * 97 + tick * 13) % 220);
+      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = 0.28 + i * 0.14;
+      ctx.beginPath();
+      ctx.roundRect(26, h - 96 + i * 24, Math.min(lineW, w - 90), 11, 5);
+      ctx.fill();
+    }
+    ctx.globalAlpha = tick % 2 === 0 ? 0.95 : 0.25;
+    ctx.fillStyle = palette.head;
+    ctx.fillRect(30 + ((tick * 37) % 200), h - 30, 13, 18);
+    ctx.globalAlpha = 1;
+  } else if (content.kind === 'idle') {
+    // calm desktop: a few soft app tiles
+    for (let i = 0; i < 4; i++) {
+      ctx.fillStyle = palette.bar;
+      ctx.beginPath();
+      ctx.roundRect(26 + i * 76, h - 78, 58, 58, 12);
+      ctx.fill();
+      ctx.fillStyle = palette.accent;
+      ctx.globalAlpha = 0.75;
+      ctx.beginPath();
+      ctx.arc(55 + i * 76, h - 49, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+  screen.texture.needsUpdate = true;
+}
+
+function makeLiveScreen(content: ScreenContent, employeeName: string): LiveScreen {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  const screen: LiveScreen = { canvas, ctx: canvas.getContext('2d')!, texture, content, employeeName };
+  drawLiveScreen(screen, 0);
+  return screen;
+}
+
 function keyboardTexture(): THREE.CanvasTexture {
   return canvasTexture('keyboard', 256, 96, (ctx, w, h) => {
     ctx.fillStyle = '#e9e2d2';
@@ -785,6 +961,8 @@ function labelSprite(
     const width = Math.min(height * (cached.w / cached.h), 3.6 * scale);
     sprite.scale.set(width, width * (cached.h / cached.w), 1);
     sprite.renderOrder = 30;
+    sprite.userData.isLabel = true;
+    sprite.userData.labelBase = { x: sprite.scale.x, y: sprite.scale.y };
     return sprite;
   }
   const fontPx = 46;
@@ -853,7 +1031,30 @@ function labelSprite(
   const width = Math.min(height * (canvasW / canvasH), 3.6 * scale);
   sprite.scale.set(width, width * (canvasH / canvasW), 1);
   sprite.renderOrder = 30;
+  sprite.userData.isLabel = true;
+  sprite.userData.labelBase = { x: sprite.scale.x, y: sprite.scale.y };
   return sprite;
+}
+
+/**
+ * Overview labels are billboards that draw through glass (readable
+ * from outside). Inside the office that becomes x-ray nameplates
+ * blocking the view, so walk mode shrinks them and restores depth
+ * testing — signs hide behind walls like real signs.
+ */
+function applyLabelMode(world: THREE.Group, walk: boolean): void {
+  world.traverse((obj) => {
+    if (!obj.userData.isLabel) return;
+    const sprite = obj as THREE.Sprite;
+    const base = sprite.userData.labelBase as { x: number; y: number } | undefined;
+    if (base) {
+      const k = walk ? 0.52 : 1;
+      sprite.scale.set(base.x * k, base.y * k, 1);
+    }
+    const material = sprite.material as THREE.SpriteMaterial;
+    material.depthTest = walk;
+    material.needsUpdate = true;
+  });
 }
 
 function speechBubble(kind: 'working' | 'waiting' | 'error'): THREE.Group {
@@ -1292,7 +1493,13 @@ function buildWalker(shirt: string, seed: number): THREE.Group {
   return g;
 }
 
-function buildMonitor(variant: number, status: Employee['status'], x: number, ry: number): THREE.Group {
+function buildMonitor(
+  variant: number,
+  status: Employee['status'],
+  x: number,
+  ry: number,
+  live?: LiveScreen,
+): THREE.Group {
   const monitor = new THREE.Group();
   monitor.position.set(x, 0, -0.26);
   monitor.rotation.y = ry;
@@ -1301,7 +1508,17 @@ function buildMonitor(variant: number, status: Employee['status'], x: number, ry
   const frame = box(0.72, 0.47, 0.045, '#26313b', 0, 1.08, 0, { roughness: 0.4 });
   frame.rotation.x = -0.05;
   monitor.add(frame);
-  const screen = texturedPlane(0.65, 0.4, screenTexture(variant, status), 0, 1.08, 0.026, { basic: true });
+  const screen = texturedPlane(
+    0.65,
+    0.4,
+    live ? live.texture : screenTexture(variant, status),
+    0,
+    1.08,
+    0.026,
+    {
+      basic: true,
+    },
+  );
   screen.rotation.x = -0.05;
   monitor.add(screen);
   // webcam dot
@@ -1312,7 +1529,7 @@ function buildMonitor(variant: number, status: Employee['status'], x: number, ry
 function buildEmployee(
   employee: Employee,
   selected: boolean,
-  opts: { detail?: boolean; taskTitle?: string } = {},
+  opts: { detail?: boolean; screen?: ScreenContent } = {},
 ): THREE.Group {
   const group = new THREE.Group();
   const seed = hashOf(employee.id + employee.name);
@@ -1347,8 +1564,10 @@ function buildEmployee(
     group.add(box(0.36, 0.03, 0.03, '#8a6f4d', drawerSide * 0.55, 0.42 - i * 0.22, 0.345, { cast: false }));
   }
 
-  group.add(buildMonitor(seed, employee.status, -0.36, 0.3));
-  group.add(buildMonitor(seed + 1, employee.status, 0.37, -0.3));
+  const liveScreen = opts.screen ? makeLiveScreen(opts.screen, employee.name) : undefined;
+  group.add(buildMonitor(seed, employee.status, -0.36, 0.3, liveScreen));
+  group.add(buildMonitor(seed + 1, employee.status, 0.37, -0.3, liveScreen));
+  if (liveScreen) group.userData.liveScreen = liveScreen;
 
   /* Desktop props */
   const keyboard = box(0.68, 0.035, 0.25, '#ddd3bc', 0, 0.71, 0.16, { ry: ((seed % 5) - 2) * 0.02 });
@@ -1582,7 +1801,10 @@ function buildEmployee(
     if (selected) group.userData.selectedRing = ring;
   }
 
-  const showTask = opts.detail && employee.status === 'working' && opts.taskTitle;
+  const showTask =
+    opts.detail &&
+    opts.screen &&
+    (opts.screen.kind === 'working' || opts.screen.kind === 'confidential' || opts.screen.kind === 'waiting');
   if (employee.status !== 'idle' && !showTask) {
     const bubble = speechBubble(employee.status);
     bubble.position.set(0.58, 1.86, 0.62);
@@ -1599,7 +1821,8 @@ function buildEmployee(
   label.position.set(0, opts.detail ? 2.3 : 2.2, 0.72);
   group.add(label);
   if (showTask) {
-    const title = opts.taskTitle!.length > 16 ? `${opts.taskTitle!.slice(0, 16)}…` : opts.taskTitle!;
+    const rawTitle = opts.screen!.headline;
+    const title = rawTitle.length > 16 ? `${rawTitle.slice(0, 16)}…` : rawTitle;
     const pill = labelSprite(title, 0.98, 'rgba(63,107,79,0.96)', '#ffffff');
     pill.position.set(0, 2.78, 0.72);
     group.add(pill);
@@ -1628,7 +1851,7 @@ function buildPod(
   selectedId: string | null,
   ceilingY: number,
   detail = false,
-  taskTitles: Map<string, string> = new Map(),
+  screens: Map<string, ScreenContent> = new Map(),
 ): THREE.Group {
   const pod = new THREE.Group();
   const seed = hashOf(department.id);
@@ -1751,7 +1974,7 @@ function buildPod(
     const row = Math.floor(i / cols);
     const desk = buildEmployee(employee, employee.id === selectedId, {
       detail,
-      taskTitle: taskTitles.get(employee.id),
+      screen: screens.get(employee.id),
     });
     desk.position.set(-((cols - 1) * 2.08) / 2 + col * 2.08, 0.05, -d / 2 + 1.72 + row * 2.18);
     pod.add(desk);
@@ -1797,6 +2020,20 @@ interface SceneRefs {
    * loop pauses off-screen / in a hidden tab and renders on demand only
    * under prefers-reduced-motion. */
   requestRender: () => void;
+  camera: THREE.PerspectiveCamera;
+  /** Live desk monitors in the built world, refreshed ≤2fps. */
+  screens: LiveScreen[];
+  /** First-person walk state; active only in walk-inside mode. */
+  walk: {
+    active: boolean;
+    x: number;
+    z: number;
+    yaw: number;
+    pitch: number;
+    keys: Set<string>;
+    joy: { x: number; y: number };
+    nearId: string | null;
+  };
 }
 
 function disposeGroup(group: THREE.Object3D) {
@@ -1820,13 +2057,110 @@ function disposeGroup(group: THREE.Object3D) {
  * fallback poll) only rebuild the world group, so the user's camera orbit
  * survives every refresh. Switching floors reframes intentionally.
  */
-export default function Office3D({ state, floor, selectedId, onSelect }: Props) {
+export default function Office3D({
+  state,
+  floor,
+  selectedId,
+  onSelect,
+  walk = false,
+  locale = 'en',
+  walkLabels,
+  floors = [],
+  onWalkFloor,
+  onExitWalk,
+}: Props) {
   const mountRef = useRef<HTMLDivElement>(null);
   const selectRef = useRef(onSelect);
   useEffect(() => {
     selectRef.current = onSelect;
   }, [onSelect]);
+  const exitWalkRef = useRef(onExitWalk);
+  useEffect(() => {
+    exitWalkRef.current = onExitWalk;
+  }, [onExitWalk]);
   const sceneRef = useRef<SceneRefs | null>(null);
+  const [nearId, setNearId] = useState<string | null>(null);
+  const nearIdRef = useRef<string | null>(null);
+  const [joyKnob, setJoyKnob] = useState({ x: 0, y: 0 });
+  const coarsePointer = typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches;
+
+  // Enter/leave walk mode: reset to the front of the floor at eye
+  // height, widen the lens a little, restore the orbit camera after.
+  const wasWalkRef = useRef(false);
+  useEffect(() => {
+    const refs = sceneRef.current;
+    if (!refs) return;
+    refs.walk.active = walk;
+    if (walk && !wasWalkRef.current) {
+      refs.walk.x = 3.4;
+      refs.walk.z = 4.55;
+      refs.walk.yaw = 0.45;
+      refs.walk.pitch = -0.12;
+      refs.walk.keys.clear();
+      refs.walk.joy = { x: 0, y: 0 };
+      refs.camGoal = null;
+      refs.camera.fov = 64;
+      refs.camera.updateProjectionMatrix();
+      mountRef.current?.scrollIntoView({ behavior: refs.reducedMotion ? 'auto' : 'smooth', block: 'center' });
+    }
+    if (!walk && wasWalkRef.current) {
+      refs.walk.keys.clear();
+      refs.walk.joy = { x: 0, y: 0 };
+      refs.camera.fov = 42;
+      refs.camera.updateProjectionMatrix();
+      refs.placeCamera();
+    }
+    wasWalkRef.current = walk;
+    applyLabelMode(refs.world, walk);
+    refs.requestRender();
+  }, [walk]);
+
+  // Keyboard walking. Ignored while typing in a form; Esc leaves.
+  useEffect(() => {
+    if (!walk) return;
+    const typing = () => {
+      const el = document.activeElement as HTMLElement | null;
+      return Boolean(
+        el &&
+        (el.tagName === 'INPUT' ||
+          el.tagName === 'TEXTAREA' ||
+          el.tagName === 'SELECT' ||
+          el.isContentEditable),
+      );
+    };
+    const down = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        exitWalkRef.current?.();
+        return;
+      }
+      if (typing()) return;
+      const refs = sceneRef.current;
+      if (!refs) return;
+      const key = e.key.toLowerCase();
+      if (key === 'e' && refs.walk.nearId) {
+        selectRef.current(refs.walk.nearId);
+        return;
+      }
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'shift'].includes(key)) {
+        e.preventDefault();
+        refs.walk.keys.add(key);
+        refs.requestRender();
+      }
+    };
+    const up = (e: KeyboardEvent) => {
+      sceneRef.current?.walk.keys.delete(e.key.toLowerCase());
+    };
+    const blur = () => sceneRef.current?.walk.keys.clear();
+    window.addEventListener('keydown', down);
+    window.addEventListener('keyup', up);
+    window.addEventListener('blur', blur);
+    return () => {
+      window.removeEventListener('keydown', down);
+      window.removeEventListener('keyup', up);
+      window.removeEventListener('blur', blur);
+      blur();
+    };
+  }, [walk]);
 
   // Create renderer/scene/camera/listeners exactly once.
   useEffect(() => {
@@ -1886,6 +2220,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     scene.add(motes);
     const orbit: Orbit = { azimuth: 0.55, polar: 1.06, distance: 26, targetX: 0.95, targetY: 5.6 };
     const placeCamera = () => {
+      if (refs.walk.active) return; // walk mode owns the camera
       camera.position.set(
         orbit.targetX + orbit.distance * Math.sin(orbit.polar) * Math.sin(orbit.azimuth),
         orbit.targetY + orbit.distance * Math.cos(orbit.polar),
@@ -1914,6 +2249,18 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       camGoal: null,
       reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false,
       requestRender: () => {},
+      camera,
+      screens: [],
+      walk: {
+        active: false,
+        x: 0,
+        z: 4.55,
+        yaw: 0,
+        pitch: -0.04,
+        keys: new Set(),
+        joy: { x: 0, y: 0 },
+        nearId: null,
+      },
     };
     sceneRef.current = refs;
 
@@ -1953,11 +2300,17 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       moved += Math.abs(dx) + Math.abs(dy);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (refs.walk.active) {
+        refs.walk.yaw -= dx * 0.0042;
+        refs.walk.pitch = Math.min(0.85, Math.max(-0.85, refs.walk.pitch - dy * 0.0038));
+        wake();
+        return;
+      }
       refs.camGoal = null;
       orbit.azimuth -= dx * 0.005;
       orbit.polar = Math.min(1.32, Math.max(0.42, orbit.polar - dy * 0.004));
-      lastX = e.clientX;
-      lastY = e.clientY;
       placeCamera();
       wake();
     };
@@ -1982,6 +2335,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       }
     };
     const onWheel = (e: WheelEvent) => {
+      if (refs.walk.active) return;
       e.preventDefault();
       refs.camGoal = null;
       orbit.distance = Math.min(42, Math.max(8, orbit.distance + e.deltaY * 0.028));
@@ -2006,6 +2360,10 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     let elapsed = 0;
     let lastRenderTs = 0;
     let frameMsEma = 0;
+    let lastWalkTs = 0;
+    let lastNearTs = 0;
+    let lastScreenTs = 0;
+    let screenTick = 0;
     let framesSinceQualityCheck = 0;
     wake = () => {
       if (scheduled) return;
@@ -2018,6 +2376,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
       if (!refs.reducedMotion) {
         const busy =
           dragging ||
+          (refs.walk.active && (refs.walk.keys.size > 0 || refs.walk.joy.x !== 0 || refs.walk.joy.y !== 0)) ||
           refs.camGoal !== null ||
           refs.people.some((p) => p.userData.status === 'working' || p.userData.status === 'waiting');
         if (!busy && ts - lastRenderTs < 1000 / 30 - 2) {
@@ -2166,6 +2525,72 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
         cloud.position.x =
           (cloud.userData.baseX as number) + Math.sin(t * 0.05 + (cloud.userData.phase as number)) * 1.6;
       }
+      // Walk-inside: move at eye height, look with yaw/pitch, track
+      // the nearest employee for the inspect prompt. Bounds are the
+      // floor slab interior — no falling, no leaving the building.
+      if (refs.walk.active) {
+        const dt = lastWalkTs ? Math.min(0.25, (ts - lastWalkTs) / 1000) : 0;
+        const keys = refs.walk.keys;
+        const forward =
+          (keys.has('w') || keys.has('arrowup') ? 1 : 0) -
+          (keys.has('s') || keys.has('arrowdown') ? 1 : 0) -
+          refs.walk.joy.y;
+        const strafe =
+          (keys.has('d') || keys.has('arrowright') ? 1 : 0) -
+          (keys.has('a') || keys.has('arrowleft') ? 1 : 0) +
+          refs.walk.joy.x;
+        if ((forward !== 0 || strafe !== 0) && dt > 0) {
+          const stepped = walkStep(
+            { x: refs.walk.x, z: refs.walk.z },
+            refs.walk.yaw,
+            forward,
+            strafe,
+            dt,
+            keys.has('shift'),
+          );
+          const next = resolveSeatCollision(
+            stepped,
+            refs.people.map((person) => ({
+              x: person.group.position.x,
+              z: person.group.position.z,
+            })),
+          );
+          refs.walk.x = next.x;
+          refs.walk.z = next.z;
+        }
+        const bob = refs.reducedMotion || (forward === 0 && strafe === 0) ? 0 : Math.sin(t * 9) * 0.018;
+        camera.position.set(refs.walk.x, WALK_EYE_HEIGHT + bob, refs.walk.z);
+        const look = new THREE.Vector3(
+          refs.walk.x - Math.sin(refs.walk.yaw) * Math.cos(refs.walk.pitch),
+          WALK_EYE_HEIGHT + Math.sin(refs.walk.pitch),
+          refs.walk.z - Math.cos(refs.walk.yaw) * Math.cos(refs.walk.pitch),
+        );
+        camera.lookAt(look);
+        if (ts - lastNearTs > 180) {
+          lastNearTs = ts;
+          const seats = refs.people.map((person) => {
+            const pos = new THREE.Vector3();
+            person.getWorldPosition(pos);
+            return { id: person.userData.employeeId as string, x: pos.x, z: pos.z };
+          });
+          const near = nearestSeat({ x: refs.walk.x, z: refs.walk.z }, seats);
+          refs.walk.nearId = near?.id ?? null;
+          if (nearIdRef.current !== refs.walk.nearId) {
+            nearIdRef.current = refs.walk.nearId;
+            setNearId(refs.walk.nearId);
+          }
+        }
+      }
+      lastWalkTs = ts;
+      // Live monitors refresh at most twice a second, animated ones
+      // only; static screens were drawn once at build time.
+      if (ts - lastScreenTs > 500) {
+        lastScreenTs = ts;
+        screenTick += 1;
+        for (const screen of refs.screens) {
+          if (screen.content.animated) drawLiveScreen(screen, screenTick);
+        }
+      }
       const renderStart = performance.now();
       renderer.render(scene, camera);
       // Adaptive quality: a weak GPU (or software GL) should not be pinned
@@ -2283,7 +2708,9 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
                 (shapeNow.roof === 'sail' ? 1.6 : shapeNow.roof === 'spire' ? 1.0 : 0),
             }
           : { distance: 10.6 * Math.min(narrowBoost, 1.08), polar: 0.94, targetY: 1.05 };
-      if (firstFrame || refs.reducedMotion) {
+      if (refs.walk.active) {
+        refs.camGoal = null;
+      } else if (firstFrame || refs.reducedMotion) {
         Object.assign(refs.orbit, goal);
         refs.camGoal = null;
         refs.placeCamera();
@@ -2295,7 +2722,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     // Skip the rebuild when nothing the office can show has changed
     // (audit entries, finished-task text, routine edits…). Lighting
     // and framing above already ran; the built world is still exact.
-    const signature = officeWorldSignature(state, floor, selectedId);
+    const signature = officeWorldSignature(state, floor, selectedId, locale);
     if (refs.builtSignature === signature) return;
     refs.builtSignature = signature;
     const { world } = refs;
@@ -2305,11 +2732,39 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     }
     const people: THREE.Group[] = [];
     const clouds: THREE.Object3D[] = [];
-    const taskTitles = new Map(
-      state.tasks
-        .filter((task) => task.status === 'running' || task.status === 'awaiting_approval')
-        .map((task) => [task.employeeId, task.title]),
-    );
+    // Live monitor content per employee. Brain shown is the one on
+    // the active task when known, else the employee's usual brain
+    // (+ specific model). Confidential masking lives in walk.ts.
+    const screens = new Map<string, ScreenContent>();
+    for (const employee of state.employees) {
+      const task =
+        state.tasks.find((x) => x.id === employee.currentTaskId) ??
+        state.tasks.find(
+          (x) =>
+            x.employeeId === employee.id &&
+            (x.status === 'running' ||
+              x.status === 'awaiting_approval' ||
+              x.status === 'queued' ||
+              x.status === 'needs_verification'),
+        );
+      const brainId = task?.modelUsedId ?? task?.modelOverrideId ?? employee.defaultModelId;
+      const brain = state.models.find((m) => m.id === brainId);
+      const brainName = brain
+        ? employee.modelName && brainId === employee.defaultModelId
+          ? `${brain.name} · ${employee.modelName}`
+          : brain.name
+        : undefined;
+      screens.set(
+        employee.id,
+        deriveScreenContent({
+          employee,
+          task,
+          department: state.departments.find((d) => d.id === employee.departmentId),
+          brainName,
+          locale,
+        }),
+      );
+    }
 
     shownFloors.forEach((floorNo, floorIndex) => {
       const floorGroup = new THREE.Group();
@@ -2424,7 +2879,7 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
           selectedId,
           ceilingY,
           floor !== 'all',
-          taskTitles,
+          screens,
         );
         const cell = cells[i] ?? { x: 0, z: 0, w: 5.25, d: 6.55 };
         const size = pod.userData.size as { w: number; d: number };
@@ -3358,14 +3813,40 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
     }
     refs.walkers = walkers;
     refs.people = people;
+    refs.screens = people
+      .map((person) => person.userData.liveScreen as LiveScreen | undefined)
+      .filter((screen): screen is LiveScreen => Boolean(screen));
     refs.clouds = clouds;
+    applyLabelMode(world, refs.walk.active);
     refs.requestRender();
-  }, [state, floor, selectedId]);
+  }, [state, floor, selectedId, locale]);
+
+  const nearEmployee = nearId ? state.employees.find((e) => e.id === nearId) : undefined;
+  const joystick = (e: React.PointerEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const dx = (e.clientX - (rect.left + rect.width / 2)) / (rect.width / 2);
+    const dy = (e.clientY - (rect.top + rect.height / 2)) / (rect.height / 2);
+    const len = Math.hypot(dx, dy);
+    const scale = len > 1 ? 1 / len : 1;
+    const x = dx * scale;
+    const y = dy * scale;
+    setJoyKnob({ x, y });
+    const refs = sceneRef.current;
+    if (refs) {
+      refs.walk.joy = { x, y };
+      refs.requestRender();
+    }
+  };
+  const joystickEnd = () => {
+    setJoyKnob({ x: 0, y: 0 });
+    const refs = sceneRef.current;
+    if (refs) refs.walk.joy = { x: 0, y: 0 };
+  };
 
   return (
     <div
       ref={mountRef}
-      className="office3d"
+      className={`office3d${walk ? ' walking' : ''}`}
       aria-label="3D office"
       style={{
         background:
@@ -3375,6 +3856,51 @@ export default function Office3D({ state, floor, selectedId, onSelect }: Props) 
               ? 'linear-gradient(180deg, #7a6bb5 0%, #e88ca0 40%, #ffb37a 72%, #ffd9a0 100%)'
               : 'linear-gradient(180deg, #bfe0f0 0%, #e8f2ec 38%, #fdf3dc 72%, #f6e3c2 100%)',
       }}
-    />
+    >
+      {walk && walkLabels && (
+        <div className="walk-overlay">
+          <div className="walk-floors" role="group" aria-label="Floor">
+            {floors.map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={floor === f ? 'active' : ''}
+                onClick={() => onWalkFloor?.(f)}
+              >
+                {f}F
+              </button>
+            ))}
+          </div>
+          <button type="button" className="walk-exit" onClick={() => onExitWalk?.()}>
+            {walkLabels.exit}
+          </button>
+          {nearEmployee && (
+            <button type="button" className="walk-near" onClick={() => selectRef.current(nearEmployee.id)}>
+              {coarsePointer ? walkLabels.nearTouch(nearEmployee.name) : walkLabels.near(nearEmployee.name)}
+            </button>
+          )}
+          <p className="walk-hint">{coarsePointer ? walkLabels.hintTouch : walkLabels.hint}</p>
+          <div
+            className="walk-joystick"
+            role="application"
+            aria-label="Walk joystick"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              joystick(e);
+            }}
+            onPointerMove={(e) => {
+              if (e.buttons > 0) joystick(e);
+            }}
+            onPointerUp={joystickEnd}
+            onPointerCancel={joystickEnd}
+          >
+            <span
+              className="walk-joystick-knob"
+              style={{ transform: `translate(${joyKnob.x * 30}px, ${joyKnob.y * 30}px)` }}
+            />
+          </div>
+        </div>
+      )}
+    </div>
   );
 }

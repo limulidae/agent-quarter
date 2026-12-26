@@ -63,6 +63,15 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M8 11V8a4 4 0 0 1 8 0v3" />
     </>
   ),
+  walk: (
+    <>
+      <circle cx="13" cy="4.5" r="1.8" />
+      <path d="m12.5 8-2.3 3 1.6 2.6.7 4.4" />
+      <path d="m10.2 11-2.7 1.6-1 3.4" />
+      <path d="m11.8 13.6 2.4 1.8 1 4.6" />
+      <path d="m12.5 8 2.2 1.4 2.3.4" />
+    </>
+  ),
   seat: (
     <>
       <path d="M6 11V6a3 3 0 0 1 3-3h6a3 3 0 0 1 3 3v5" />

@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Walk inside the office**: first-person mode on the Office tab
+  (WASD/arrows + drag to look, touch joystick on phones, Esc to
+  leave, floor switcher while inside). Desk monitors are live:
+  idle desktop, current task title + phase + brain with typing
+  animation while working, amber "waiting for boss" when a draft
+  needs approval. Confidential work is masked on screen ("Confidential
+  work", no title, never prompt text). Walk up to an employee (or
+  click them) for a detail card with status, phase, brain, start
+  time, latest draft/result preview and routines. Monitor refresh
+  is throttled to twice a second and only for animated screens.
+  Honest limit: CLI output is not streamed token-by-token, so the
+  monitor shows the real task/phase/brain, not a live terminal.
+
 ### Fixed
 
 - **Confidential marks survive every relax path**: deleting an

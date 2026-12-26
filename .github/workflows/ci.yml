@@ -43,8 +43,10 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      - run: npm test
+      # Build before test: server tests fetch the SPA shell from dist/,
+      # which only exists after vite build (fresh CI checkout has none).
       - run: npm run build
+      - run: npm test
 
   # The double-click start files are the install path for non-technical
   # users, so CI runs them for real on Windows and macOS: first run from a

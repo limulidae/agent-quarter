@@ -101,6 +101,7 @@ export default function App() {
   const [live, setLive] = useState(false);
   const [tab, setTab] = useState<Tab>('office');
   const [floor, setFloor] = useState<number | 'all'>('all');
+  const [walk, setWalk] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [setup, setSetup] = useState<SetupStatus | null>(null);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -571,6 +572,16 @@ export default function App() {
               </div>
               <div className="office-tools">
                 <EmployeeSearch state={state} onPick={jumpToEmployee} />
+                <button
+                  type="button"
+                  className="primary walk-open"
+                  onClick={() => {
+                    if (floor === 'all') setFloor(floors[0] ?? 1);
+                    setWalk(true);
+                  }}
+                >
+                  <Icon name="walk" /> {t.walkInside}
+                </button>
                 <button type="button" className="primary arch-open" onClick={() => setArchOpen(true)}>
                   <Icon name="sparkles" /> {t.archOpen}
                 </button>
@@ -597,7 +608,24 @@ export default function App() {
                   </div>
                 }
               >
-                <Office3D state={state} floor={floor} selectedId={selectedId} onSelect={setSelectedId} />
+                <Office3D
+                  state={state}
+                  floor={floor}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  walk={walk}
+                  locale={locale}
+                  floors={floors}
+                  onWalkFloor={setFloor}
+                  onExitWalk={() => setWalk(false)}
+                  walkLabels={{
+                    exit: t.walkExit,
+                    hint: t.walkHint,
+                    hintTouch: t.walkHintTouch,
+                    near: t.walkNear,
+                    nearTouch: t.walkNearTouch,
+                  }}
+                />
               </Suspense>
               <div className="dept-strip" aria-label={t.departments(state.departments.length, floors.length)}>
                 {state.departments
@@ -1053,7 +1081,26 @@ function EmployeeCard({
   const t = useT();
   const dept = deptOf(employee);
   const manager = state.employees.find((e) => e.id === employee.managerId);
-  const currentTask = state.tasks.find((x) => x.id === employee.currentTaskId);
+  const currentTask =
+    state.tasks.find((x) => x.id === employee.currentTaskId) ??
+    [...state.tasks]
+      .filter(
+        (x) =>
+          x.employeeId === employee.id &&
+          (x.status === 'running' ||
+            x.status === 'awaiting_approval' ||
+            x.status === 'queued' ||
+            x.status === 'needs_verification'),
+      )
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const latestTask =
+    currentTask ??
+    [...state.tasks]
+      .filter((x) => x.employeeId === employee.id && (x.draft || x.result || x.error))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+  const confidential = Boolean(latestTask && (latestTask.confidential || dept?.confidentialOnlyInternal));
+  const preview = confidential ? null : (latestTask?.draft ?? latestTask?.result ?? latestTask?.error);
+  const routines = state.routines.filter((r) => r.employeeId === employee.id);
   return (
     <div className="card">
       <div className="row">
@@ -1068,9 +1115,48 @@ function EmployeeCard({
         {dept?.name}（{dept?.floor}F）· {t.manager}：{manager?.name ?? t.boss} · {t.status}：
         {statusLabel(t, employee.status)}
       </p>
-      <p>
-        {t.currentTask}：{currentTask?.title ?? t.none}
-      </p>
+      <div className="employee-live">
+        <p>
+          {t.currentTask}：{currentTask?.title ?? t.none}
+        </p>
+        {currentTask && (
+          <>
+            <p>
+              {t.taskPhase}：{taskLabel(t, currentTask.status)}
+              {currentTask.outward
+                ? ` · ${currentTask.phase === 'draft' ? t.phaseDraft : t.phaseExecute}`
+                : ''}
+            </p>
+            <p>
+              {t.brainNow}：
+              {modelName(currentTask.modelUsedId ?? currentTask.modelOverrideId ?? employee.defaultModelId)}
+              {employee.modelName ? ` · ${employee.modelName}` : ''}
+            </p>
+            <p>
+              {t.taskStarted}：{new Date(currentTask.createdAt).toLocaleString()}
+            </p>
+          </>
+        )}
+        {confidential && latestTask ? (
+          <p>
+            <small>{t.confidentialHidden}</small>
+          </p>
+        ) : preview ? (
+          <>
+            <p>
+              <small>{t.latestWork}</small>
+            </p>
+            <div className="employee-preview">{preview.slice(0, 1200)}</div>
+          </>
+        ) : null}
+        {routines.length > 0 && (
+          <p>
+            <small>
+              {t.employeeRoutines}：{routines.map((r) => `${r.name}${r.enabled ? '' : ' (off)'}`).join(' · ')}
+            </small>
+          </p>
+        )}
+      </div>
       <label>
         {t.defaultModel}
         <select

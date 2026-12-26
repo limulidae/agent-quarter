@@ -13,13 +13,15 @@ export function officeWorldSignature(
   state: OfficeState,
   floor: number | 'all',
   selectedId: string | null,
+  locale: 'en' | 'zh-TW' = 'en',
 ): string {
   return JSON.stringify([
     floor,
     selectedId,
+    locale,
     state.companyName ?? '',
     state.theme ?? null,
-    state.departments.map((d) => [d.id, d.name, d.floor, d.color, d.description]),
+    state.departments.map((d) => [d.id, d.name, d.floor, d.color, d.description, d.confidentialOnlyInternal]),
     state.employees.map((e) => [
       e.id,
       e.name,
@@ -30,11 +32,29 @@ export function officeWorldSignature(
       e.status,
       e.color,
       e.currentTaskId,
+      e.defaultModelId,
+      e.modelName ?? '',
     ]),
-    // Nameplates show the running/awaiting task title per employee.
+    // Nameplates + desk monitors show the active task per employee
+    // (title masked for confidential work in the renderer).
     state.tasks
-      .filter((task) => task.status === 'running' || task.status === 'awaiting_approval')
-      .map((task) => [task.employeeId, task.title, task.status]),
+      .filter(
+        (task) =>
+          task.status === 'running' ||
+          task.status === 'awaiting_approval' ||
+          task.status === 'queued' ||
+          task.status === 'needs_verification',
+      )
+      .map((task) => [
+        task.employeeId,
+        task.title,
+        task.status,
+        task.phase,
+        task.confidential,
+        task.modelUsedId,
+        task.modelOverrideId,
+      ]),
+    state.models.map((m) => [m.id, m.name, m.model]),
     // Floor signs carry the pending-approval count.
     state.approvals.filter((a) => a.status === 'pending').map((a) => a.taskId),
   ]);

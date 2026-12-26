@@ -235,6 +235,22 @@ still works for ordinary tasks.
 - **One task per employee**: dispatches to the same employee (manual, routine, or approval execute phase) queue FIFO with visible `queued` status instead of running concurrently in one workspace. Different employees run in parallel.
 - **Live updates**: state changes are pushed over WebSocket (`/api/ws`, respecting `AQ_TOKEN`). The client reconnects with backoff and falls back to 15-second polling only while disconnected. Updates never reset the 3D camera or wipe form drafts.
 
+## Walk inside your office
+
+Tap **Walk inside** on the Office tab and you are on the floor at eye
+height: **WASD / arrow keys** to walk, **drag** to look around,
+**Shift** to hurry, **Esc** to leave; on a phone, a joystick walks
+and dragging looks. Switch floors with the 1F/2F/3F pills while
+inside. Every desk monitor is live — idle desktop when free, the
+current task, its phase (drafting / executing / queued) and the brain
+on it while working, amber **waiting for boss** when a draft needs
+your approval. Confidential work shows only "Confidential work" on
+screen, never the title or prompt. Walk up to someone and press
+**E** (or tap them) to see their status, task, brain, start time,
+latest draft/result and routines. The monitor shows the real
+task/phase/brain; CLI output is not streamed token-by-token, so it
+is not a live terminal.
+
 ## Run the company by chatting (AI architect)
 
 Tap **Ask AI to redesign** (or press Cmd/Ctrl+J) and just say what you want:
