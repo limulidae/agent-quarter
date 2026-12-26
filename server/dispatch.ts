@@ -1,6 +1,6 @@
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { ModelConfig, Task, TaskPhase } from '../shared/types.js';
+import { isActiveTask, type ModelConfig, type Task, type TaskPhase } from '../shared/types.js';
 import { parseExecuteReport, resolveDraftPlan, runAdapter } from './adapters.js';
 import { markServiceVerified } from './services.js';
 import { isDemoMode, isInsideAllowlist, type AppConfig } from './config.js';
@@ -53,9 +53,20 @@ export interface CreateTaskInput {
  *   1. draft   — the agent produces the exact draft/plan, no outward effect
  *   2. execute — only after the boss approves the visible draft
  */
+/** Hard ceiling on waiting/running work, enforced for every entry point. */
+export const MAX_ACTIVE_TASKS = 500;
+
 export function createTask(store: Store, config: AppConfig, input: CreateTaskInput): Task {
   const employee = store.state.employees.find((e) => e.id === input.employeeId);
   if (!employee) throw new Error(`Employee not found: ${input.employeeId}`);
+  // The cap lives here, not in one route: redispatch, routines and
+  // architect dispatches all funnel through createTask, so none of
+  // them can pile up unbounded queued (quota-spending) work.
+  if (store.state.tasks.filter(isActiveTask).length >= MAX_ACTIVE_TASKS) {
+    throw new Error(
+      `Too many tasks are already waiting or running (${MAX_ACTIVE_TASKS}). Let some finish, or cancel queued ones, then try again.`,
+    );
+  }
   const now = new Date().toISOString();
   const outward = input.outward ?? false;
   const task: Task = {

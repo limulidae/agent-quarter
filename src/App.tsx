@@ -115,6 +115,7 @@ export default function App() {
     const handle = idle(() => {
       void import('./Services');
       void import('./Wizard');
+      void import('./Architect');
     });
     return () => window.cancelIdleCallback?.(handle as number);
   }, []);
@@ -678,7 +679,15 @@ export default function App() {
           </button>
         )}
         {archOpen && (
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              <div className="arch-overlay" role="status" aria-label={t.archLoading}>
+                <section className="arch-card arch-loading-card">
+                  <p>{t.archLoading}</p>
+                </section>
+              </div>
+            }
+          >
             <ArchitectChat
               onClose={() => setArchOpen(false)}
               onChanged={refresh}

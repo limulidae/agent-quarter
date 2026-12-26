@@ -229,27 +229,28 @@ export function companySummary(state: OfficeState): string {
       brainName: brainName(e.defaultModelId),
       modelName: e.modelName ?? null,
     })),
-    routines: state.routines.map((r) => ({
-      id: r.id,
-      name: r.name,
-      cron: r.cron,
-      employeeId: r.employeeId,
-      title: r.title,
+    routines: state.routines.map((r) => {
       // Confidential work must not ride along to the planning brain:
       // a confidential routine (or one in a confidential department)
-      // keeps its prompt on this computer; the architect sees only
-      // that it exists and its schedule.
-      prompt:
+      // keeps its name, title and prompt on this computer; the
+      // architect sees only that it exists and its schedule.
+      const confidential =
         r.confidential ||
         state.departments.find(
           (d) => d.id === state.employees.find((e) => e.id === r.employeeId)?.departmentId,
-        )?.confidentialOnlyInternal
-          ? '[redacted: confidential]'
-          : r.prompt.slice(0, 500),
-      outward: r.outward,
-      confidential: r.confidential,
-      enabled: r.enabled,
-    })),
+        )?.confidentialOnlyInternal;
+      return {
+        id: r.id,
+        name: confidential ? '[redacted: confidential]' : r.name,
+        cron: r.cron,
+        employeeId: r.employeeId,
+        title: confidential ? '[redacted: confidential]' : r.title,
+        prompt: confidential ? '[redacted: confidential]' : r.prompt.slice(0, 500),
+        outward: r.outward,
+        confidential: r.confidential,
+        enabled: r.enabled,
+      };
+    }),
     activeTasks: state.tasks
       .filter(isActiveTask)
       .slice(0, 50)

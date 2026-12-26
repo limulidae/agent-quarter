@@ -91,8 +91,14 @@ export function publicState(state: OfficeState, archived: Task[] = []): OfficeSt
     decidedKept += 1;
     return decidedKept <= HISTORY_APPROVALS_KEPT;
   });
+  // Archived tasks that are also still live (crash between archive
+  // write and live trim) must count once, not twice.
+  const liveIds = new Set(state.tasks.map((t) => t.id));
+  const archivedOnly = archived.some((t) => liveIds.has(t.id))
+    ? archived.filter((t) => !liveIds.has(t.id))
+    : archived;
   const counts = taskCounts(state.tasks);
-  for (const [status, n] of Object.entries(archivedCounts(archived))) {
+  for (const [status, n] of Object.entries(archivedCounts(archivedOnly))) {
     counts[status] = (counts[status] ?? 0) + n;
   }
   return {
@@ -101,7 +107,7 @@ export function publicState(state: OfficeState, archived: Task[] = []): OfficeSt
     approvals,
     audit: state.audit.slice(0, HISTORY_AUDIT_KEPT),
     history: {
-      tasksTotal: state.tasks.length + archived.length,
+      tasksTotal: state.tasks.length + archivedOnly.length,
       taskCounts: counts,
       approvalsTotal: state.approvals.length,
       auditTotal: state.audit.length,

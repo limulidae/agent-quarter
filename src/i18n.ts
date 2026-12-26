@@ -557,6 +557,7 @@ const en = {
   allBrainsAdvanced: 'All brains (advanced — for technical users)',
   archOpen: 'Ask AI to redesign',
   archTitle: 'AI architect',
+  archLoading: 'Opening the AI architect…',
   archHint:
     'Just tell the AI what to change — org chart, people, brains, routines, office design. It proposes a plan first; nothing changes until you approve. Manual editing still works everywhere. The planning brain sees your org structure; confidential prompts are redacted before anything is sent.',
   archGreeting:
@@ -1160,6 +1161,7 @@ const zh: Messages = {
   allBrainsAdvanced: '全部大腦（進階——給懂技術的人）',
   archOpen: '用 AI 改公司',
   archTitle: 'AI 建築師',
+  archLoading: '正在開啟 AI 建築師…',
   archHint:
     '用講的就好——組織圖、員工、大腦、巡邏、辦公室設計。AI 先提案，你核准才生效。手動編輯也都還在，AI 改不好就用手改。規劃大腦只看到組織結構，機密指令送出前會先遮蔽。',
   archGreeting: '老闆好。告訴我想怎麼改公司，我會先提案給你核准。也可以直接問我現在誰在哪個部門。',

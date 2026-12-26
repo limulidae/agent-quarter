@@ -3885,6 +3885,13 @@ html[data-theme='dark'] .org-viewport::after {
   padding: 20px;
   box-sizing: border-box;
 }
+.arch-loading-card {
+  height: auto;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-weight: 700;
+}
 .arch-head {
   display: flex;
   justify-content: space-between;
