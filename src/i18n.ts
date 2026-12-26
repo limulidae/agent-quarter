@@ -62,7 +62,7 @@ const en = {
     'This AI office has not been set up yet. It lives on your own computer — not in the cloud — so the first setup has to happen on that computer. That is deliberate: your AI subscriptions sign in there, and your office key is created there, so nothing secret ever travels.',
   firstSteps: [
     'On your computer, download Agent Quarter and unzip it.',
-    'Double-click the start file (start.bat on Windows, start.command on Mac). Your browser opens the setup wizard and signs you in automatically.',
+    'Double-click Agent Quarter (Agent Quarter.bat on Windows, Agent Quarter.app on Mac). Your browser opens the setup wizard and signs you in automatically.',
     'Follow the wizard: name your company, connect your AI subscriptions or keys, pick your team’s brain. About a minute.',
     'Then come back here: in the office, tap “Connect phone” and scan the QR code to use this device from anywhere.',
   ],
@@ -790,7 +790,7 @@ const zh: Messages = {
     '這間 AI 辦公室還沒有設定過。它住在你自己的電腦裡，不在雲端，所以第一次設定必須在那台電腦上完成。這是刻意的：你的 AI 訂閱在那台電腦登入，辦公室的鑰匙也在那裡產生，秘密的東西完全不用經過網路。',
   firstSteps: [
     '在你的電腦下載 Agent Quarter，解壓縮。',
-    '點兩下啟動檔（Windows 是 start.bat，Mac 是 start.command）。瀏覽器會打開設定精靈，並自動幫你登入。',
+    '點兩下 Agent Quarter（Windows 是 Agent Quarter.bat，Mac 是 Agent Quarter.app）。瀏覽器會打開設定精靈，並自動幫你登入。',
     '跟著精靈走：幫公司取名字、連接你的 AI 訂閱或金鑰、選團隊的大腦。大約一分鐘。',
     '然後回到這裡：在辦公室點「連接手機」，掃 QR code，之後就能用這台裝置隨時進來。',
   ],

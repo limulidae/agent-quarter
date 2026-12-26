@@ -54,15 +54,18 @@ test('#31: SECURITY.md covers supported versions, private reporting, and the loc
   assert.match(read('README.zh-TW.md'), /\(SECURITY\.md\)/);
 });
 
-test('#32: changelog ships 0.1.0 dated, with an empty Unreleased on top and no duplicate 0.1.0 section', () => {
+test('changelog ships the package version dated, with Unreleased on top and no duplicate section', () => {
   const changelog = read('CHANGELOG.md');
   const headings = changelog.match(/^## \[.+\].*$/gm) ?? [];
-  assert.equal(headings[0], '## [Unreleased]');
-  assert.match(headings[1] ?? '', /^## \[0\.1\.0\] - \d{4}-\d{2}-\d{2}$/);
-  assert.equal(headings.filter((h) => h.startsWith('## [0.1.0]')).length, 1, 'exactly one [0.1.0] section');
-  // package.json version matches the released changelog version.
   const pkg = JSON.parse(read('package.json')) as { version: string };
-  assert.equal(pkg.version, '0.1.0');
+  assert.equal(headings[0], '## [Unreleased]');
+  const esc = pkg.version.replace(/\./g, '\\.');
+  assert.match(headings[1] ?? '', new RegExp(`^## \\[${esc}\\] - \\d{4}-\\d{2}-\\d{2}$`));
+  assert.equal(
+    headings.filter((h) => h.startsWith(`## [${pkg.version}]`)).length,
+    1,
+    `exactly one [${pkg.version}] section`,
+  );
 });
 
 test('download step points at double-click packages, not source (EN + zh-TW)', () => {

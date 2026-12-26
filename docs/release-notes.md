@@ -6,10 +6,10 @@ workflow uses this file as the GitHub Release body. -->
 
 Pick the file for your computer, unzip it, and double-click:
 
-- **Windows:** `AgentQuarter-<version>-win-x64.zip` → double-click `Agent Quarter.bat`
-- **Mac (Apple Silicon M1/M2/M3/M4):** `AgentQuarter-<version>-darwin-arm64.zip` → double-click `Agent Quarter.app`
-- **Mac (Intel):** `AgentQuarter-<version>-darwin-x64.zip` → double-click `Agent Quarter.app`
-- **Linux:** `AgentQuarter-<version>-linux-x64.tar.gz` → double-click `Agent Quarter`
+- **Windows:** `AgentQuarter-0.2.0-win-x64.zip` → double-click `Agent Quarter.bat`
+- **Mac (Apple Silicon M1/M2/M3/M4):** `AgentQuarter-0.2.0-darwin-arm64.zip` → double-click `Agent Quarter.app`
+- **Mac (Intel):** `AgentQuarter-0.2.0-darwin-x64.zip` → double-click `Agent Quarter.app`
+- **Linux:** `AgentQuarter-0.2.0-linux-x64.tar.gz` → double-click `Agent Quarter`
 
 Nothing to install first — no Node, no npm, no terminal. Your
 browser opens with your office, already signed in. First-time setup
@@ -42,10 +42,41 @@ mangling it.
 
 ## What's new
 
-<!-- Per-release notes go here, plain language first. List any data
-format migrations in this release explicitly, e.g.:
-- Data format 1 → 2: settings and company data are updated
-  automatically on first launch; backup saved first. -->
+- **Download and double-click**: one package per computer
+  (Windows, Mac Apple Silicon, Mac Intel, Linux) with everything
+  bundled — no Node, no npm, no terminal.
+- **Talk to your office**: the AI architect chat changes your org
+  chart, employees, brains, routines, tasks, and office design from
+  plain sentences. It proposes, you approve, and every change can
+  be undone. Manual editing is still all there.
+- **Building shapes**: compose your office from blocks — planet
+  with a ring, castle, space station, pirate ship, floating island —
+  by hand in the design studio or by asking the AI. Save your own
+  designs.
+- **First setup in plain words + phone pairing**: the first page
+  explains first-time setup on your own computer; after setup,
+  connect a phone by scanning a QR code shown on the computer.
+- **Safer approvals**: an always-on office key, confidential work
+  pinned to internal models, full prompts shown before you approve,
+  and outward actions that cannot run twice.
+- Data stays in your user data folder across upgrades; format
+  changes migrate automatically with a backup saved first.
+
+## 這個版本的新東西
+
+- **下載點兩下就好**：Windows、Mac（Apple Silicon / Intel）、
+  Linux 各一包，全部打包好，不用裝 Node、不用打指令。
+- **用講的改公司**：AI 建築師聊天室用白話改組織圖、員工、
+  大腦、巡邏、任務和辦公室設計；它提案、你核准、可以 undo，
+  手動編輯也全部保留。
+- **建築造型積木**：星球加光環、城堡、太空站、海盜船、漂浮島，
+  手動組或叫 AI 組，存成自己的設計。
+- **第一次設定講人話＋手機配對**：第一頁先說明要在自己電腦做
+  第一次設定；設定好後手機掃 QR code 就能登入。
+- **核准更安全**：辦公室鑰匙永遠啟用、機密工作只走內部模型、
+  核准前看得到完整指令、對外動作不會重複執行。
+- 資料放在使用者資料資料夾，升級自動保留；格式更動會自動
+  migration 並先備份。
 
 ## 下載（不用寫程式）
 
