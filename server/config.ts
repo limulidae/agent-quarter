@@ -19,6 +19,43 @@ export interface AdapterCommand {
   timeoutMs: number;
   /** Extra environment variables for this command (never secrets from the repo). */
   env?: Record<string, string>;
+  /**
+   * Names (never values) of variables to copy from the server process
+   * environment into this adapter's CLI child only (#80). For a CLI that
+   * signs in through an env var (ANTHROPIC_API_KEY, GH_TOKEN, ...): the
+   * ambient environment is stripped of secret-looking variables, and
+   * naming one here hands that one variable to that one program without
+   * writing the secret itself into config.local.json. AQ_* names are
+   * always refused (the approval token must never reach an agent).
+   */
+  passEnv?: string[];
+}
+
+/** Most passEnv names one adapter may list; a sign-in needs a handful. */
+export const MAX_PASS_ENV_NAMES = 32;
+const PASS_ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+
+/**
+ * Validate a hand-written `passEnv` list from config.local.json. Anything
+ * malformed (not a list, non-text entries, names that are not plain
+ * environment-variable names, AQ_* names, code-loader variables) is
+ * dropped, never a startup crash and never passed through. Returns
+ * undefined when nothing usable remains.
+ */
+export function sanitizePassEnv(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names: string[] = [];
+  for (const entry of value) {
+    if (names.length >= MAX_PASS_ENV_NAMES) break;
+    if (typeof entry !== 'string' || !PASS_ENV_NAME.test(entry)) continue;
+    // AQ_* is Agent Quarter's own namespace (AQ_TOKEN approves outward
+    // tasks); NODE_OPTIONS/LD_*/DYLD_* load code into the child. Neither
+    // may be handed over, whatever the config says. Case-insensitive:
+    // Windows environment names are.
+    if (/^AQ_/i.test(entry) || /^(NODE_OPTIONS|LD_|DYLD_)/i.test(entry)) continue;
+    if (!names.includes(entry)) names.push(entry);
+  }
+  return names.length ? names : undefined;
 }
 
 /** Model-catalog id created by the setup wizard. */
@@ -372,7 +409,11 @@ export function loadConfig(): AppConfig {
   if (local.adapters && typeof local.adapters === 'object') {
     for (const [kind, value] of Object.entries(local.adapters as Record<string, Partial<AdapterCommand>>)) {
       const base = adapters[kind as AdapterKind] ?? { command: '', args: ['{prompt}'], timeoutMs: 300_000 };
-      adapters[kind as AdapterKind] = { ...base, ...value };
+      adapters[kind as AdapterKind] = {
+        ...base,
+        ...value,
+        passEnv: sanitizePassEnv((value as Partial<AdapterCommand> | null)?.passEnv),
+      };
     }
   }
 
@@ -382,7 +423,16 @@ export function loadConfig(): AppConfig {
       local.draftAdapters as Record<string, Partial<AdapterCommand>>,
     )) {
       const base = adapters[kind as AdapterKind] ?? { command: '', args: ['{prompt}'], timeoutMs: 300_000 };
-      draftAdapters[kind as AdapterKind] = { ...base, ...value };
+      draftAdapters[kind as AdapterKind] = {
+        ...base,
+        ...value,
+        // A draft template inherits the adapter's passEnv (same CLI, same
+        // sign-in) unless it lists its own.
+        passEnv:
+          (value as Partial<AdapterCommand> | null)?.passEnv !== undefined
+            ? sanitizePassEnv((value as Partial<AdapterCommand>).passEnv)
+            : base.passEnv,
+      };
     }
   }
   const draftRiskAcknowledged: AdapterKind[] =

@@ -106,6 +106,10 @@ export default function App() {
   const [wizardOpen, setWizardOpen] = useState(false);
   const [themeOpen, setThemeOpen] = useState(false);
   const [archOpen, setArchOpen] = useState(false);
+  // #86: once opened, the architect chat stays mounted (hidden) so a
+  // deliberate close never destroys the conversation or a pending plan.
+  const [archMounted, setArchMounted] = useState(false);
+  if (archOpen && !archMounted) setArchMounted(true);
   const [officeReady, setOfficeReady] = useState(false);
   // Prefetch the on-demand chunks once the shell is up, so the first
   // click on AI service / setup / theme opens instantly instead of
@@ -678,17 +682,20 @@ export default function App() {
             <Icon name="sparkles" /> <span>{t.archOpen}</span>
           </button>
         )}
-        {archOpen && (
+        {archMounted && (
           <Suspense
             fallback={
-              <div className="arch-overlay" role="status" aria-label={t.archLoading}>
-                <section className="arch-card arch-loading-card">
-                  <p>{t.archLoading}</p>
-                </section>
-              </div>
+              archOpen ? (
+                <div className="arch-overlay" role="status" aria-label={t.archLoading}>
+                  <section className="arch-card arch-loading-card">
+                    <p>{t.archLoading}</p>
+                  </section>
+                </div>
+              ) : null
             }
           >
             <ArchitectChat
+              open={archOpen}
               onClose={() => setArchOpen(false)}
               onChanged={refresh}
               onOpenServices={() => {

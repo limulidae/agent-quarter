@@ -52,6 +52,7 @@ import {
   deleteDepartmentCascade,
   moveEmployeeToDepartment,
   pinConfidentialBeforeRelax,
+  pinRoutinesConfidential,
   validateReportingLines,
 } from './org.js';
 import {
@@ -561,6 +562,40 @@ app.get('/api/architect/brains', async () => {
 });
 
 const architectAttempts: number[] = [];
+
+/**
+ * Architect planning jobs (#83). Planning runs a whole AI program (the
+ * server allows it 300s; an API brain up to 600s), so holding the HTTP
+ * request open lost finished plans to client/proxy timeouts and to a
+ * closed tab. POST now starts the job and returns its id promptly; the
+ * client polls GET /api/architect/chat/:jobId. Jobs live in memory
+ * only (a restart drops them, like pending plans), are bounded in
+ * count, and expire — an unknown/expired id is a plain 404.
+ */
+interface ArchitectJob {
+  id: string;
+  status: 'pending' | 'done' | 'error';
+  createdAt: number;
+  result?: Record<string, unknown>;
+  error?: string;
+}
+const architectJobs = new Map<string, ArchitectJob>();
+const MAX_ARCHITECT_JOBS = 20;
+const ARCHITECT_JOB_TTL_MS = 30 * 60_000;
+
+function pruneArchitectJobs(now: number): void {
+  for (const [id, job] of architectJobs) {
+    if (now - job.createdAt > ARCHITECT_JOB_TTL_MS) architectJobs.delete(id);
+  }
+  // Bound the count: oldest finished jobs go first; a pending job is
+  // never evicted out from under a polling client.
+  while (architectJobs.size >= MAX_ARCHITECT_JOBS) {
+    const finished = [...architectJobs.values()].find((job) => job.status !== 'pending');
+    if (!finished) break;
+    architectJobs.delete(finished.id);
+  }
+}
+
 app.post('/api/architect/chat', async (req, reply) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
   const allowed = new Set(['message', 'brainId', 'history', 'pendingPlanId']);
@@ -611,6 +646,12 @@ app.post('/api/architect/chat', async (req, reply) => {
       .code(429)
       .send({ error: 'That is a lot of planning calls in one minute. Wait a moment, then ask again.' });
   }
+  pruneArchitectJobs(now);
+  if (architectJobs.size >= MAX_ARCHITECT_JOBS) {
+    return reply.code(429).send({
+      error: 'Too many planning calls are already running. Wait for one to finish, then ask again.',
+    });
+  }
   architectAttempts.push(now);
 
   const pending = typeof body.pendingPlanId === 'string' ? getPlan(body.pendingPlanId) : undefined;
@@ -626,55 +667,92 @@ app.post('/api/architect/chat', async (req, reply) => {
     conversation ? `\nConversation so far:\n${conversation}` : '',
     `\nBoss: ${message.trim()}`,
   ].join('\n');
+  const request = message.trim();
 
-  const cwd = join(config.dataDir, 'workspaces', 'architect');
-  mkdirSync(cwd, { recursive: true });
-  const result = await runBrainPrompt(config, model, prompt, cwd);
-  if (!result.ok) {
-    return reply.code(502).send({
-      error: `The planning brain could not answer: ${result.error ?? 'unknown error'} Nothing was changed.`,
+  const job: ArchitectJob = { id: newId('archjob'), status: 'pending', createdAt: now };
+  architectJobs.set(job.id, job);
+  // Fire and forget: the job record is the delivery mechanism, so a
+  // client that disconnects or reloads can still collect the plan
+  // while the job lives. Failures land on the job, never unhandled.
+  void (async () => {
+    try {
+      const cwd = join(config.dataDir, 'workspaces', 'architect');
+      mkdirSync(cwd, { recursive: true });
+      const result = await runBrainPrompt(config, model, prompt, cwd);
+      if (!result.ok) {
+        job.status = 'error';
+        job.error = `The planning brain could not answer: ${result.error ?? 'unknown error'} Nothing was changed.`;
+        return;
+      }
+      const parsed = parseArchitectReply(result.output);
+      if ('error' in parsed) {
+        job.status = 'error';
+        job.error = parsed.error;
+        return;
+      }
+      if (parsed.ops.length === 0) {
+        job.status = 'done';
+        job.result = {
+          demo: false,
+          reply: parsed.reply || 'Okay.',
+          plan: null,
+          brainId,
+          brainName: model.name,
+        };
+        return;
+      }
+      const simulated = simulatePlan(store.state, parsed.ops);
+      if ('error' in simulated) {
+        job.status = 'done';
+        job.result = {
+          demo: false,
+          reply: parsed.reply,
+          plan: null,
+          planError: simulated.error,
+          brainId,
+          brainName: model.name,
+        };
+        return;
+      }
+      const plan = {
+        id: newId('plan'),
+        request,
+        brainId,
+        brainName: model.name,
+        ops: simulated.ops,
+        preview: simulated.result.preview,
+        fingerprint: companyFingerprint(store.state),
+        createdAt: new Date().toISOString(),
+      };
+      storePlan(plan);
+      job.status = 'done';
+      job.result = {
+        demo: false,
+        reply: parsed.reply,
+        brainId,
+        brainName: model.name,
+        plan: { id: plan.id, preview: plan.preview, createdAt: plan.createdAt },
+      };
+    } catch (err) {
+      job.status = 'error';
+      job.error = `The planning brain could not answer: ${err instanceof Error ? err.message : String(err)} Nothing was changed.`;
+    }
+  })();
+  return reply.code(202).send({ jobId: job.id, status: 'pending' });
+});
+
+app.get('/api/architect/chat/:jobId', async (req, reply) => {
+  pruneArchitectJobs(Date.now());
+  const job = architectJobs.get((req.params as { jobId: string }).jobId);
+  if (!job) {
+    return reply.code(404).send({
+      error:
+        'That planning request is no longer available (it may have expired, or the app restarted). Ask again for a fresh plan.',
     });
   }
-  const parsed = parseArchitectReply(result.output);
-  if ('error' in parsed) return reply.code(502).send({ error: parsed.error });
-  if (parsed.ops.length === 0) {
-    return {
-      demo: false,
-      reply: parsed.reply || 'Okay.',
-      plan: null,
-      brainId,
-      brainName: model.name,
-    };
-  }
-  const simulated = simulatePlan(store.state, parsed.ops);
-  if ('error' in simulated) {
-    return {
-      demo: false,
-      reply: parsed.reply,
-      plan: null,
-      planError: simulated.error,
-      brainId,
-      brainName: model.name,
-    };
-  }
-  const plan = {
-    id: newId('plan'),
-    request: message.trim(),
-    brainId,
-    brainName: model.name,
-    ops: simulated.ops,
-    preview: simulated.result.preview,
-    fingerprint: companyFingerprint(store.state),
-    createdAt: new Date().toISOString(),
-  };
-  storePlan(plan);
-  return {
-    demo: false,
-    reply: parsed.reply,
-    brainId,
-    brainName: model.name,
-    plan: { id: plan.id, preview: plan.preview, createdAt: plan.createdAt },
-  };
+  if (job.status === 'pending') return { jobId: job.id, status: 'pending' };
+  if (job.status === 'error') return { jobId: job.id, status: 'error', error: job.error };
+  return { jobId: job.id, status: 'done', ...job.result };
 });
 
 app.post('/api/architect/apply', async (req, reply) => {
@@ -760,13 +838,29 @@ app.patch('/api/theme', async (req, reply) => {
 app.post('/api/theme/presets', async (req, reply) => {
   const parsed = parseBody(
     req.body ?? {},
-    { name: { kind: 'string', max: 60, nonEmpty: true } },
+    {
+      name: { kind: 'string', max: 60, nonEmpty: true },
+      // Strict boolean via parseBody: the string "false" is a 400, never
+      // a truthy confirm (#92).
+      confirmReplace: { kind: 'boolean' },
+    },
     { required: ['name'], what: 'saving an office design' },
   );
   if ('error' in parsed) return reply.code(400).send({ error: parsed.error });
   const name = (parsed.value.name as string).trim();
   const presets = store.state.themePresets ?? [];
   const existing = presets.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  // #92: replacing a saved design must be explicit for every caller,
+  // not only the UI (which confirms first, then sends confirmReplace).
+  // A same-name save without it changes nothing.
+  if (existing && parsed.value.confirmReplace !== true) {
+    return reply.code(409).send({
+      error:
+        `A saved design named "${existing.name}" already exists. ` +
+        'Saving would replace it — confirm the replacement, or save under a different name. ' +
+        'Nothing was changed.',
+    });
+  }
   if (!existing && presets.length >= MAX_SAVED_PRESETS) {
     return reply.code(400).send({
       error: `You already have ${MAX_SAVED_PRESETS} saved designs. Delete one before saving another.`,
@@ -1231,6 +1325,16 @@ app.delete('/api/employees/:id', async (req, reply) => {
   // Routines of the deleted employee are disabled, not left enabled to
   // fire at nobody (#53) — same as department deletion. They stay in the
   // export, and import drops them by name (see config/import).
+  // #95: if the employee sat in a confidential department, pin the mark
+  // on their routines before the flag's protection disappears with them.
+  const employeeDept = store.state.departments.find((d) => d.id === employee.departmentId);
+  if (employeeDept?.confidentialOnlyInternal) {
+    pinRoutinesConfidential(
+      store.state.routines.filter((r) => r.employeeId === id),
+      (a, d) => store.audit(a, d),
+      `its employee ${employee.name} was deleted from confidential department ${employeeDept.name}, but this routine started under that rule`,
+    );
+  }
   const disabledRoutines: string[] = [];
   for (const routine of store.state.routines) {
     if (routine.employeeId === id && routine.enabled) {
@@ -1760,6 +1864,28 @@ app.patch('/api/routines/:id', async (req, reply) => {
   const next = { ...routine, ...body, id: routine.id };
   const error = validateRoutine(next);
   if (error) return reply.code(400).send({ error });
+  // #95: handing a routine from a confidential department's employee to
+  // someone outside it pins the internal-only mark on the routine
+  // itself, unless this same edit already sets confidential explicitly
+  // true. (An explicit confidential:false in the same edit cannot strip
+  // protection the department flag was providing.)
+  if (next.employeeId !== routine.employeeId) {
+    const deptOf = (employeeId: string) =>
+      store.state.departments.find(
+        (d) => d.id === store.state.employees.find((e) => e.id === employeeId)?.departmentId,
+      );
+    const from = deptOf(routine.employeeId);
+    const to = deptOf(next.employeeId);
+    if (from?.confidentialOnlyInternal && !to?.confidentialOnlyInternal) {
+      next.confidential = true;
+      if (!routine.confidential) {
+        store.audit(
+          'routine.kept_confidential',
+          `"${routine.name}" stays internal-only: it moved from confidential department ${from.name} to an employee outside it, but this routine started under that rule`,
+        );
+      }
+    }
+  }
   Object.assign(routine, next);
   store.audit('routine.updated', `Routine "${routine.name}" updated`);
   store.save();

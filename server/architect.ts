@@ -11,7 +11,12 @@ import {
   type OfficeTheme,
 } from '../shared/theme.js';
 import { cronHasNextRun, isValidCron } from '../shared/schedule.js';
-import { deleteDepartmentCascade, moveEmployeeToDepartment, validateReportingLines } from './org.js';
+import {
+  deleteDepartmentCascade,
+  moveEmployeeToDepartment,
+  pinRoutinesConfidential,
+  validateReportingLines,
+} from './org.js';
 import { modelNameError, moveEmployeeToBrain } from './routing.js';
 import { parseBody, type BodySpec } from './validate.js';
 import { MAX_DEPARTMENTS, MAX_EMPLOYEES, MAX_ROUTINES } from './import.js';
@@ -497,12 +502,7 @@ export function simulatePlan(
   // #95: a routine protected only by its (internal-only) department
   // keeps that protection as its own mark when it leaves.
   const pinRoutinesLeaving = (routines: Routine[], notes: string[]) => {
-    for (const routine of routines) {
-      if (!routine.confidential) {
-        routine.confidential = true;
-        notes.push(routine.name);
-      }
-    }
+    notes.push(...pinRoutinesConfidential(routines));
   };
 
   for (let index = 0; index < ops.length; index++) {

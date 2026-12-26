@@ -50,17 +50,16 @@ const headers = (hasBody = false): Record<string, string> => ({
 });
 
 /**
- * How long the page waits for one request (#83). Most routes answer
- * in well under a minute, but architect chat runs a whole AI program
- * inside the request and the server allows that program 300s — a
- * flat 60s client abort lost the finished plan and left the program
- * spending quota. Give that one route the server's budget plus
- * margin. (A job-id + live-push redesign would also survive proxies
- * with their own limits; that is a bigger change, not done here.)
+ * How long the page waits overall for one architect plan (#83).
+ * Planning runs server-side as a job: POST returns a job id promptly
+ * and the client polls GET until done, so no single request is held
+ * open (proxies and closed tabs cannot lose the finished plan). The
+ * overall polling bound matches the server's planning budget — a CLI
+ * brain gets 300s, an API brain up to 600s — plus margin.
  */
-export const ARCHITECT_CHAT_TIMEOUT_MS = 330_000;
-export function requestTimeoutMs(path: string): number {
-  return path === '/api/architect/chat' ? ARCHITECT_CHAT_TIMEOUT_MS : 60_000;
+export const ARCHITECT_CHAT_TIMEOUT_MS = 630_000;
+export function requestTimeoutMs(): number {
+  return 60_000;
 }
 
 async function requestJson<T>(path: string, init: RequestInit, label: string): Promise<T> {
@@ -69,7 +68,7 @@ async function requestJson<T>(path: string, init: RequestInit, label: string): P
     res = await fetch(path, {
       ...init,
       cache: 'no-store',
-      signal: AbortSignal.timeout(requestTimeoutMs(path)),
+      signal: AbortSignal.timeout(requestTimeoutMs()),
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'TimeoutError') {
@@ -135,6 +134,10 @@ export async function fetchTasksPage(params: {
 /** One task with full text (pushed finished tasks are previews). */
 export async function fetchTask(id: string): Promise<Task> {
   return requestJson<Task>(`/api/tasks/${encodeURIComponent(id)}`, { headers: headers() }, 'task');
+}
+
+export async function getJson<T>(path: string): Promise<T> {
+  return requestJson<T>(path, { headers: headers() }, path);
 }
 
 export async function postJson<T>(path: string, body: unknown): Promise<T> {

@@ -1,4 +1,4 @@
-import type { Employee, OfficeState } from '../shared/types.js';
+import type { Employee, OfficeState, Routine } from '../shared/types.js';
 
 /**
  * Validate reporting lines: no self-manager, manager must exist, and no
@@ -30,6 +30,35 @@ export function validateReportingLines(
 }
 
 /**
+ * Pin the confidential (internal-only) mark onto routines themselves
+ * (#95). A routine created under a confidential department usually has
+ * `confidential: false` and relies on the department flag — routing and
+ * the architect summary re-read that flag through the routine's current
+ * employee, so any manual path that takes the routine out from under
+ * the flag (reassign, employee move, relaxing the rule, deleting the
+ * department) must stamp the routine first, or its next firing quietly
+ * runs on outside models and its prompt stops being redacted. Returns
+ * the names pinned (already-confidential routines are left alone).
+ */
+export function pinRoutinesConfidential(
+  routines: Routine[],
+  audit?: (action: string, detail: string) => void,
+  reason?: string,
+): string[] {
+  const pinned: string[] = [];
+  for (const routine of routines) {
+    if (routine.confidential) continue;
+    routine.confidential = true;
+    pinned.push(routine.name);
+    audit?.(
+      'routine.kept_confidential',
+      `"${routine.name}" stays internal-only${reason ? `: ${reason}` : ''}`,
+    );
+  }
+  return pinned;
+}
+
+/**
  * Move an employee to another department, taking their not-yet-finished
  * tasks along. Routing reads the task's department for the confidential
  * (internal-only) rule and allowed runtimes, so a task left pointing at
@@ -49,6 +78,15 @@ export function moveEmployeeToDepartment(
   const newDepartment = state.departments.find((d) => d.id === newDepartmentId);
   employee.departmentId = newDepartmentId;
   if (!oldDepartment || !newDepartment || oldDepartment.id === newDepartment.id) return;
+  // #95: the employee's routines were protected by the old department's
+  // flag alone; leaving for an open department pins the mark on them.
+  if (oldDepartment.confidentialOnlyInternal && !newDepartment.confidentialOnlyInternal) {
+    pinRoutinesConfidential(
+      (state.routines ?? []).filter((r) => r.employeeId === employee.id),
+      audit,
+      `${employee.name} moved from confidential department ${oldDepartment.name} to ${newDepartment.name}, but this routine started under that rule`,
+    );
+  }
   const now = new Date().toISOString();
   for (const task of state.tasks) {
     if (task.employeeId !== employee.id) continue;
@@ -190,6 +228,17 @@ export function deleteDepartmentCascade(
     );
   }
 
+  // #95: routines survive department deletion as disabled records. If
+  // the department was confidential, pin the mark on them first — the
+  // flag that protected them is about to disappear, and a later
+  // re-enable/reassign must not run them on outside models.
+  if (department.confidentialOnlyInternal) {
+    pinRoutinesConfidential(
+      state.routines.filter((r) => memberIds.has(r.employeeId)),
+      audit,
+      `department ${department.name} was deleted, but this routine started under its confidential rule`,
+    );
+  }
   const disabledRoutines: string[] = [];
   for (const routine of state.routines) {
     if (memberIds.has(routine.employeeId) && routine.enabled) {
@@ -275,5 +324,13 @@ export function pinConfidentialBeforeRelax(
       `"${task.title}" stays internal-only: ${department.name} stopped being a confidential department, but this task started under that rule`,
     );
   }
+  const memberIds = new Set(
+    (state.employees ?? []).filter((e) => e.departmentId === department.id).map((e) => e.id),
+  );
+  pinned += pinRoutinesConfidential(
+    (state.routines ?? []).filter((r) => memberIds.has(r.employeeId)),
+    audit,
+    `${department.name} stopped being a confidential department, but this routine started under that rule`,
+  ).length;
   return pinned;
 }

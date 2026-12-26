@@ -146,6 +146,8 @@ Adapter 是轉接頭：**一種 runtime 一個 adapter**，不是一個 model �
 
 **本機設定**：複製 `config.example.json` 為 `config.local.json`（已 gitignore）改 CLI 指令、工作目錄允許清單（`workspaces`，員工工作目錄必須在清單內）。設定精靈的 API key 只存在這個檔案的 `setup` 區段（永不 commit）；其他金鑰放環境變數，model 目錄只記環境變數名稱。`.env.example` 有範例。**不要把金鑰、公司 endpoint commit 進 repo。**
 
+**CLI 登入變數（`passEnv`）**：AI 程式不會繼承看起來像金鑰的環境變數（避免被 prompt injection 的員工用 `env` 撈金鑰）。如果某個 CLI 是靠環境變數登入——例如 Claude Code 用 `ANTHROPIC_API_KEY`、`gh` 用 `GH_TOKEN`——在 `config.local.json` 該 adapter 底下列出變數**名稱**：`"adapters": { "claude-code": { "passEnv": ["ANTHROPIC_API_KEY"] } }`。只有被點名的變數會從 server 的環境複製過去，而且只給那一個 adapter 的程式；金鑰本身永遠不寫進設定檔。`AQ_*` 名稱一律拒絕（核准 token 絕不能落到 agent 手上），code loader 變數（`NODE_OPTIONS`、`LD_*`、`DYLD_*`）也一樣。`adapters.<kind>.env` 仍可直接設定值。草稿範本會繼承該 adapter 的 `passEnv`，除非自己另外列。
+
 本機存取 token（永遠啟用）：API 需要 token，避免這台電腦上的其他程式——包括被 prompt injection 的 agent 員工——讀待核准草稿或冒用你的名義核准 outward 工作。你平常不會看到它：沒設定 `AQ_TOKEN`（shell 或 start 檔案旁的 `.env`）時，會自動產生一組存進 `data/.session-token`，start 檔案會帶著它開瀏覽器登入一次，之後 session cookie 讓書籤照常能開。腳本可用 `Authorization: Bearer <token>`。未登入打開頁面時，會請你用啟動檔重開或貼上 token。在 shell 設定 `AQ_NO_TOKEN=1`（`.env` 不行）可為受信任的本機腳本關閉它，但要接受自我核准的風險。誠實限制：以你的 OS 使用者身分跑的 agent 讀得到 token 檔——這是縱深防禦，不是沙箱；不信任的工作請放在有沙箱的 CLI/工作區。幫員工填的指定 model 名稱屬於該員工大腦的服務：換大腦會清空它；沒有 model 清單的服務（Claude Code、Gemini CLI）可以直接手打名稱。
 
 **跨站保護**：所有 `/api/*` 路由（含 WebSocket 升級）都檢查 `Host` 與 `Origin`。Host 必須是 `localhost`／`127.0.0.1`／`[::1]`；瀏覽器送來的 `Origin` 必須是 server port 上的本機來源（Vite dev 的 5173 僅在 `AQ_DEV=1` 時允許）。就算沒設 token，惡意網頁也無法透過你的瀏覽器讀任務或替你批准。額外 host／origin 可在 `config.local.json` 的 `allowedHosts`／`allowedOrigins` 放行。

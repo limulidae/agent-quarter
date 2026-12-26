@@ -646,6 +646,8 @@ const en = {
   archNoBrain:
     'No usable AI brain yet. Connect Claude Code, Cursor, or an API service first — then just tell me what to change.',
   archOpenServices: 'Open AI service',
+  archPlanTimeout:
+    'The planning brain took too long to answer, so I stopped waiting. Nothing was changed — ask again, or pick a different planning brain.',
   archPreviewTitle: (n: number) => `Proposed changes (${n}) — nothing applied yet`,
   archSelectHint: 'Untick anything you do not want. You can also keep chatting to revise the plan.',
   archApprove: (n: number) => `Approve & apply (${n})`,
@@ -1296,6 +1298,7 @@ const zh: Messages = {
     '示範模式開著，我沒辦法做真的計畫——示範回答是假裝的。先接上真的 AI 服務（或關掉示範模式），再告訴我想改什麼。',
   archNoBrain: '還沒有可用的 AI 大腦。先接上 Claude Code、Cursor 或 API 服務，然後用講的告訴我想改什麼。',
   archOpenServices: '打開 AI 服務',
+  archPlanTimeout: '規劃大腦太久沒回答，我先不等了。什麼都沒改——再問一次，或換一個規劃大腦試試。',
   archPreviewTitle: (n: number) => `提案變更（${n} 項）——還沒套用`,
   archSelectHint: '不要的可以取消勾選。也可以繼續聊天叫我改計畫。',
   archApprove: (n: number) => `核准並套用（${n}）`,

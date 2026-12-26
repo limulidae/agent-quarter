@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { fetchArchitectBrains, postJson, type ArchitectBrains } from './api';
+import {
+  ARCHITECT_CHAT_TIMEOUT_MS,
+  fetchArchitectBrains,
+  getJson,
+  postJson,
+  type ArchitectBrains,
+} from './api';
 import { Icon } from './Icon';
 import { useT } from './locale';
 import type { Messages } from './i18n';
@@ -47,6 +53,43 @@ interface ChatResponse {
   reply: string | null;
   planError?: string;
   plan: { id: string; preview: PreviewOp[] } | null;
+  /** #83: planning runs as a server job; POST returns this id promptly. */
+  jobId?: string;
+  status?: 'pending' | 'done' | 'error';
+  error?: string;
+}
+
+/**
+ * The in-flight planning job, kept in sessionStorage so a reload (or a
+ * closed-and-reopened tab in the same session) can still collect the
+ * finished plan while the job lives on the server (#83).
+ */
+const ARCH_JOB_KEY = 'aq-arch-job';
+function rememberJob(jobId: string, message: string): void {
+  try {
+    sessionStorage.setItem(ARCH_JOB_KEY, JSON.stringify({ jobId, message }));
+  } catch {
+    /* private mode: the mounted chat still polls */
+  }
+}
+function forgetJob(): void {
+  try {
+    sessionStorage.removeItem(ARCH_JOB_KEY);
+  } catch {
+    /* nothing to clear */
+  }
+}
+function rememberedJob(): { jobId: string; message: string } | null {
+  try {
+    const raw = sessionStorage.getItem(ARCH_JOB_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { jobId?: unknown; message?: unknown };
+    return typeof parsed.jobId === 'string'
+      ? { jobId: parsed.jobId, message: typeof parsed.message === 'string' ? parsed.message : '' }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function opLabel(t: Messages, op: PreviewOp): string {
@@ -137,11 +180,14 @@ function warningLabel(t: Messages, warning: string): string {
 const GROUP_ORDER: PreviewOp['group'][] = ['org', 'people', 'routines', 'office', 'tasks'];
 
 export function ArchitectChat({
+  open,
   onClose,
   onChanged,
   onOpenServices,
   onManual,
 }: {
+  /** #86: App keeps this mounted after first open; closed renders nothing. */
+  open: boolean;
   onClose: () => void;
   onChanged: () => Promise<void> | void;
   onOpenServices: () => void;
@@ -155,11 +201,8 @@ export function ArchitectChat({
   const [busy, setBusy] = useState(false);
   const [undoBusy, setUndoBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
-  // #86: closing must not throw away a running call or a plan waiting
-  // for approval. (Keeping the conversation across a deliberate close
-  // needs the state lifted into App — see report.)
-  const closeGuardRef = useRef(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const resumedRef = useRef(false);
 
   const refreshBrains = async () => {
     try {
@@ -171,9 +214,40 @@ export function ArchitectChat({
     }
   };
 
+  // Reopening refreshes brains/undo and refocuses; the conversation,
+  // draft input, and any pending plan survive because App keeps this
+  // component mounted while closed (#86).
   useEffect(() => {
+    if (!open) return;
     void refreshBrains();
     inputRef.current?.focus();
+  }, [open]);
+
+  // #83: after a reload, collect a planning job started before it.
+  useEffect(() => {
+    if (resumedRef.current) return;
+    resumedRef.current = true;
+    const remembered = rememberedJob();
+    if (!remembered) return;
+    setBusy(true);
+    if (remembered.message) {
+      setMessages((prev) => [...prev, { role: 'user', content: remembered.message }]);
+    }
+    void pollJob(remembered.jobId)
+      .then((res) => showResult(res))
+      .catch((err: unknown) => {
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: String(err instanceof Error ? err.message : err),
+            error: true,
+          },
+        ]);
+      })
+      .finally(() => setBusy(false));
+    // pollJob/showResult are stable closures over setState and t.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -182,24 +256,87 @@ export function ArchitectChat({
   }, [messages, busy]);
 
   useEffect(() => {
+    if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !event.isComposing && !closeGuardRef.current) onClose();
+      if (event.key === 'Escape' && !event.isComposing) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [open, onClose]);
 
   const pendingPlan = [...messages].reverse().find((m) => m.plan?.status === 'pending')?.plan;
-  closeGuardRef.current = busy || pendingPlan !== undefined;
-  const guardedClose = () => {
-    if (!closeGuardRef.current) onClose();
-  };
   const usableBrains = brains?.brains.filter((b) => b.usable) ?? [];
   // Known dead-end: no usable planning brain (or demo). Chips/input would
   // only earn the same no-brain reply, so disable them and let the
   // "Open AI service" call to action be the one clear next step.
   const noBrain = brains !== null && (brains.demo || usableBrains.length === 0);
   const blockedBrains = brains?.brains.filter((b) => !b.usable) ?? [];
+
+  /**
+   * Poll a planning job until it finishes (#83). The overall bound
+   * matches the server's planning budget plus margin; a 404 means the
+   * job expired or the app restarted, and transient network failures
+   * (server restarting) are retried inside the same bound.
+   */
+  async function pollJob(jobId: string): Promise<ChatResponse> {
+    const deadline = Date.now() + ARCHITECT_CHAT_TIMEOUT_MS;
+    for (;;) {
+      try {
+        const res = await getJson<ChatResponse>(`/api/architect/chat/${encodeURIComponent(jobId)}`);
+        if (res.status === 'done') {
+          forgetJob();
+          return res;
+        }
+        if (res.status === 'error') {
+          forgetJob();
+          throw new Error(res.error ?? t.archPlanTimeout);
+        }
+      } catch (err) {
+        if ((err as Error & { status?: number }).status === 404) {
+          forgetJob();
+          throw err;
+        }
+        if (err instanceof Error && err.message && !(err instanceof TypeError)) {
+          // A definite server answer (not a network drop) ends polling,
+          // except the per-request timeout, which is worth retrying.
+          if (!/took too long to answer/.test(err.message)) throw err;
+        }
+      }
+      if (Date.now() >= deadline) throw new Error(t.archPlanTimeout);
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 1500));
+    }
+  }
+
+  function showResult(res: ChatResponse) {
+    if (res.demo) {
+      setMessages((prev) => [...prev, { role: 'assistant', content: t.archDemo }]);
+      return;
+    }
+    if (res.noBrain) {
+      setMessages((prev) => [...prev, { role: 'assistant', content: t.archNoBrain }]);
+      return;
+    }
+    const plan: ChatPlan | undefined = res.plan
+      ? {
+          id: res.plan.id,
+          preview: res.plan.preview,
+          selected: new Set(res.plan.preview.map((op) => op.index)),
+          status: 'pending',
+        }
+      : undefined;
+    setMessages((prev) => [
+      ...prev.map((m) =>
+        plan && m.plan?.status === 'pending'
+          ? { ...m, plan: { ...m.plan, status: 'superseded' as const } }
+          : m,
+      ),
+      {
+        role: 'assistant',
+        content: [res.reply, res.planError].filter(Boolean).join('\n') || 'Okay.',
+        plan,
+      },
+    ]);
+  }
 
   async function send(text: string) {
     const message = text.trim();
@@ -212,40 +349,22 @@ export function ArchitectChat({
       .map((m) => ({ role: m.role, content: m.content.slice(0, 4000) }));
     setMessages((prev) => [...prev, { role: 'user', content: message }]);
     try {
-      const res = await postJson<ChatResponse>('/api/architect/chat', {
+      const started = await postJson<ChatResponse>('/api/architect/chat', {
         message,
         brainId: brainId || undefined,
         history,
         pendingPlanId: pendingPlan?.id,
       });
-      if (res.demo) {
-        setMessages((prev) => [...prev, { role: 'assistant', content: t.archDemo }]);
+      // Demo / no-brain answers come back immediately; a real planning
+      // call returns a job id to poll (#83). Closing the chat meanwhile
+      // is safe: this component stays mounted and the answer lands in
+      // the conversation (#86).
+      if (!started.jobId) {
+        showResult(started);
         return;
       }
-      if (res.noBrain) {
-        setMessages((prev) => [...prev, { role: 'assistant', content: t.archNoBrain }]);
-        return;
-      }
-      const plan: ChatPlan | undefined = res.plan
-        ? {
-            id: res.plan.id,
-            preview: res.plan.preview,
-            selected: new Set(res.plan.preview.map((op) => op.index)),
-            status: 'pending',
-          }
-        : undefined;
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          plan && m.plan?.status === 'pending'
-            ? { ...m, plan: { ...m.plan, status: 'superseded' as const } }
-            : m,
-        ),
-        {
-          role: 'assistant',
-          content: [res.reply, res.planError].filter(Boolean).join('\n') || 'Okay.',
-          plan,
-        },
-      ]);
+      rememberJob(started.jobId, message);
+      showResult(await pollJob(started.jobId));
     } catch (err) {
       setMessages((prev) => [
         ...prev,
@@ -333,8 +452,11 @@ export function ArchitectChat({
       tasks: t.archGroupTasks,
     })[group];
 
+  // #86: closed renders nothing at all — no overlay, no focus trap, no
+  // Esc/click interception — while App keeps the state above alive.
+  if (!open) return null;
   return createPortal(
-    <div className="arch-overlay" onClick={guardedClose}>
+    <div className="arch-overlay" onClick={onClose}>
       <section
         className="arch-card"
         role="dialog"

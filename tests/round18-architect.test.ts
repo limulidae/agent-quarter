@@ -224,11 +224,17 @@ test('#92 set_theme opens a saved design by name and id; save preview says repla
   assert.equal(fresh.result.preview[0].params.replaces, '');
 });
 
-test('#86/#92 client guards are wired (overlay/Esc, flags, theme confirms)', () => {
+test('#86/#92 client guards are wired (keep-mounted chat, flags, theme confirms)', () => {
   const architect = readFileSync(new URL('../src/Architect.tsx', import.meta.url), 'utf8');
-  assert.ok(architect.includes('onClick={guardedClose}'));
-  assert.ok(architect.includes('closeGuardRef.current = busy || pendingPlan !== undefined'));
-  assert.ok(architect.includes("event.key === 'Escape' && !event.isComposing && !closeGuardRef.current"));
+  // #86 remainder: App keeps the chat mounted after first open and the
+  // closed chat renders nothing, so deliberate close (overlay/Esc/X)
+  // can no longer destroy the conversation or a pending plan.
+  assert.ok(architect.includes('if (!open) return null;'));
+  assert.ok(architect.includes('<div className="arch-overlay" onClick={onClose}>'));
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes('archMounted'));
+  assert.ok(app.includes('<ArchitectChat'));
+  assert.ok(app.includes('open={archOpen}'));
   // Flags render outside the prompt block.
   const flagsAt = architect.indexOf("op.params.outward === 'true' || op.params.confidential === 'true'");
   const promptAt = architect.indexOf('{op.params.prompt && (');

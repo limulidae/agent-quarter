@@ -1133,7 +1133,11 @@ export function ThemeStudio({
             );
             if (existing && !window.confirm(t.themeDesignReplaceConfirm(existing.name))) return;
             void flushSave()
-              .then(() => postJson('/api/theme/presets', { name }))
+              // #92: the server refuses a same-name replace without this
+              // explicit confirm, which is only sent after the dialog above.
+              .then(() =>
+                postJson('/api/theme/presets', existing ? { name, confirmReplace: true } : { name }),
+              )
               .then(() => {
                 setDesignName('');
                 onNotice(t.themeDesignSaved(name));

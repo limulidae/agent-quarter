@@ -39,6 +39,28 @@ function planFor(store: Store, ops: unknown[]): ArchitectPlan {
   return plan;
 }
 
+/** #83: POST /api/architect/chat returns a job id; poll until done/error. */
+async function chatAndWait(
+  server: Awaited<ReturnType<typeof startTestServer>>,
+  body: Record<string, unknown>,
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const res = await server.api('/api/architect/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const started = (await res.json()) as Record<string, unknown>;
+  if (!started.jobId) return { status: res.status, body: started };
+  for (let i = 0; i < 100; i++) {
+    const poll = await server.api(`/api/architect/chat/${started.jobId as string}`);
+    const job = (await poll.json()) as Record<string, unknown>;
+    if (job.status === 'done') return { status: 200, body: job };
+    if (job.status === 'error') return { status: 502, body: job };
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error('architect job never finished');
+}
+
 const newsOps = [
   { op: 'create_department', ref: 'dept-media', name: 'Media', floor: 2 },
   {
@@ -267,13 +289,9 @@ test('architect routes: chat proposes, approve applies, demo stays honest', asyn
     assert.equal(res.status, 200);
     const model = (await res.json()) as { id: string };
 
-    res = await server.api('/api/architect/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message: 'build a media department', brainId: model.id }),
-    });
-    assert.equal(res.status, 200);
-    const chatBody = (await res.json()) as { plan: { id: string; preview: unknown[] } };
+    const chat = await chatAndWait(server, { message: 'build a media department', brainId: model.id });
+    assert.equal(chat.status, 200);
+    const chatBody = chat.body as unknown as { plan: { id: string; preview: unknown[] } };
     assert.equal(chatBody.plan.preview.length, 2);
 
     // Nothing applied before approval.
@@ -313,19 +331,15 @@ test('architect routes: garbage brain answer changes nothing', async () => {
     adapters: { 'claude-code': { command, args: ['-p', '{prompt}'] } },
   });
   try {
-    let res = await server.api('/api/models', {
+    const res = await server.api('/api/models', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'My Claude', adapter: 'claude-code', model: '' }),
     });
     const model = (await res.json()) as { id: string };
-    res = await server.api('/api/architect/chat', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ message: 'rename the company', brainId: model.id }),
-    });
-    assert.equal(res.status, 502);
-    const body = (await res.json()) as { error: string };
+    const chat = await chatAndWait(server, { message: 'rename the company', brainId: model.id });
+    assert.equal(chat.status, 502);
+    const body = chat.body as unknown as { error: string };
     assert.match(body.error, /Nothing was changed/);
   } finally {
     server.close();

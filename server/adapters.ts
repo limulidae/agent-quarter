@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 // Windows) and quotes arguments safely; on POSIX it behaves like spawn.
 import { spawn } from 'cross-spawn';
 import type { AdapterKind, Employee, ModelConfig, Task } from '../shared/types.js';
-import { SETUP_API_KEY_ENV, type AdapterCommand, type AppConfig } from './config.js';
+import { sanitizePassEnv, SETUP_API_KEY_ENV, type AdapterCommand, type AppConfig } from './config.js';
 import { serviceIdFromSentinel } from '../shared/services.js';
 import { readCappedJson, readCappedText } from './readBody.js';
 
@@ -153,12 +153,15 @@ const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/;
  * - Secret-looking variables from the ambient environment (every
  *   provider key .env loaded, unrelated tokens): a prompt-injected
  *   employee running `env` must not harvest keys its brain never needed.
- *   A CLI that truly needs a key env var gets it explicitly through
- *   `adapters.<kind>.env` in config.local.json (templateEnv below),
- *   which is the user naming that one key for that one CLI.
+ *   A CLI that truly needs a key env var gets it explicitly: either
+ *   `adapters.<kind>.passEnv` lists the variable NAMES to copy from
+ *   this process's environment for that adapter's child only (#80 —
+ *   the secret itself is never written to config), or
+ *   `adapters.<kind>.env` sets a value outright (templateEnv below).
+ *   Either way it is the user naming that one key for that one CLI.
  * - Code-loader variables (NODE_OPTIONS, LD_*, DYLD_*).
  */
-export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEnv {
+export function childEnv(templateEnv?: Record<string, string>, passEnv?: string[]): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (
@@ -169,6 +172,14 @@ export function childEnv(templateEnv?: Record<string, string>): NodeJS.ProcessEn
     )
       continue;
     env[key] = value;
+  }
+  // #80: variables the user named for THIS adapter are copied from the
+  // server environment even when they look secret (that is the point:
+  // the CLI signs in with them). sanitizePassEnv re-checks here, not
+  // only at config load, so no caller can hand AQ_TOKEN or a loader
+  // variable to an agent by constructing a template in code.
+  for (const name of sanitizePassEnv(passEnv) ?? []) {
+    if (process.env[name] !== undefined) env[name] = process.env[name];
   }
   for (const [key, value] of Object.entries(templateEnv ?? {})) {
     if (!key.startsWith('AQ_') && !LOADER_ENV_NAME.test(key)) env[key] = value;
@@ -196,7 +207,11 @@ const KNOWN_SIGNIN_ENV: Record<string, string[]> = {
 const ALWAYS_KNOWN_SIGNIN_ENV = ['GH_TOKEN', 'GITHUB_TOKEN', 'SSH_AUTH_SOCK'];
 
 /** Known sign-in vars present in this process but stripped for the child. */
-export function strippedSigninEnvVars(command: string, templateEnv?: Record<string, string>): string[] {
+export function strippedSigninEnvVars(
+  command: string,
+  templateEnv?: Record<string, string>,
+  passEnv?: string[],
+): string[] {
   const base =
     command
       .split(/[\\/]/)
@@ -208,21 +223,27 @@ export function strippedSigninEnvVars(command: string, templateEnv?: Record<stri
       process.env[name] !== undefined &&
       process.env[name] !== '' &&
       !(name in (templateEnv ?? {})) &&
+      !(sanitizePassEnv(passEnv) ?? []).includes(name) &&
       (SECRET_ENV_NAME.test(name) || REDIRECT_ENV_NAME.test(name)),
   );
 }
 
 /** Honest suffix for a CLI failure when sign-in vars were stripped (#80). */
-export function strippedEnvNote(command: string, templateEnv?: Record<string, string>): string {
-  const stripped = strippedSigninEnvVars(command, templateEnv);
+export function strippedEnvNote(
+  command: string,
+  templateEnv?: Record<string, string>,
+  passEnv?: string[],
+): string {
+  const stripped = strippedSigninEnvVars(command, templateEnv, passEnv);
   if (stripped.length === 0) return '';
   return (
     ` Note: ${stripped.join(', ')} ${stripped.length === 1 ? 'is' : 'are'} set on this computer, ` +
     `but Agent Quarter does not pass secret-looking variables to AI programs, so ` +
     `${friendlyCliName(command)} did not receive ${stripped.length === 1 ? 'it' : 'them'}. ` +
-    `If it signs in that way, name the variable under adapters.<runtime>.env in ` +
-    `config.local.json (that hands that one variable to that one program), or sign the ` +
-    `program in with its own login.`
+    `If it signs in that way, list the variable name under adapters.<runtime>.passEnv in ` +
+    `config.local.json (names only, e.g. "passEnv": ["${stripped[0]}"] — that hands that ` +
+    `one variable to that one program; adapters.<runtime>.env can also set a value ` +
+    `outright), or sign the program in with its own login.`
   );
 }
 
@@ -288,7 +309,7 @@ export function runCli(
         // fails fast instead of hanging until the timeout waiting for input.
         stdio: [promptViaStdin ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
-        env: childEnv(template.env),
+        env: childEnv(template.env, template.passEnv),
       });
     } catch (err) {
       finish({
@@ -322,7 +343,7 @@ export function runCli(
             // cannot be found and killed; do not claim otherwise.
             `${process.platform === 'win32' ? ' (on Windows, helper programs it started may still be running)' : ''}. ` +
             `Try again, or give this employee a different brain in Organization.` +
-            strippedEnvNote(command, template.env),
+            strippedEnvNote(command, template.env, template.passEnv),
         });
       });
     }, timeoutMs);
@@ -357,7 +378,7 @@ export function runCli(
           output: '',
           error:
             `${friendlyCliName(command)} finished without giving an answer, so this task was not marked done. Try again, or give this employee a different brain.` +
-            strippedEnvNote(command, template.env),
+            strippedEnvNote(command, template.env, template.passEnv),
         });
       } else {
         finish({
@@ -365,7 +386,7 @@ export function runCli(
           output: stdout.trim(),
           error:
             `${friendlyCliName(command)} stopped with an error (code ${code})${stderr.trim() ? `: ${stderr.trim().slice(0, 500)}` : ''}` +
-            strippedEnvNote(command, template.env),
+            strippedEnvNote(command, template.env, template.passEnv),
         });
       }
     });
@@ -753,6 +774,7 @@ export function resolveDraftPlan(config: AppConfig, model: ModelConfig): DraftPl
         args: builtinArgs,
         timeoutMs: base?.timeoutMs ?? 300_000,
         env: base?.env,
+        passEnv: base?.passEnv,
       },
     };
   }
@@ -768,6 +790,7 @@ export function resolveDraftPlan(config: AppConfig, model: ModelConfig): DraftPl
           args: base?.args ?? ['-p', '{prompt}', '--model', '{model}'],
           timeoutMs: base?.timeoutMs ?? 300_000,
           env: base?.env,
+          passEnv: base?.passEnv,
         },
       };
     }

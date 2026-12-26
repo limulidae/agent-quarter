@@ -449,11 +449,14 @@ test('#79 pasted token goes through /?token= so the cookie is set', () => {
 
 /* ---------------- #83: architect timeout ---------------- */
 
-test('#83 architect chat waits for the server budget, other routes stay at 60s', () => {
+test('#83 architect chat is a polled job; per-request timeout stays 60s', () => {
   const api = read('src/api.ts');
-  assert.match(api, /ARCHITECT_CHAT_TIMEOUT_MS = 330_000/);
-  assert.match(api, /path === '\/api\/architect\/chat' \? ARCHITECT_CHAT_TIMEOUT_MS : 60_000/);
-  assert.ok(api.includes('AbortSignal.timeout(requestTimeoutMs(path))'));
+  // Overall polling bound = server planning budget (API brain 600s) + margin.
+  assert.match(api, /ARCHITECT_CHAT_TIMEOUT_MS = 630_000/);
+  assert.ok(api.includes('AbortSignal.timeout(requestTimeoutMs())'));
+  const architect = read('src/Architect.tsx');
+  assert.ok(architect.includes('pollJob(started.jobId)'));
+  assert.ok(architect.includes('ARCHITECT_CHAT_TIMEOUT_MS'));
 });
 
 /* ---------------- #90: planet + dome geometry ---------------- */

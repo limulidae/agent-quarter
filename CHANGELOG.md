@@ -74,6 +74,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Architect chat no longer loses plans or conversations (#83/#86).**
+  Planning now runs as a server-side job: `POST /api/architect/chat`
+  returns a job id promptly and the page polls
+  `GET /api/architect/chat/:jobId` (same sign-in; jobs are bounded and
+  expire, unknown ids are a plain 404), so proxies, closed tabs and
+  reloads cannot lose a finished plan — the page remembers the job id
+  and collects the result after a reload. Closing the chat deliberately
+  (✕, Esc, clicking outside) keeps the conversation and any pending
+  plan: the chat stays mounted, hidden, and reopening shows the same
+  messages; an in-flight answer still lands.
+- **CLI sign-in variables can be named per adapter (#80).**
+  `adapters.<kind>.passEnv: ["ANTHROPIC_API_KEY", ...]` in
+  `config.local.json` copies only those named variables from the
+  server's environment into that adapter's program — names only, the
+  secret is never written to config. `AQ_*` and code-loader variables
+  are always refused; malformed lists are dropped, never a crash. The
+  CLI failure hint now points at `passEnv`.
+- **Replacing a saved office design must be explicit (#92).**
+  `POST /api/theme/presets` with a same-name (case-insensitive) design
+  now returns 409 and changes nothing unless the caller sends
+  `confirmReplace: true` (a real boolean — `"false"` is refused); the
+  scenery studio sends it only after its confirm dialog.
+- **Confidential routines keep their mark on every manual path (#95).**
+  Reassigning a routine out of a confidential department, moving its
+  employee out, switching the department's confidential rule off, and
+  deleting the department (or the employee) now pin
+  `confidential: true` on the routine itself with an audit entry, so
+  its next firing still runs internal-only and its prompt stays
+  redacted in the architect summary.
+
 - **Status honesty:** a CLI that is merely signed in no longer reads
   "Verified working" (quota/model can still fail) — verified needs a
   real task or test, and changing the CLI model clears it. A test
