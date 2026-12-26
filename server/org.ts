@@ -307,21 +307,34 @@ export function pinConfidentialBeforeRelax(
 ): number {
   const now = new Date().toISOString();
   let pinned = 0;
+  let finishedPinned = 0;
   for (const task of state.tasks) {
     if (task.departmentId !== department.id || task.confidential) continue;
-    if (
-      task.status !== 'queued' &&
-      task.status !== 'running' &&
-      task.status !== 'awaiting_approval' &&
-      task.status !== 'needs_verification'
-    )
-      continue;
+    const active =
+      task.status === 'queued' ||
+      task.status === 'running' ||
+      task.status === 'awaiting_approval' ||
+      task.status === 'needs_verification';
+    // Finished tasks are pinned too (round 20): legacy tasks created
+    // before the creation-time stamp rely on the department flag, and
+    // history export reads it — relaxing the department must not make
+    // confidential history export as not confidential.
     task.confidential = true;
     task.updatedAt = now;
+    if (!active) {
+      finishedPinned += 1;
+      continue;
+    }
     pinned += 1;
     audit(
       'task.kept_confidential',
       `"${task.title}" stays internal-only: ${department.name} stopped being a confidential department, but this task started under that rule`,
+    );
+  }
+  if (finishedPinned > 0) {
+    audit(
+      'task.kept_confidential',
+      `${finishedPinned} finished task(s) in ${department.name} keep their confidential mark in history export`,
     );
   }
   const memberIds = new Set(

@@ -117,9 +117,11 @@ test('relaxing a confidential department pins in-flight tasks first', () => {
   assert.equal(pinned, 2);
   assert.equal(state.tasks[0].confidential, true);
   assert.equal(state.tasks[1].confidential, true);
-  assert.equal(state.tasks[2].confidential, false, 'finished history is not rewritten');
+  // Round 20: finished legacy tasks are pinned too, so history export
+  // cannot wave confidential work through after the department relaxes.
+  assert.equal(state.tasks[2].confidential, true, 'finished history keeps its mark');
   assert.equal(state.tasks[3].confidential, false);
-  assert.equal(audits.length, 2);
+  assert.equal(audits.length, 3);
 });
 
 test('a running draft follows its employee into a confidential department', () => {

@@ -1630,6 +1630,16 @@ app.post('/api/config/import', async (req, reply) => {
         `employee "${e.name}" workspace "${workspace}" is not in this computer's allowed list, so it was cleared`,
       );
       workspace = '';
+    } else if (workspace) {
+      // Kept, but never silently: a colleague's backup can point an
+      // employee at any folder inside the allowed list, and the first
+      // task runs a tool-capable program there.
+      clean.adjustments.push(`employee "${e.name}" will work in folder "${workspace}" from this backup`);
+    }
+    if (defaultModelId !== e.defaultModelId && e.modelName) {
+      clean.adjustments.push(
+        `employee "${e.name}" specific model "${e.modelName}" was dropped because their brain changed in this restore`,
+      );
     }
     return {
       ...e,
@@ -1739,6 +1749,42 @@ app.post('/api/config/import', async (req, reply) => {
   }
   if (typeof body.companyName === 'string' && body.companyName.trim()) {
     store.state.companyName = body.companyName.trim().slice(0, 200);
+  }
+  // Round 20: an import must not relax a confidential department by
+  // stealth. If a department that is internal-only today comes back
+  // open (or its people land in an open department), pin the mark on
+  // surviving routines and existing tasks first — same rule as every
+  // manual relax path (#95) — and name it in the adjustments.
+  {
+    const wasConfidential = new Set(
+      store.state.departments.filter((d) => d.confidentialOnlyInternal).map((d) => d.id),
+    );
+    const nextDeptConfidential = new Map(body.departments.map((d) => [d.id, d.confidentialOnlyInternal]));
+    const nextEmployeeDept = new Map(scratch.employees.map((e) => [e.id, e.departmentId]));
+    const exposedEmployeeIds = new Set(
+      store.state.employees
+        .filter((e) => wasConfidential.has(e.departmentId))
+        .filter((e) => {
+          const nextDept = nextEmployeeDept.get(e.id);
+          return nextDept !== undefined && !nextDeptConfidential.get(nextDept);
+        })
+        .map((e) => e.id),
+    );
+    const pinnedRoutines = pinRoutinesConfidential(
+      nextRoutines.filter((r) => exposedEmployeeIds.has(r.employeeId)),
+    );
+    let pinnedTasks = 0;
+    for (const task of store.state.tasks) {
+      if (wasConfidential.has(task.departmentId) && !nextDeptConfidential.get(task.departmentId)) {
+        if (!task.confidential) pinnedTasks += 1;
+        task.confidential = true;
+      }
+    }
+    if (pinnedRoutines.length || pinnedTasks) {
+      clean.adjustments.push(
+        `kept the confidential mark on ${pinnedRoutines.length} routine(s) and ${pinnedTasks} task(s) whose department is no longer internal-only in this backup`,
+      );
+    }
   }
   store.state.departments = body.departments;
   store.state.employees = scratch.employees;

@@ -137,12 +137,15 @@ export function killProcessTree(child: ChildProcess): Promise<void> {
   });
 }
 
-const SECRET_ENV_NAME = /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|_PAT$|_DSN$|DATABASE_URL|REDIS_URL)/i;
+const SECRET_ENV_NAME =
+  /(KEY|TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|SESSION|AUTH|PRIVATE|COOKIE|BEARER|_PAT$|_DSN$|_URI$|DATABASE_URL|REDIS_URL|AMQP_URL)/i;
 // Variables that silently re-point a named service at another host
 // (prompt + subscription auth go there while the UI still says the
 // service's name), or hand the child a live credential agent.
-const REDIRECT_ENV_NAME = /^(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OPENAI_API_BASE|GH_HOST|SSH_AUTH_SOCK)$/;
-const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/;
+const REDIRECT_ENV_NAME = /^(ANTHROPIC_BASE_URL|OPENAI_BASE_URL|OPENAI_API_BASE|GH_HOST|SSH_AUTH_SOCK)$/i;
+// Case-insensitive: Windows env lookup ignores case, so a lowercase
+// node_options/aq_token would otherwise slip through.
+const LOADER_ENV_NAME = /^(NODE_OPTIONS|LD_|DYLD_)/i;
 
 /**
  * Environment for agent CLI children. Inherits the user's environment (the
@@ -165,7 +168,7 @@ export function childEnv(templateEnv?: Record<string, string>, passEnv?: string[
   const env: NodeJS.ProcessEnv = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (
-      key.startsWith('AQ_') ||
+      /^AQ_/i.test(key) ||
       SECRET_ENV_NAME.test(key) ||
       LOADER_ENV_NAME.test(key) ||
       REDIRECT_ENV_NAME.test(key)
@@ -182,7 +185,7 @@ export function childEnv(templateEnv?: Record<string, string>, passEnv?: string[
     if (process.env[name] !== undefined) env[name] = process.env[name];
   }
   for (const [key, value] of Object.entries(templateEnv ?? {})) {
-    if (!key.startsWith('AQ_') && !LOADER_ENV_NAME.test(key)) env[key] = value;
+    if (!/^AQ_/i.test(key) && !LOADER_ENV_NAME.test(key)) env[key] = value;
   }
   return { ...env, CI: 'true', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
 }

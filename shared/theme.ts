@@ -429,8 +429,12 @@ export const MAX_SAVED_PRESETS = 24;
 
 /**
  * Validate a saved-preset list from state/import. Every preset theme
- * goes through the same strict theme validation; ids must be unique
- * and names bounded, so a poisoned backup cannot smuggle junk in.
+ * is rebuilt field-by-field by theme validation (unknown fields are
+ * dropped, never carried through — deliberately not strict-erroring,
+ * so a design saved by an older version still loads after upgrade);
+ * ids must be unique and names bounded, so a poisoned backup cannot
+ * smuggle junk in. A preset with no theme at all is an error, not a
+ * silent default design.
  */
 export function validateSavedPresets(input: unknown): { presets: SavedThemePreset[] } | { error: string } {
   if (!Array.isArray(input)) return { error: 'Saved office designs must be a list.' };
@@ -446,11 +450,13 @@ export function validateSavedPresets(input: unknown): { presets: SavedThemePrese
     if (unknown.length > 0) return { error: `Unknown saved-design field: ${unknown[0]}` };
     if (typeof raw.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(raw.id))
       return { error: 'A saved office design has an invalid id.' };
-    if (seen.has(raw.id)) return { error: 'Saved office designs must not repeat an id.' };
-    seen.add(raw.id);
+    if (seen.has(raw.id.toLowerCase())) return { error: 'Saved office designs must not repeat an id.' };
+    seen.add(raw.id.toLowerCase());
     if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > 60)
       return { error: 'A saved office design needs a name of at most 60 characters.' };
-    const validated = validateTheme(raw.theme ?? {});
+    if (typeof raw.theme !== 'object' || raw.theme === null || Array.isArray(raw.theme))
+      return { error: `Saved design "${raw.name}" has no office design in it.` };
+    const validated = validateTheme(raw.theme);
     if ('error' in validated) return { error: `Saved design "${raw.name}": ${validated.error}` };
     presets.push({ id: raw.id, name: raw.name.trim(), theme: validated.theme });
   }

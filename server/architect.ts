@@ -232,7 +232,9 @@ export function companySummary(state: OfficeState): string {
       id: d.id,
       name: d.name,
       floor: d.floor,
-      description: d.description,
+      // A confidential department's description can itself be the
+      // secret ("Project X acquisition"); it stays on this computer.
+      description: d.confidentialOnlyInternal ? '[redacted: confidential]' : d.description,
       confidentialOnlyInternal: d.confidentialOnlyInternal,
     })),
     employees: state.employees.map((e) => ({
@@ -769,11 +771,24 @@ export function simulatePlan(
         for (const report of reports) report.managerId = employee.managerId;
         const disabled = sim.routines.filter((r) => r.employeeId === id && r.enabled);
         for (const routine of disabled) routine.enabled = false;
+        // #95 parity with manual delete: routines protected only by the
+        // confidential department keep the mark, or reassigning them to
+        // an open-department employee later would send the confidential
+        // prompt to external models.
+        const pinned: string[] = [];
+        const homeDept = sim.departments.find((d) => d.id === employee.departmentId);
+        if (homeDept?.confidentialOnlyInternal) {
+          pinRoutinesLeaving(
+            sim.routines.filter((r) => r.employeeId === id),
+            pinned,
+          );
+        }
         sim.employees = sim.employees.filter((e) => e.id !== id);
         const consequences: PreviewConsequence[] = [];
         if (reports.length) consequences.push({ code: 'reports-move-up', names: reports.map((r) => r.name) });
         if (disabled.length)
           consequences.push({ code: 'disabled-routines', names: disabled.map((r) => r.name) });
+        if (pinned.length) consequences.push({ code: 'kept-confidential', names: pinned });
         push({ name: employee.name, title: employee.title }, consequences, 'delete');
         break;
       }

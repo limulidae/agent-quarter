@@ -6,6 +6,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Confidential marks survive every relax path**: deleting an
+  employee through the AI architect, or restoring a backup where a
+  confidential department comes back open, now pins the internal-only
+  mark on surviving routines and tasks (and names it), matching the
+  manual paths. Finished legacy tasks keep their mark too, so history
+  export cannot wave confidential work through. The architect's
+  company summary no longer sends a confidential department's
+  description to the planning brain.
+- **Import id safety**: Windows reserved names (`CON`, `NUL`, `COM1`,
+  `con.txt`), trailing-dot ids, the reserved `architect` id, and
+  case-folded duplicates (`Emp-A` vs `emp-a`, one shared workspace
+  folder on Windows/macOS) are refused with a named error. Imported
+  employee workspaces kept from a backup are named in the adjustments
+  instead of going live silently; adjustment lists and id lists are
+  bounded.
+- **Agent environment**: session/auth/private/cookie/bearer and
+  credential-bearing `*_URI` variables are stripped from agent CLI
+  children, and loader/`AQ_*` checks are case-insensitive for Windows.
+- **Saved office designs**: a preset with no design in it is an error
+  instead of a silent default; case-folded duplicate ids refused.
+- **GUI**: office toolbar buttons no longer wrap to uneven heights
+  (the hint gives way on narrower windows), the phone language picker
+  shows the full label, and the AI-service page's setup button carries
+  its explanation instead of sitting alone.
+
 ## [0.2.0] - 2026-12-26
 
 ### Added

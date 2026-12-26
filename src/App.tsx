@@ -380,6 +380,7 @@ export default function App() {
               <span className="theme-label">{dark ? t.themeToggleLight : t.themeToggleDark}</span>
             </button>
             <select
+              className="locale-select"
               aria-label="Language"
               value={locale}
               onChange={(e) => switchLocale(e.target.value as Locale)}
@@ -4390,8 +4391,9 @@ function AiServicePanel({
           onSetupChanged={onSetupChanged}
         />
       </Suspense>
-      <div className="actions">
+      <div className="actions ai-wizard-row">
         <button onClick={onOpenWizard}>{setup?.configured ? t.aiChangeButton : t.aiSetUpButton}</button>
+        <span className="hint">{t.aiServiceHint}</span>
       </div>
       <details className="advanced">
         <summary>{t.allBrainsAdvanced}</summary>

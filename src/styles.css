@@ -2197,11 +2197,23 @@ button.floor-card {
   margin-bottom: 10px;
   flex-wrap: nowrap;
 }
+.office-tools button {
+  /* Labels like "Ask AI to redesign" wrapped to two lines and made
+     the toolbar buttons uneven heights; the hint gives way instead. */
+  white-space: nowrap;
+  flex: none;
+}
 .office-tools .hint {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 12.5px;
+  min-width: 0;
+}
+@media (max-width: 1500px) {
+  .office-tools .hint {
+    display: none;
+  }
 }
 .employee-search {
   width: min(300px, 100%);
@@ -4486,5 +4498,26 @@ html[data-theme='dark'] .search-results button:hover {
     padding: 0;
     justify-content: center;
     border-radius: 50%;
+  }
+}
+
+/* Round 20: language picker showed "繁體中…" on phones — keep the
+   full label readable instead of letting the header squeeze it. */
+.locale-select {
+  flex: none;
+  min-width: 104px;
+}
+.ai-wizard-row {
+  align-items: center;
+  margin: 14px 0 4px;
+}
+.ai-wizard-row .hint {
+  flex: 1 1 320px;
+}
+@media (max-width: 760px) {
+  .brand-text h1,
+  header.topbar h1 {
+    font-size: 17px;
+    white-space: nowrap;
   }
 }

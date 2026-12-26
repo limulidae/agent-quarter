@@ -103,9 +103,19 @@ function refId(value: unknown, field: string): { value: string } | { error: stri
   return { value };
 }
 
+/** Windows device names: a workspace dir named CON/NUL/COM1 cannot exist. */
+const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
 function idOf(value: unknown, kind: string): { value: string } | { error: string } {
   if (typeof value !== 'string' || !ID_PATTERN.test(value)) {
     return { error: `${kind} has an invalid id: ${JSON.stringify(value)}` };
+  }
+  // Ids become folder names. Windows reserves device stems (also with
+  // an extension, e.g. con.txt), strips trailing dots/spaces (so "emp."
+  // and "emp" are one folder), and "architect" is the planner's own
+  // workspace folder — none of these may be an imported id.
+  if (WINDOWS_RESERVED.test(value) || value.endsWith('.') || value.toLowerCase() === 'architect') {
+    return { error: `${kind} id "${value}" is reserved and cannot be used` };
   }
   return { value };
 }
@@ -121,14 +131,21 @@ function stringList(
   }
   const kept = (value as string[]).filter((v) => v.length <= 100);
   if (kept.length !== value.length) adjustments.push(`${field}: over-long ids dropped`);
-  return { value: [...new Set(kept)] };
+  // Same cap the live routes apply (validate.ts): an unbounded list in
+  // a backup is persisted and rebroadcast in every state push.
+  const deduped = [...new Set(kept)];
+  if (deduped.length > 1000) adjustments.push(`${field}: list shortened to 1000 entries`);
+  return { value: deduped.slice(0, 1000) };
 }
 
 function checkDuplicates(ids: string[], kind: string): string | null {
+  // Case-folded: Windows/macOS folders are case-insensitive, so
+  // "Emp-A" and "emp-a" would share one employee workspace.
   const seen = new Set<string>();
   for (const id of ids) {
-    if (seen.has(id)) return `duplicate ${kind} id "${id}"`;
-    seen.add(id);
+    const folded = id.toLowerCase();
+    if (seen.has(folded)) return `duplicate ${kind} id "${id}"`;
+    seen.add(folded);
   }
   return null;
 }
@@ -366,12 +383,18 @@ export function sanitizeImport(
     if (dupRoutine) return { error: dupRoutine };
   }
 
+  // Bound the adjustment list: thousands of clamped fields would join
+  // into one huge audit entry rebroadcast in every state push.
+  const boundedAdjustments =
+    adjustments.length > 50
+      ? [...adjustments.slice(0, 50), `and ${adjustments.length - 50} more adjustments`]
+      : adjustments;
   return {
     departments: outDepartments,
     employees: outEmployees,
     models: outModels,
     routines: outRoutines,
     demotedInternalModels,
-    adjustments,
+    adjustments: boundedAdjustments,
   };
 }
